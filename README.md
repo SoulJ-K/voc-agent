@@ -1,57 +1,52 @@
-# Salesforce DX Project
+# VOC 업무 처리 자동화
 
-Salesforce DX is a development approach that brings source-driven development, team collaboration, and continuous integration to the Salesforce Platform. Instead of working directly in an org through a web browser, you work with metadata as source files in a local DX project, track changes in version control, and deploy through automated processes.
+문의에 답변만 작성하는 것이 아니라, **가능한 조사·허용 조치는 처리하고 사람이 해야 할 일만 이유와 근거를 붙여 남기는 시제품**입니다. 가상 온라인 주문 플랫폼의 주문·결제 운영지원을 대상으로 합니다.
 
-This project template gets you started with the tools and structure you need to build Salesforce applications using source control, scratch orgs, and the Salesforce CLI.
+## 현재 되는 것과 안 되는 것
 
-## Prerequisites
+| 구분 | 확인된 범위 |
+|---|---|
+| 첫 사례 | 지정한 시험 문의의 분류·기록 → 합성 주문·결제·가맹점 조사 → 허용 조치와 별도 결과 확인 → 화면 미표시 조사 |
+| 사람 협업 | 상세 화면의 질문·검토 인수·완료보고 → 현재 상태 검증·재개 |
+| Salesforce 연결 | 실제 Salesforce의 지정 가상 시험 문의 수신, 같은 문의의 비공개 내부 댓글 기록과 독립 재조회까지 제한 시험 |
+| 아직 미완료 | 새 문의를 자동으로 발견·접수해 처리로 넘기는 전체 연결, 상시 운영·알림·다중 문의 현황·실제 직원 인증·운영 거래 연결·PC 종료 중 지속 실행 |
 
-Before you start, make sure you have:
+**지정 Case를 처리한 성공은 새 문의 전체 자동 수신 완료가 아닙니다.** 사람 대기 중 다른 문의 수신의 제한적 합성 시험은 있지만, 긴 조사와 새 문의 수신을 분리한 운영 연결까지 입증한 것은 아닙니다. 자동 수신은 전체 제품의 기본 요구이며 현재 우선 연결할 공백입니다.
 
-- **Salesforce CLI** - Download from [developer.salesforce.com/tools/salesforcecli](https://developer.salesforce.com/tools/salesforcecli). See [Install Salesforce CLI](https://developer.salesforce.com/docs/atlas.en-us.sfdx_setup.meta/sfdx_setup/sfdx_setup_install_cli.htm) for details.
-- **VS Code with Salesforce Extension Pack** - See [Installation Instructions](https://developer.salesforce.com/docs/platform/sfvscode-extensions/guide/install.html) for details. Includes the Agentforce Vibes extension.
-- **A development org** - Sign up for a free Developer Edition org [here](https://developer.salesforce.com/signup).
-- **Dev Hub enabled** (optional, required to create scratch orgs) - You can enable Dev Hub in your development org under Setup > Dev Hub.  See [Provide Developers Access to Salesforce DX Tools](https://developer.salesforce.com/docs/atlas.en-us.sfdx_dev.meta/sfdx_dev/sfdx_setup_dx_tools.htm).
+주문·결제·가맹점·화면은 합성 환경입니다. 실제 고객 자료와 실거래를 사용한 것이 아닙니다. 사람 역할은 시험 운전자가 수행했으며, 가상 필터 수정을 제품의 자동 수정 기능으로 표시하지 않습니다. 마지막 한 건 시험은 화면 표시 확인 후 마무리 판단 대기였으며 고객 발송·Case 종료·전체 운영 완료가 아닙니다. 과거 시험 결과를 이후 모든 변경본의 검증으로 사용하지 않습니다.
 
-## Project Structure
+## 사용자 흐름과 구성
 
-Your DX project follows this structure:
+새 문의 자동 수신(현재 전체 연결 미완료) → 기존 처리 엔진 → 원본 조사·허용 조치 → 독립 결과 확인 → 필요한 사람 요청 → 응답 검증·재개 → 같은 원래 문의에 결과 기록을 목표로 합니다.
 
-- **`force-app/main/default/`** - Your metadata source files live in this default package directory. You can configure additional package directories in the `sfdx-project.json` file.
-- **`config/`** - Scratch org definitions and project settings
-- **`scripts/`** - Automation scripts for common tasks
-- **`sfdx-project.json`** - Project manifest that defines package directories, namespace, API version, and other project-level settings
+- Salesforce: 문의 원문·처리 요약·결과 보관. 일반 댓글 자체가 인터랙티브 상세 화면은 아닙니다.
+- `tools/voc-intake/`: Java 처리 엔진·수신 연결·안전 검사·업무 기록·상세 화면.
+- `data/connection-check/intake-only/`: 재사용 가능한 합성 문의·원본 초기값·시험 정책.
+- `tools/voc-intake/test/fixtures/`: 명시적으로 합성한 재생 입력. 실제 API·AI 실행 증거가 아닙니다.
+- `force-app/`: 기존 Salesforce 메타데이터. 저장소에 있다는 것이 org 배포 완료를 뜻하지 않습니다.
 
-See [Salesforce DX Project Configuration](https://developer.salesforce.com/docs/atlas.en-us.sfdx_dev.meta/sfdx_dev/sfdx_dev_ws_config.htm).
+## 문서 읽는 순서
 
-## Get Started
+1. [쉬운 제품 설명](docs/PRD-easy.md): 제품 흐름과 현재 한계.
+2. [전체 요구사항](docs/PRD.md): 제품 전체 요구·안전 조건. 과거 현황은 시점을 표시합니다.
+3. [로컬 설정과 자료 구분](docs/LOCAL-SETUP.md): 비공개 org 설정·합성 자료·검증 원본의 경계.
+4. [핵심 처리 흐름](docs/development/workflow.md), [제한 수신 연결](docs/development/inbox-runner.md), [문의 상세 화면](docs/development/inquiry-summary.md): 부품별 계약과 당시 검증 기록.
 
-Ready to start developing? The [Get Started with Salesforce DX](https://developer.salesforce.com/docs/atlas.en-us.sfdx_dev.meta/sfdx_dev/sfdx_dev_get_started_dx.htm) guide walks you through your first project, from creating a scratch org to creating a simple Apex class or LWC to deploying your code to a sandbox.
+`docs/PRD-easy-review.md`는 D2 과제 계획서 작성본입니다. 과제 작성 당시의 첫 버전 범위·후속 제안을 설명하며 개발 현황의 단일 기준은 아닙니다. 이 파일이 작업 트리에만 있고 커밋되지 않은 경우 원격에는 포함되지 않습니다.
 
-## Common Salesforce CLI Commands
+`docs/PRD.html`, `docs/proposal.html`은 이전 설명용 산출물입니다. 구현 현황이 오래됐으므로 최신 상태의 기준으로 사용하지 않습니다. `docs/design/`은 합성 배치 시안이며 실제 인수·전송 버튼이 아닙니다. 제외된 비교본 링크는 원격에서 열리지 않을 수 있습니다. `docs/archive/`는 과거 문서로 현행 개발 규칙이 아닙니다.
 
-Here are common CLI commands that you'll use the most:
+## 로컬 실행·시험 전 확인
 
-- `sf org login web`: Authorize an org
-- `sf org open`: Open your org in a browser
-- `sf org create scratch`: Create a scratch org
-- `sf project deploy start`: Deploy metadata to your org
-- `sf project retrieve start`: Retrieve metadata from your org
-- `sf template generate <artifact>`: Scaffold new components, such as Apex classes and triggers, LWC components, Lightning apps, and more
-- `sf apex <command>`: Run Apex tests, run anonymous Apex blocks, and view logs
-- `sf data <command>`: Work with test data
-- `sf alias <command>`: Manage org aliases
-- `sf config <command>`: Configure CLI settings
+Java 연결부는 JDK 21과 고정 의존성을 사용하고, 실제 추론에는 Hermes, 실제 Salesforce 접속에는 Salesforce CLI가 필요합니다. 설정·도구 존재와 실제 운전 승인은 별개입니다. 셸 래퍼는 빌드 생성이나 의존성 다운로드를 할 수 있으므로 실행 전에 소스와 [로컬 설정](docs/LOCAL-SETUP.md)을 확인합니다.
 
-## Use Agentforce Vibes to Build Lightning Apps
+개별 `test*.sh`는 합성 검사를 포함하며 전체 실행의 허용 범위를 확인해야 합니다. 기존 완료 폴더나 과거 라이브 운전 스크립트를 재실행하지 않습니다. 새 검사는 승인 범위에서 별도의 scratch 복제본·새 build·새 실행 폴더로 수행합니다. 이 문서 정리는 새 시험 실행 결과가 아닙니다.
 
-Transform your ideas into custom Lightning apps that extend CRM workflows directly in Lightning Experience. Through natural conversations with Agentforce Vibes, implement custom objects and fields, complex business logic, and dynamic UI components. See [Build a Lightning App Using Agentforce Vibes](https://developer.salesforce.com/docs/platform/einstein-for-devs/guide/lexapp-overview.html).
+## 안전과 공개 자료
 
-## Additional Resources
+- 고객 자동 발송·자동 종결, 임의 신규 주문·추가 결제·환불·취소는 별도 승인 없이 실행하지 않습니다.
+- 실제 org 쓰기는 명시 승인된 가상 Case·행동·기간·현재 안전 조건으로 제한합니다. 과거 시험 허가나 환경변수는 새 실행의 포괄 승인이 아닙니다.
+- 인증정보·개인 경로가 있는 문서·실행 허가·장부·원시 응답·스크린샷·빌드·캐시는 Git 공유에서 제외합니다. 원본은 삭제하지 않고 로컬에 보존합니다.
+- 개발 문서의 비공개 근거 표시는 로컬 실행 기록을 가리킵니다. 해당 원본 없이도 읽을 수 있는 범위 설명이지, 외부 검토자가 실제 실행을 재검증했다는 뜻은 아닙니다.
 
-- [Agentforce Vibes Developer Guide](https://developer.salesforce.com/docs/platform/einstein-for-devs/guide/einstein-overview.html)
-- [Salesforce CLI Installation Guide](https://developer.salesforce.com/docs/atlas.en-us.sfdx_setup.meta/sfdx_setup/sfdx_setup_intro.htm)
-- [Salesforce DX Developer Guide](https://developer.salesforce.com/docs/atlas.en-us.sfdx_dev.meta/sfdx_dev/)
-- [Salesforce CLI Command Reference](https://developer.salesforce.com/docs/atlas.en-us.sfdx_cli_reference.meta/sfdx_cli_reference/)
-- [Salesforce CLI Plugin Development Guide](https://developer.salesforce.com/docs/platform/salesforce-cli-plugin/guide/conceptual-overview.html)
-- [Salesforce VS Code Extensions Documentation](https://developer.salesforce.com/tools/vscode/)
+업무 시간·조회·개입·복구 부담의 절감 효과와 현업 수요는 아직 입증하지 않았습니다.

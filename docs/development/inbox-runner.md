@@ -1,5 +1,7 @@
 # 문의 수신 연결 — 담당 B (기능 3·4)
 
+> 문서 범위: 이 문서는 해당 부품의 계약·단계별 개발 기록입니다. 본문의 “현재”, 미지원 설명과 검사 결과는 각 기록 시점에 한정합니다. 이후 지정 문의의 Salesforce 수신·화면 응답·동일 문의 반영 제한 시험은 [저장소 안내](../../README.md)의 현황과 구분해 읽습니다. 새 문의 자동 발견·접수 전체 연결과 운영 완료를 입증한 문서는 아닙니다.
+
 ## real-org-connection-003 — 확정 댓글 본문충돌과 신규 한도 분리
 
 확정 APPLIED/REJECTED 경계 댓글의 본문이 변경되면 기존 `REJECTED_CONFLICT` 거부와 원래 intent/result 보존은 유지하되, `duplicate_conflicts`로 별도 집계한다. 신규 `processed`/`rejected`/`duplicates`에는 포함하지 않아 inclusive cursor + `max_events=1`에서도 뒤의 정상 Y를 처리한다. 이는 댓글 본문변경 허용이나 원래 결과 덮어쓰기가 아니다. UNKNOWN/손상 장부의 보류 우선순위, 현재 권한 검사, cursor 영속저장 성공 후 since 갱신은 변경하지 않았다.
@@ -59,7 +61,7 @@ bash tools/voc-intake/inbox.sh poll --settings <새-scratch/poll-settings.json>
 
 ### 검증과 미확인
 
-새 [inbox-runner-002 검증](../verification/inbox-runner-002/README.md): 기존 447 + 당시 A 78 + B 68 = **593 PASS / 17개 스크립트 종료 0**. B는 종전 43개와 새 polling 25개를 함께 실행했다. 최종 복제본과 원본 소스 지문 불일치 0이다.
+새 inbox-runner-002 검증 (로컬 보관·Git 공유 제외: `docs/verification/inbox-runner-002/README.md`): 기존 447 + 당시 A 78 + B 68 = **593 PASS / 17개 스크립트 종료 0**. B는 종전 43개와 새 polling 25개를 함께 실행했다. 최종 복제본과 원본 소스 지문 불일치 0이다.
 
 실제 shell CLI·A sf Source 코드를 가짜 sf subprocess로 실행해 신규 Case→인수→완료보고→현재 로컬 HTTP 검증→별도 프로세스 재시작을 확인했다. 실 org 호출·새 라이브 모델은 0회다. `scope_file:null`의 제품 CLI에서 fake-sf 호출도 추가 0회임을 확인했다. **실제 Salesforce 연결 코드의 존재/합성 검증과 실제 외부 polling 성공은 다르다.** 시험 Case 지정·실제 직원 Auth·실서비스 데이터/권한/부하 검증·PC 종료 중 실행·CRM 쓰기·고객 발송은 남아 있다. 네 기능 전체 완료는 아니다.
 
@@ -80,7 +82,7 @@ bash tools/voc-intake/inbox.sh poll --settings <새-scratch/poll-settings.json>
 
 ## A와 B의 소유권
 
-공유 기준: [salesforce-adapter.md](salesforce-adapter.md).
+공유 기준: salesforce-adapter.md (로컬 보관·Git 공유 제외: `docs/development/salesforce-adapter.md`).
 
 | 대상 | 소유·호출 |
 |---|---|
@@ -179,7 +181,7 @@ bash tools/voc-intake/inbox.sh run \
 
 ## 검증과 부족한 부분
 
-최종 동결 통합 회귀는 **기존 447 + A 43 + B 43 = 533건 PASS / 17개 스크립트 exit 0**이다. 회귀 중 소스 변경 0, 종료 후 현재 소스와 시험 스냅샷 불일치 0을 확인했다. 자동 binding 기록 유실도 범위 밖 이벤트로 영구 소비하지 않도록 RED → GREEN으로 보완했다. 앞선 개발 중 A assertion/설정 지문 예외 실패 및 소스 변경 관측도 원출력으로 보존했다. 상세 소스 해시·명령·보존 대조·판정은 [검증 보고서](../verification/inbox-runner-001/README.md)를 본다. 이 결과를 이후 변경본이나 실 org 성공으로 확대하지 않는다.
+최종 동결 통합 회귀는 **기존 447 + A 43 + B 43 = 533건 PASS / 17개 스크립트 exit 0**이다. 회귀 중 소스 변경 0, 종료 후 현재 소스와 시험 스냅샷 불일치 0을 확인했다. 자동 binding 기록 유실도 범위 밖 이벤트로 영구 소비하지 않도록 RED → GREEN으로 보완했다. 앞선 개발 중 A assertion/설정 지문 예외 실패 및 소스 변경 관측도 원출력으로 보존했다. 상세 소스 해시·명령·보존 대조·판정은 검증 보고서 (로컬 보관·Git 공유 제외: `docs/verification/inbox-runner-001/README.md`)를 본다. 이 결과를 이후 변경본이나 실 org 성공으로 확대하지 않는다.
 
 남은 것: 실제 승인 시험 Case 지정, 실제 직원/CreatedBy 출처 인증, 실제 댓글 수신 transport, 운영 재배정/요청 교체의 이관 정책, A의 운영 읽기 연결과 B 파일 반복수신의 제품 CLI 통합, PC 종료 중 지속 실행, 상시 운영/스케줄/알림, 고객 발송·CRM 쓰기·문의 종결. 이 항목들은 완료로 표시하지 않는다.
 
@@ -200,7 +202,7 @@ bash tools/voc-intake/inbox.sh run \
 
 ### 새 검증
 
-중요 3건/표시 1건 각각 실제 assertion RED(exit 1) → GREEN(exit 0)을 보존했다. 003 소스 스냅샷의 제품 17개 스크립트를 새 scratch 복제본에서 다시 실행하여 **기존 core 447 + A 91 + B 78 = 616 PASS, 비정상 종료/실패 assertion 0**을 확인했다. 이전 593 PASS나 002의 fake-sf 증거를 새 버전의 통과 근거로 재사용하지 않았다. 상세 명령·실패·지문·보존 대조: [inbox-runner-003 검증 보고서](../verification/inbox-runner-003/README.md). 001/002 증거는 불변이다.
+중요 3건/표시 1건 각각 실제 assertion RED(exit 1) → GREEN(exit 0)을 보존했다. 003 소스 스냅샷의 제품 17개 스크립트를 새 scratch 복제본에서 다시 실행하여 **기존 core 447 + A 91 + B 78 = 616 PASS, 비정상 종료/실패 assertion 0**을 확인했다. 이전 593 PASS나 002의 fake-sf 증거를 새 버전의 통과 근거로 재사용하지 않았다. 상세 명령·실패·지문·보존 대조: inbox-runner-003 검증 보고서 (로컬 보관·Git 공유 제외: `docs/verification/inbox-runner-003/README.md`). 001/002 증거는 불변이다.
 
 ## 004 결합조건 보완 — 중복 한도와 JSONL 결과불명
 
@@ -211,4 +213,6 @@ bash tools/voc-intake/inbox.sh run \
 
 두 결합조건의 7개 세부 사례(기아 1개, JSONL result 없음/손상/UNKNOWN × 본문 변경/권한 철회 6개)를 각각 **실행 assertion RED(exit 1) → GREEN(exit 0)**으로 검증했다. 새 scratch 복제본의 17개 제품 시험은 **기존 core 447 + A 91 + B 85 = 623 PASS, 비정상 종료/실패 assertion 0**이다. 과거 616 PASS를 새 결합조건 입증으로 사용하지 않았다. 실제 org 호출/새 라이브 모델 호출은 0회이며 실 org 응답 왕복·직원 인증은 미확인이다.
 
-보고서·RED/GREEN·회귀·소스 지문·보존 대조: [inbox-runner-004](../verification/inbox-runner-004/README.md).
+보고서·RED/GREEN·회귀·소스 지문·보존 대조: inbox-runner-004 (로컬 보관·Git 공유 제외: `docs/verification/inbox-runner-004/README.md`).
+
+> 공유 범위: `docs/verification/`의 원본과 비공개 개발 문서는 로컬 보관 자료입니다. 해당 경로·명령은 과거 실행 설명일 수 있으며 새 복제본에서 바로 실행할 수 있는 안내가 아닙니다. 완료 폴더에 대한 serve·report·재운전으로 시험을 반복하지 말고, 승인된 새 scratch 환경만 사용합니다.

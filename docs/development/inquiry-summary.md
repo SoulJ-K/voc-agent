@@ -1,5 +1,7 @@
 # 한눈에 보는 문의 요약 화면
 
+> 문서 범위: 이 문서는 해당 부품의 계약·단계별 개발 기록입니다. 본문의 “현재”, 미지원 설명과 검사 결과는 각 기록 시점에 한정합니다. 이후 지정 문의의 Salesforce 수신·화면 응답·동일 문의 반영 제한 시험은 [저장소 안내](../../README.md)의 현황과 구분해 읽습니다. 새 문의 자동 발견·접수 전체 연결과 운영 완료를 입증한 문서는 아닙니다.
+
 ## 2026-11-23 — 채택 C안 v3 제품 적용 (화면 A)
 
 - 기존 `InquirySummary.view`를 그대로 소비한다. 원문 → 하나의 초록 확인/빨강 현재 지점 rail → 문장 속 `접수 확인`·`조회 조건` 열람 → 실제 인수·질문·보고 → 접힌 처리 이력 순서이며, 다섯 칸 보고서로 바꾸지 않았다. 원래 접수 제목은 작은 보조 문구로, 현재 상태 제목은 실제 status/검증/중지/요청에 따라 동적으로 표시한다.
@@ -7,7 +9,7 @@
 - 문장 속 버튼은 같은 문맥의 네이티브 details를 열고 `aria-expanded`를 동기화한다. 로컬 DOM 열람만 하며 업무/AI/외부 조회를 호출하지 않는다. 운영 설정·코드 위치와 오설정 여부는 미확인으로 유지한다. 저장 파일 경로와 원시 JSON은 접힌 이력 안의 보조 근거에 남긴다.
 - 기존 DOM ID, nonce 템플릿, textContent, endpoint, 요청/응답번호, 인수 전후 실행조건, busy 중복 제출 방지, 오류 시 자동 재시도 금지를 유지했다. API 서버/엔진/정책은 화면 A가 수정하지 않았다.
 - 선택 객체 `view.crm_reflection`의 status/message/source_case_id/last_verified_at을 업무 상태와 별도 표시한다. 객체가 없으면 기존 summary의 미연결/상태로 정상 fallback한다. 반영 VERIFIED를 주문 표시·문의 해결로 승격하지 않고, 반영 실패를 사람 응답 실패나 업무 재실행으로 처리하지 않는다. 실제 자동 반영 연결은 B 소유 기능이며 A의 합성 표시 시험을 실 org 왕복으로 보고하지 않는다.
-- 새 scratch에서 엄격 javac, 소유부분 회귀와 실제 ego-browser의 질문 → 인수 → 미수정 보고 대기 → 합성 사람의 외부 필터 수정 → 새 보고 검증을 확인했다. 데스크톱/375px·상태변형·미확인·안전 텍스트·접힌 이력도 확인했다. 정확한 명령/RED·GREEN/실패 원인/소스 SHA/미완료는 [inquiry-c3-product-001](../verification/inquiry-c3-product-001/README.md).
+- 새 scratch에서 엄격 javac, 소유부분 회귀와 실제 ego-browser의 질문 → 인수 → 미수정 보고 대기 → 합성 사람의 외부 필터 수정 → 새 보고 검증을 확인했다. 데스크톱/375px·상태변형·미확인·안전 텍스트·접힌 이력도 확인했다. 정확한 명령/RED·GREEN/실패 원인/소스 SHA/미완료는 inquiry-c3-product-001 (로컬 보관·Git 공유 제외: `docs/verification/inquiry-c3-product-001/README.md`).
 
 아래의 최초 구현·이전 성적과 ‘CRM 미연결’ 설명은 당시 기록이며, 이번 연결 기능의 최신 판정은 별도 B 연결 문서 및 호스트 통합 결과를 따른다.
 
@@ -17,7 +19,7 @@
 - 기대 인스턴스는 `state.backend_instance`, 기대 원본 지문은 검증된 `actions/state.json`의 원래 action 송신 entry에서 가져온다. 준비 이벤트의 문의·업무·대상과 송신 entry의 action·업무·대상·인스턴스를 현재 문의에 결속한다. snapshot 자신을 기대값 출처로 사용하지 않는다. 장부는 잠금/쓰기 helper 없이 읽기만 한다.
 - 화면 설정 근거의 원래 dispatch 정체성도 같은 장부와 대조한다. 운영 설정·코드 위치와 오설정 여부는 계속 미확인이다.
 - 상단 결과·이미 접수 안내·접수 상세는 true/false/null을 구분한다. READY_FOR_CLOSEOUT 기록이 있어도 현재 읽은 근거가 미확인이면 성공 배지·표시확인 제목을 내지 않는다. 진행 이력은 과거 기록으로 보존한다.
-- 두 결함 각각 assertion RED→GREEN, 전체 view/실제 HTTP API·기존 화면 회귀 및 새 합성 6상황의 데스크톱/모바일 실제 브라우저를 검사했다. 최신 동결 증거는 [inquiry-evidence-002](../verification/inquiry-evidence-002/README.md)이며 001 완료 증거는 수정하지 않았다.
+- 두 결함 각각 assertion RED→GREEN, 전체 view/실제 HTTP API·기존 화면 회귀 및 새 합성 6상황의 데스크톱/모바일 실제 브라우저를 검사했다. 최신 동결 증거는 inquiry-evidence-002 (기존 문서의 참조 경로·현재 파일 확인 불가: `docs/verification/inquiry-evidence-002/README.md`)이며 001 완료 증거는 수정하지 않았다.
 
 ## 2026-11-21 접수·설정 근거 표시 (B)
 
@@ -28,7 +30,7 @@
 - 위치: 같은 문의 내부의 실제 저장 파일 상대경로와 JSON 항목 위치만 표시한다. 이것은 운영 설정이나 코드 수정 위치가 아니다. 운영 설정·규칙·코드 위치와 오설정 여부는 원본 계약에 없으므로 **미확인**이다. 제외되었다는 사실만으로 오설정이라고 단정하지 않는다.
 - 자료가 없거나 연결 검증에 실패하면 미확인으로 남긴다. 새 reader는 문의 밖·심볼릭 링크 경로를 거부한다. core·정책·거래 원본·화면 필터·Salesforce 파일은 수정하지 않았다.
 
-새 scratch에서 assertion RED(exit1)→GREEN(exit0), 엄격컴파일 및 소유부분 회귀, 새 합성 문의 브라우저 확인을 수행했다. 상세 결과와 소스 SHA는 [inquiry-evidence-001](../verification/inquiry-evidence-001/README.md). 실제 AI·실 org·Salesforce 댓글의 인터랙티브 화면·배포·외부 딥링크는 이번 검증 범위가 아니다.
+새 scratch에서 assertion RED(exit1)→GREEN(exit0), 엄격컴파일 및 소유부분 회귀, 새 합성 문의 브라우저 확인을 수행했다. 상세 결과와 소스 SHA는 inquiry-evidence-001 (로컬 보관·Git 공유 제외: `docs/verification/inquiry-evidence-001/README.md`). 실제 AI·실 org·Salesforce 댓글의 인터랙티브 화면·배포·외부 딥링크는 이번 검증 범위가 아니다.
 
 ## 무엇이 연결됐나
 
@@ -119,7 +121,7 @@ bash tools/voc-intake/inquiry.sh serve \
 
 ## 실제 확인 결과
 
-[검증 기록](../verification/inquiry-summary-001/README.md)을 참고하세요.
+검증 기록 (로컬 보관·Git 공유 제외: `docs/verification/inquiry-summary-001/README.md`)을 참고하세요.
 
 - 신규 10개 + 기존 회귀 416개 = 426개 통과·실패 0개.
 - 새 합성 문의에서 실제 브라우저로 질문·검토 인수·미수정 보고의 대기·수정 후 보고의 실제 검증과 상태 갱신을 확인.
@@ -128,3 +130,5 @@ bash tools/voc-intake/inquiry.sh serve \
 - 데스크톱 1280px·모바일 375px에서 가로 넘침 없음, 과거 질문 접기와 동작 숨김 확인. 모바일 상태 제목의 한 글자 줄바꿈을 보완했습니다.
 
 **바로 다음 작업:** 제공된 화면에서 원래 문의·처리 흐름·지금 필요한 일을 별도 파일을 뒤지지 않고 이해할 수 있는지 사용자와 확인합니다. 별도 초안 생성 기능이나 고객 발송·CRM·종결 기능을 자동으로 다음 구현에 추가하지 않습니다.
+
+> 공유 범위: `docs/verification/`의 원본과 비공개 개발 문서는 로컬 보관 자료입니다. 해당 경로·명령은 과거 실행 설명일 수 있으며 새 복제본에서 바로 실행할 수 있는 안내가 아닙니다. 완료 폴더에 대한 serve·report·재운전으로 시험을 반복하지 말고, 승인된 새 scratch 환경만 사용합니다.

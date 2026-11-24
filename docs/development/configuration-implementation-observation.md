@@ -1,5 +1,7 @@
 # 조사 당시 조건 재평가 구현 관측
 
+> 문서 범위: 이 문서는 해당 부품의 계약·단계별 개발 기록입니다. 본문의 “현재”, 미지원 설명과 검사 결과는 각 기록 시점에 한정합니다. 이후 지정 문의의 Salesforce 수신·화면 응답·동일 문의 반영 제한 시험은 [저장소 안내](../../README.md)의 현황과 구분해 읽습니다. 새 문의 자동 발견·접수 전체 연결과 운영 완료를 입증한 문서는 아닙니다.
+
 ## 확인한 것과 확인하지 않은 것
 
 새 합성 화면 조사에서 **조사 당시 조건 재평가 구현**을 설정 상세에 연결한다. `SyntheticDisplayService`의 기존 조건 평가가 실행되는 동안 `StackWalker(RETAIN_CLASS_REFERENCE)`로 실제 `Class` 참조를 대조한 프레임의 클래스·메서드·JVM descriptor를 얻는다. 해당 호출이 산출한 주문 일치/점포 일치/상태 포함/최종 포함 결과의 지문과 함께 저장한다. 표시 위치를 소스 문자열에서 만들어내지 않는다.
@@ -23,4 +25,6 @@
 
 신규 `test-configuration-implementation.sh`는 활성 프로필의 새 scratch 복제본에서만 실행하며 기존 고정 jar가 없으면 다운로드하지 않고 중단한다. 엄격 전체 Java 컴파일과 관측/변조/fallback/옛 계약/현재 소스 삭제/새 읽기 전용 HTML fixture 검사를 수행한다. `--regression`은 기존 시험 메서드 중 필터 수정 helper를 실행하지 않는 부분만 재사용한다. 승인 시간초과가 난 필터 수정 helper 및 동일 효과의 수정 경로를 재시도하지 않는다. 따라서 전체 회귀 완료 주장이 아니다.
 
-실제 assertion RED→GREEN, 원출력, 최종 지문, 새 fixture 위치는 [검증 기록](../verification/configuration-implementation-001/README.md)과 `frozen-results.json`에 남긴다. 호스트 새 전체 통합 검사(거절된 수정 경로는 계속 제외/별도 판단), 브라우저 375px/펼침/반복 GET·검토 동작 및 독립 검토 후 최종 마감한다.
+실제 assertion RED→GREEN, 원출력, 최종 지문, 새 fixture 위치는 검증 기록 (로컬 보관·Git 공유 제외: `docs/verification/configuration-implementation-001/README.md`)과 `frozen-results.json`에 남긴다. 호스트 새 전체 통합 검사(거절된 수정 경로는 계속 제외/별도 판단), 브라우저 375px/펼침/반복 GET·검토 동작 및 독립 검토 후 최종 마감한다.
+
+> 공유 범위: `docs/verification/`의 원본과 비공개 개발 문서는 로컬 보관 자료입니다. 해당 경로·명령은 과거 실행 설명일 수 있으며 새 복제본에서 바로 실행할 수 있는 안내가 아닙니다. 완료 폴더에 대한 serve·report·재운전으로 시험을 반복하지 말고, 승인된 새 scratch 환경만 사용합니다.

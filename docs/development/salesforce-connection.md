@@ -1,5 +1,7 @@
 # Salesforce 형식 Case 한 건의 로컬 연결 계약
 
+> 문서 범위: 이 문서는 해당 부품의 계약·단계별 개발 기록입니다. 본문의 “현재”, 미지원 설명과 검사 결과는 각 기록 시점에 한정합니다. 이후 지정 문의의 Salesforce 수신·화면 응답·동일 문의 반영 제한 시험은 [저장소 안내](../../README.md)의 현황과 구분해 읽습니다. 새 문의 자동 발견·접수 전체 연결과 운영 완료를 입증한 문서는 아닙니다.
+
 ## 완료 범위
 
 **합성 Salesforce Case 한 건 수신 → 기존 Java 엔진 → 같은 Case의 내부 결과 댓글 → HTTP readback** 한 경로를 격리 로컬 시험으로 검증했다. 실제 Salesforce 어댑터 연결 완료가 아니다. 실제 org 조회·쓰기·배포·인증은 구현·실행하지 않았다.
@@ -88,7 +90,7 @@ TMPDIR="$(mktemp -d "$HERMES_HOME/cache/scratch/sf-contract.XXXXXX")" \
 python3 docs/verification/salesforce-connection-001/run-regression.py
 ```
 
-최종 실행은 **기존 426 + 신규 21 = 447 PASS, FAIL 0**, 15개 제품 시험 스크립트 모두 종료코드 0이다. 상세 명령·RED/GREEN·원출력·해시는 [검증 보고서](../verification/salesforce-connection-001/README.md)를 본다. 모델 응답은 합성이며 새 라이브 AI 호출은 0회다.
+최종 실행은 **기존 426 + 신규 21 = 447 PASS, FAIL 0**, 15개 제품 시험 스크립트 모두 종료코드 0이다. 상세 명령·RED/GREEN·원출력·해시는 검증 보고서 (로컬 보관·Git 공유 제외: `docs/verification/salesforce-connection-001/README.md`)를 본다. 모델 응답은 합성이며 새 라이브 AI 호출은 0회다.
 
 ## 미지원·남은 승인 — 이번 작업에서는 착수하지 않음
 
@@ -100,3 +102,5 @@ python3 docs/verification/salesforce-connection-001/run-regression.py
 - 파일 장부 전체의 악의적 삭제/동시 변조·전원 장애의 모든 원자 복구·자동 재시도는 보장하지 않는다.
 
 **이 한 기능의 로컬 계약 검증을 끝으로 중단한다. 후속 기능이나 실제 org 연결을 시작하지 않는다.**
+
+> 공유 범위: `docs/verification/`의 원본과 비공개 개발 문서는 로컬 보관 자료입니다. 해당 경로·명령은 과거 실행 설명일 수 있으며 새 복제본에서 바로 실행할 수 있는 안내가 아닙니다. 완료 폴더에 대한 serve·report·재운전으로 시험을 반복하지 말고, 승인된 새 scratch 환경만 사용합니다.

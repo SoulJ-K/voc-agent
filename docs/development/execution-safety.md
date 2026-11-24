@@ -1,5 +1,7 @@
 # 실행 전 안전 검사·의도 기록 — 6번 첫 연결
 
+> 문서 범위: 이 문서는 해당 부품의 계약·단계별 개발 기록입니다. 본문의 “현재”, 미지원 설명과 검사 결과는 각 기록 시점에 한정합니다. 이후 지정 문의의 Salesforce 수신·화면 응답·동일 문의 반영 제한 시험은 [저장소 안내](../../README.md)의 현황과 구분해 읽습니다. 새 문의 자동 발견·접수 전체 연결과 운영 완료를 입증한 문서는 아닙니다.
+
 ## 무엇을 하는가
 
 **조사 결과가 “재전송 안전 확인 필요”이면 현재 원본을 다시 읽고, 대상·권한·조건·중복·중지·인계를 검사해 실행 의도를 기록합니다. 아직 주문은 보내지 않습니다.**
@@ -118,6 +120,8 @@ bash tools/voc-intake/safety.sh prepare \
 
 파일: `tools/voc-intake/src/ExecutionSafety.java`, `SafetyLedger.java`, `test/ExecutionSafetyTest.java`, `safety.sh`, `test-safety.sh`.
 
-근거: [6번 검증 기록](../verification/execution-safety-001/README.md).
+근거: 6번 검증 기록 (로컬 보관·Git 공유 제외: `docs/verification/execution-safety-001/README.md`).
 
 **다음 작업:** 7번, 가상 외부 주문 서비스의 조건 확인·중복 방지를 먼저 구현/검증하고, 같은 원본 주문의 허용된 재전송과 실제 접수 결과 확인을 안전 검사에 연결합니다. 실제 운영 주문·결제 API 쓰기 승인은 아닙니다.
+
+> 공유 범위: `docs/verification/`의 원본과 비공개 개발 문서는 로컬 보관 자료입니다. 해당 경로·명령은 과거 실행 설명일 수 있으며 새 복제본에서 바로 실행할 수 있는 안내가 아닙니다. 완료 폴더에 대한 serve·report·재운전으로 시험을 반복하지 말고, 승인된 새 scratch 환경만 사용합니다.
