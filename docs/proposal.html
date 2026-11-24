@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="description" content="가상 온라인 주문 플랫폼의 문의 조사·허용된 처리·실제 결과 확인과 사람 협업을 연결하는 VOC 업무 처리 자동화 서비스 기획안">
+<title>VOC 업무 처리 자동화 서비스 — 프로젝트 기획안</title>
+<style id="mira-design">/* Mira — PRD reading surface. All visual tokens are design proposals,
+   not extracted brand values. No external assets or generated text. */
+:root {
+  color-scheme: light;
+  --paper: #FFFFFF;
+  --soft: #F6F7F5;
+  --wash: #EEF2EF;
+  --ink: #242A30;
+  --muted: #58616A;
+  --accent: #245C53;
+  --rule: #D5DCD7;
+  --font-reading: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", "Noto Sans KR", sans-serif;
+  --font-code: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-family: var(--font-reading);
+  font-size: 16px;
+  scroll-padding-top: 24px;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 17px;
+  line-height: 1.85;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+a {
+  color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+a:hover { text-decoration-thickness: 2px; }
+a:focus-visible, [tabindex]:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+::selection { color: var(--ink); background: var(--wash); }
+.skip-link {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip-link:focus {
+  position: fixed;
+  z-index: 10;
+  top: 12px;
+  left: 12px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 12px 20px;
+  overflow: visible;
+  clip-path: none;
+  white-space: normal;
+  background: var(--paper);
+  outline: 3px solid var(--accent);
+}
+.page-top, .layout, .page-footer {
+  width: min(1200px, calc(100% - 80px));
+  margin-inline: auto;
+}
+.page-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 80px;
+  padding-block: 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.document-mark {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+}
+.document-mark span {
+  margin-left: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+.document-type, .nav-eyebrow {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 244px minmax(0, 1fr);
+  gap: 56px;
+  align-items: start;
+  padding-top: 44px;
+  padding-bottom: 64px;
+}
+.sidebar {
+  min-width: 0;
+  position: sticky;
+  top: 24px;
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 0 16px 12px 0;
+  border-right: 1px solid var(--rule);
+}
+.nav-eyebrow { margin: 0 0 12px; }
+.sidebar ol { list-style: none; margin: 0; padding: 0; }
+.sidebar li { margin: 0; padding: 0; }
+.sidebar a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 6px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  text-decoration: none;
+  border-radius: 3px;
+}
+.sidebar a:hover, .sidebar a:focus-visible {
+  color: var(--accent);
+  background: var(--soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sidebar .appendix-link {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+  color: var(--accent);
+}
+main { min-width: 0; max-width: 100%; }
+.document-body { max-width: 860px; }
+h1, h2, h3, h4, h5, h6 {
+  color: var(--ink);
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: -0.025em;
+  scroll-margin-top: 28px;
+}
+[id] { scroll-margin-top: 28px; }
+h1 {
+  margin: 0 0 14px;
+  font-size: clamp(27px, 2.55vw, 36px);
+  line-height: 1.4;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+.document-body > h1 + p {
+  margin: 0 0 32px;
+  color: var(--muted);
+  font-size: 14px;
+}
+h2 {
+  margin: 64px 0 22px;
+  padding-top: 24px;
+  border-top: 1px solid var(--rule);
+  font-size: 25px;
+}
+.document-body > h1 + p + h2 {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+h3 { margin: 36px 0 14px; font-size: 20px; }
+h4 { margin: 28px 0 12px; font-size: 18px; }
+h5, h6 { margin: 24px 0 10px; font-size: 17px; }
+p { margin: 0 0 18px; }
+strong { font-weight: 700; }
+ul, ol { margin: 16px 0 24px; padding-left: 1.5em; }
+li { padding-left: 0.15em; margin-block: 7px; }
+li > ul, li > ol { margin-block: 8px; }
+li > p { margin-bottom: 10px; }
+blockquote {
+  margin: 24px 0;
+  padding: 18px 22px;
+  background: var(--wash);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+}
+blockquote > :last-child { margin-bottom: 0; }
+.table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 22px 0 26px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted) var(--soft);
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 16px;
+  line-height: 1.75;
+  text-align: left;
+}
+.table-wrap > table { min-width: 580px; }
+th, td {
+  padding: 13px 16px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+th { background: var(--wash); font-weight: 700; }
+th + th, td + td { border-left: 1px solid var(--rule); }
+tbody > tr:last-child > td { border-bottom: 0; }
+tbody > tr:nth-child(even) { background: var(--soft); }
+.document-body td:first-child {
+  width: 23%;
+  min-width: 120px;
+  font-weight: 600;
+}
+code, pre { font-family: var(--font-code); }
+code {
+  padding: 0.12em 0.28em;
+  border-radius: 2px;
+  background: var(--soft);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+pre {
+  max-width: 100%;
+  margin: 20px 0 28px;
+  padding: 20px;
+  background: var(--soft);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  font-size: 14px;
+  line-height: 1.75;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow-x: auto;
+}
+pre code {
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
+  white-space: inherit;
+}
+hr { margin-block: 32px; border: 0; border-top: 1px solid var(--rule); }
+.evidence-appendix {
+  margin-top: 80px;
+  padding-top: 8px;
+  border-top: 2px solid var(--rule);
+  color: var(--muted);
+  font-size: 16px;
+}
+.evidence-appendix > h2 { margin-top: 20px; padding-top: 0; border-top: 0; }
+.evidence-item {
+  min-width: 0;
+  margin-top: 40px;
+  padding-top: 24px;
+  border-top: 1px solid var(--rule);
+}
+.evidence-item > h3:first-child { margin-top: 0; font-size: 20px; }
+.evidence-item h3 { font-size: 18px; }
+.evidence-item h4, .evidence-item h5, .evidence-item h6 { font-size: 17px; }
+.evidence-path { margin-bottom: 26px; font-size: 14px; }
+.evidence-item table {
+  table-layout: fixed;
+  margin-block: 20px 24px;
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  font-size: 15px;
+}
+.evidence-item th, .evidence-item td { padding: 10px 12px; }
+.page-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  padding-block: 24px 36px;
+  border-top: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: 13px;
+}
+.page-footer a { display: inline-flex; min-height: 44px; align-items: center; }
+@media (max-width: 1050px) {
+  .page-top, .layout, .page-footer { width: calc(100% - 48px); }
+  .layout { grid-template-columns: 216px minmax(0, 1fr); gap: 32px; }
+  .document-mark span { display: block; margin-left: 0; }
+}
+@media (max-width: 800px) {
+  .layout { display: block; padding-top: 24px; }
+  .sidebar {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    padding: 0 0 20px;
+    margin-bottom: 32px;
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .sidebar ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 12px; }
+  .sidebar a { font-size: 13px; padding: 6px 4px; }
+  .sidebar .appendix-link { margin-top: 8px; padding-top: 8px; border-top: 0; }
+  h1 { font-size: 30px; }
+  h2 { margin-top: 48px; }
+}
+@media (max-width: 520px) {
+  .page-top, .layout, .page-footer { width: calc(100% - 36px); }
+  .page-top { gap: 12px; min-height: 68px; padding-block: 12px; }
+  .document-mark { font-size: 11px; }
+  .document-mark span { font-size: 12px; }
+  .document-type { max-width: 104px; font-size: 10px; line-height: 1.6; text-align: right; }
+  .layout { padding-top: 20px; padding-bottom: 40px; }
+  .sidebar { margin-bottom: 28px; padding-bottom: 16px; }
+  .nav-eyebrow { margin-bottom: 8px; font-size: 11px; }
+  .sidebar ol { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; }
+  .sidebar a { min-height: 44px; font-size: 12px; line-height: 1.5; }
+  h1 { font-size: 27px; }
+  h2 { font-size: 23px; margin-bottom: 18px; padding-top: 20px; }
+  h3 { font-size: 19px; margin-top: 30px; }
+  .document-body > h1 + p { margin-bottom: 24px; }
+  blockquote { padding: 16px; }
+  th, td { padding: 12px; }
+  pre { padding: 14px; }
+  .evidence-appendix { margin-top: 56px; }
+  .evidence-item th, .evidence-item td { padding: 8px; }
+  .page-footer { flex-direction: column; gap: 4px; }
+}
+@media print {
+  @page { size: A4 portrait; margin: 18mm 15mm; }
+  :root { font-size: 12pt; scroll-padding-top: 0; }
+  body {
+    color: #000000;
+    background: #FFFFFF;
+    font-size: 12pt;
+    line-height: 1.65;
+    word-break: normal;
+    overflow-wrap: anywhere;
+  }
+  /* Only navigation/chrome is omitted; article and evidence print in full. */
+  .skip-link, .page-top, .sidebar, .page-footer { display: none; }
+  .layout { display: block; width: 100%; margin: 0; padding: 0; }
+  main, .document-body, .evidence-appendix, .evidence-item {
+    width: 100%; max-width: none; min-width: 0;
+    color: #000000; font-size: 12pt;
+  }
+  h1 { font-size: 22pt; margin-bottom: 10pt; }
+  h2 { font-size: 17pt; margin: 25pt 0 12pt; padding-top: 12pt; }
+  h3, .evidence-item > h3:first-child { font-size: 14pt; margin: 18pt 0 9pt; }
+  h4, h5, h6, .evidence-item h3, .evidence-item h4,
+  .evidence-item h5, .evidence-item h6 { font-size: 12pt; }
+  h1, h2, h3, h4, h5, h6 {
+    color: #000000;
+    break-after: avoid-page;
+    page-break-after: avoid;
+    break-inside: avoid;
+  }
+  h1 + *, h2 + *, h3 + *, h4 + *, h5 + *, h6 + * { break-before: avoid-page; }
+  p, li { orphans: 3; widows: 3; }
+  p { margin-bottom: 10pt; }
+  .document-body > h1 + p, .evidence-path { color: #000000; font-size: 12pt; }
+  a { color: #000000; text-decoration: underline; }
+  .table-wrap {
+    width: 100%; max-width: none; overflow: visible;
+    margin: 12pt 0 16pt; border: 0; border-radius: 0;
+    break-inside: auto;
+  }
+  table, .table-wrap > table, .evidence-item table {
+    width: 100%; min-width: 0; max-width: 100%;
+    table-layout: fixed; font-size: 12pt; line-height: 1.5;
+    color: #000000; border: 1px solid #777777;
+  }
+  thead { display: table-header-group; }
+  tfoot { display: table-footer-group; }
+  tr { break-inside: auto; }
+  th, td, .evidence-item th, .evidence-item td {
+    min-width: 0; padding: 6pt; border: 1px solid #777777;
+    white-space: normal; overflow-wrap: anywhere; word-break: normal;
+  }
+  .document-body td:first-child { min-width: 0; }
+  th { background: #EEF2EF; }
+  tbody > tr:nth-child(even) { background: #FFFFFF; }
+  blockquote { padding: 10pt; margin: 12pt 0; background: #FFFFFF; }
+  pre, code, pre code {
+    font-size: 12pt; white-space: pre-wrap;
+    overflow-wrap: anywhere; word-break: break-word;
+  }
+  pre {
+    max-width: 100%; overflow: visible; padding: 8pt;
+    color: #000000; background: #FFFFFF;
+    break-inside: auto; box-decoration-break: clone;
+  }
+  code { background: #FFFFFF; }
+  .evidence-appendix { margin-top: 24pt; break-before: page; }
+  .evidence-item { margin-top: 20pt; padding-top: 12pt; break-inside: auto; }
+}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#document">본문으로 바로 가기</a>
+<header class="page-top"><a href="#document" class="document-mark">VOC AUTOMATION <span>서비스 기획안</span></a><span class="document-type">PROJECT PROPOSAL</span></header>
+<div class="layout">
+<aside class="sidebar"><nav aria-label="기획안 목차"><p class="nav-eyebrow">목차</p><ol><li><a href="#section-1">1. 기획 개요</a></li><li><a href="#section-2">2. 기획 배경과 대상 사용자</a></li><li><a href="#section-3">3. 대표 사용 시나리오</a></li><li><a href="#section-4">4. 주요 기능</a></li><li><a href="#section-5">5. 구현 방향</a></li><li><a href="#section-6">6. 개발 추진 계획</a></li><li><a href="#section-7">7. 기대 효과와 확인 방법</a></li><li><a href="#section-8">8. 적용 범위와 주요 유의사항</a></li></ol></nav></aside>
+<main id="document"><article class="document-body" aria-label="서비스 기획안 본문"><h1>VOC 업무 처리 자동화 서비스</h1>
+<p>프로젝트 기획안 · 가상 온라인 주문 플랫폼</p>
+<h2 id="section-1">1. 기획 개요</h2>
+<p><strong>문의가 들어온 뒤 담당자가 여러 시스템을 찾아다니며 조사하고 처리하는 일을 줄이는 서비스를 만들고자 한다.</strong></p>
+<p>기존 문의관리시스템에 모인 문의를 받아 주문·결제·가맹점 기록을 조사하고, 정해진 조건에서 허용된 처리를 수행한 뒤 실제 결과를 확인하는 서비스다. 자동으로 해결하기 어려운 부분은 확인한 근거와 필요한 판단을 정리해 담당자에게 요청하고, 응답을 확인한 뒤 처리를 이어가는 것을 목표로 한다.</p>
+<p>VOC는 고객의 불편·문의 등 현장에서 들어오는 의견과 요청을 뜻한다. 본 기획은 <strong>가상 온라인 주문 플랫폼의 주문·결제 운영지원 업무</strong>를 대상으로 한다.</p>
+<p>핵심은 답변 문장을 만드는 데 그치지 않고 <strong>조사 → 허용된 처리 → 결과 확인 → 필요한 사람 협업</strong>을 하나의 흐름으로 연결하는 것이다.</p>
+<h2 id="section-2">2. 기획 배경과 대상 사용자</h2>
+<h3>해결하려는 문제</h3>
+<p>주문과 결제 정보가 여러 시스템에 나뉘어 있으면, 문의 하나를 해결하기 위해 여러 기록을 각각 조회하고 비교해야 할 수 있다. 처리 후 결과를 다시 확인하고 다른 담당 부서에 조사 내용을 설명하는 일도 필요하다.</p>
+<p>다음은 이 기획에서 가정한 수작업 흐름이다.</p>
+<blockquote>
+<p>문의 확인 → 주문·결제·가맹점 기록 조회 → 원인 조사 → 조치 → 결과 재확인 → 답변 작성</p>
+</blockquote>
+<p>이 과정에서 반복되는 조회와 대조, 부서 간 전달, 결과 확인과 답변 준비를 줄이고자 한다. 이 업무 흐름은 설계를 위한 가정이며, 실제 현장의 수요와 소요 시간은 별도 확인이 필요하다.</p>
+<h3>누가 사용하는가</h3>
+<p>주요 사용자는 <strong>주문·결제 운영지원 담당자</strong>다. 문의를 보내는 소비자·가맹점·협력사·내부 직원과, 문의를 조사하고 처리하는 사용자를 구분한다.</p>
+<p>한 운영조직 안에서 주문·결제 등 여러 담당 부서가 협업하는 상황을 다룬다. 제품은 각 부서의 조사 결과와 남은 일을 연결하고, 사람이 필요한 부분에 집중할 수 있도록 돕는 역할을 맡는다.</p>
+<h2 id="section-3">3. 대표 사용 시나리오</h2>
+<blockquote>
+<p>“결제는 성공했는데 가맹점 주문 목록에 주문이 보이지 않아요.”</p>
+</blockquote>
+<p>이 문의를 다음과 같이 처리하는 흐름을 구현하고자 한다. 아래는 계획한 사용 장면이며, 현재 전체 기능이 구현됐다는 의미는 아니다.</p>
+<ol>
+<li><strong>문의와 담당 업무 확인</strong> — 기존 문의관리시스템에서 문의를 받고, 대상 주문과 필요한 담당 업무를 확인한다.</li>
+<li><strong>관련 기록 조사</strong> — 주문이 실제로 존재하는지, 연결된 결제와 금액이 맞는지, 취소·환불 여부와 가맹점 접수 상태를 조사한다.</li>
+<li><strong>가능한 처리 판단</strong> — 가맹점에 아직 접수되지 않았고 권한·상태·중복 방지 등 안전 조건을 충족하면 같은 원본 주문의 재전송을 검토한다. 이미 접수됐다면 다시 보내지 않고 화면 문제 등 다른 원인을 조사한다.</li>
+<li><strong>필요한 사람 협업</strong> — 정보가 부족하거나 기록이 충돌하면 이유와 근거를 보여주고 필요한 확인·판단·조치를 요청한다. 사람의 답을 확인한 뒤 필요한 부분부터 이어간다.</li>
+<li><strong>실제 결과 확인</strong> — 요청 성공 응답만으로 끝내지 않고 실제 접수와 최초 문제의 해소 여부를 확인한다. 결과가 불분명하면 무조건 재실행하지 않는다.</li>
+<li><strong>안내와 기록 정리</strong> — 처리 결과와 남은 문제를 정리하고 답변 초안을 준비한다. 사람이 검토·응대하고 기존 문의관리시스템에 결과를 반영한다. 고객 자동 발송은 별도 승인 전까지 하지 않는다.</li>
+</ol>
+<p>여러 문제가 섞인 문의도 전체 서비스 범위에 포함한다. 예를 들어 “주문이 안 보이고 결제금액도 이상하다”면 주문 조사와 결제 조사를 나눠 연결한다. 한 부서의 업무가 끝났다고 전체 해결로 판단하지 않고, 필요한 결과를 확인해 남은 처리를 이어가도록 설계한다.</p>
+<h2 id="section-4">4. 주요 기능</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="표 — 가로로 스크롤할 수 있습니다"><table>
+<thead>
+<tr>
+<th scope="col">기능</th>
+<th scope="col">제공하려는 내용</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>문의 이해와 담당 업무 연결</td>
+<td>새 문의·배정 업무를 받아 내용을 분류하고 필요한 담당 업무를 연결한다. 잘못 분류되거나 연결된 업무는 바로잡을 수 있게 한다.</td>
+</tr>
+<tr>
+<td>기록 조사와 근거 정리</td>
+<td>주문·결제·가맹점 기록, 처리 지침과 과거 사례를 참고해 조사한다. 확인한 사실과 아직 모르는 내용을 구분한다.</td>
+</tr>
+<tr>
+<td>허용된 처리와 결과 확인</td>
+<td>실행 권한과 조건을 검사해 가능한 처리를 수행하고 실제 상태를 다시 확인한다. 중복 처리와 불필요한 재실행을 방지한다.</td>
+</tr>
+<tr>
+<td>사람·부서 간 협업</td>
+<td>필요한 정보·판단·조치를 이유와 근거와 함께 요청한다. 응답을 확인한 뒤 이어가며, 여러 부서가 맡은 일과 남은 책임을 연결한다.</td>
+</tr>
+<tr>
+<td>주문별 문의와 진행 현황 조회</td>
+<td>같은 주문의 진행·종료 문의를 권한 안에서 함께 보고, 관련 이력과 남은 일을 확인한다. 필요한 경우 작업의 중복·충돌도 확인한다.</td>
+</tr>
+<tr>
+<td>답변 준비와 사후 대응</td>
+<td>답변 초안을 만들고, 중단·실패·잘못된 처리·재접수에도 이전 기록을 바탕으로 조사와 후속 처리를 이어간다.</td>
+</tr>
+</tbody>
+</table></div>
+<p>화면은 정상 처리를 계속 지켜보는 용도가 아니라 <strong>필요할 때 진행 상황과 사람의 할 일을 확인하는 접점</strong>으로 계획한다. 다른 앱에서 일하는 중에도 필요한 개입을 알 수 있도록 알림을 검토한다.</p>
+<h2 id="section-5">5. 구현 방향</h2>
+<h3>기존 기능을 활용하고 필요한 부분을 연결</h3>
+<p>다채널 문의의 최초 접수·저장·기본 화면은 기존 문의관리시스템을 우선 활용한다. 이 서비스는 거기에 모인 업무 처리부터 시작하며, 접수 화면이나 AI 실행기를 모두 새로 만들지는 않는다.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="표 — 가로로 스크롤할 수 있습니다"><table>
+<thead>
+<tr>
+<th scope="col">구성</th>
+<th scope="col">맡길 역할</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>기존 문의관리시스템</td>
+<td>문의 접수·기본 조회·권한·고객 응대 기록</td>
+</tr>
+<tr>
+<td>AI</td>
+<td>문의 이해, 필요한 조회 도구 선택, 조사 내용 종합, 다음 행동 판단과 근거 설명·답변 초안</td>
+</tr>
+<tr>
+<td>조회·처리 연결과 안전 기능</td>
+<td>주문·결제·가맹점 기록 조회, 허용된 조치 실행, 권한·중복 검사, 진행·결과 기록</td>
+</tr>
+<tr>
+<td>담당자 접점</td>
+<td>진행 현황 확인, 필요한 판단과 조치 요청, 사람의 응답과 후속 처리 연결</td>
+</tr>
+</tbody>
+</table></div>
+<p>AI 실행에는 <strong>Hermes를 우선 활용</strong>한다. 직접 개발이 필요한 부분은 Java를 먼저 검토하되, Java/Spring Boot로 전체를 반드시 구성하는 것은 아니다. Salesforce의 기존 자산도 활용 가능성을 검토하며, 구체적인 도구 조합과 저장·실행 환경은 필요한 연결을 확인하면서 정한다.</p>
+<h3>안전하게 실행하고 사람이 이어받을 수 있는 구조</h3>
+<p>AI의 판단과 실제 실행 권한을 구분하고, 허용된 조건에서만 처리하도록 한다. 업무 기록은 AI의 대화·기억과 별도로 남겨 실패하거나 중단돼도 이미 한 일과 남은 일을 확인할 수 있게 한다.</p>
+<p>담당자 PC가 꺼져 있어도 업무가 이어지는 실행 구조를 목표로 한다. 실제 실행 장소와 배치 방식은 후속 검증에서 정하며, 자동화가 멈췄을 때 권한 있는 사람이 기록을 보고 이어받을 수 있는 경로도 마련하고자 한다.</p>
+<h2 id="section-6">6. 개발 추진 계획</h2>
+<p>현재 가상 문의를 AI에 전달해 분류·담당 분야 제안을 받고, 이를 시험용 문의·담당 업무 기록으로 저장하는 기반이 있다. 원본 조사와 실제 조치까지 이어지는 전체 흐름은 아직 구현·검증하지 않았다.</p>
+<p>이 기반에서 다음 순서로 연결과 동작을 검증하며 개발하고자 한다. 구체적인 일정과 최초 구현의 완료 범위는 별도로 정한다.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="표 — 가로로 스크롤할 수 있습니다"><table>
+<thead>
+<tr>
+<th scope="col">추진 순서</th>
+<th scope="col">주요 작업</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>연결 기반 정리</td>
+<td>기존 문의·담당 업무 기록과 역할을 정리하고, 업무 시작과 결과를 추적할 수 있도록 연결한다.</td>
+</tr>
+<tr>
+<td>첫 문의의 처리 흐름 구현</td>
+<td>가상 주문·결제·가맹점 기록을 조회하고, 허용된 처리와 실제 결과 확인까지 한 문의의 흐름으로 연결한다.</td>
+</tr>
+<tr>
+<td>사람·여러 부서 협업 연결</td>
+<td>정보 부족·판단 필요·권한 부족 상황에서 사람에게 요청하고, 응답 확인 후 이어가는 흐름과 복합문의 처리를 검증한다.</td>
+</tr>
+<tr>
+<td>운영 안정성과 효과 확인</td>
+<td>중복 문의·응답 유실·중단·재개·재접수를 시험하고, 권한·기록·실행 환경을 확인한 뒤 수작업 방식과 비교한다.</td>
+</tr>
+</tbody>
+</table></div>
+<p>첫 사례를 작게 구현하는 것은 전체 제품 범위를 줄이는 결정과 구분한다. 여러 문제가 섞인 문의와 여러 부서의 협업 요구는 유지한다.</p>
+<h2 id="section-7">7. 기대 효과와 확인 방법</h2>
+<p><strong>반복 업무를 줄이면서도 처리의 정확성과 추적 가능성을 유지하는 것</strong>을 기대한다. 아래 내용은 달성한 성과가 아니라 앞으로 확인할 목표다.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="표 — 가로로 스크롤할 수 있습니다"><table>
+<thead>
+<tr>
+<th scope="col">기대 효과</th>
+<th scope="col">확인 방법</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>조회·대조·답변 준비 부담 감소</td>
+<td>같은 가상 문의에서 사람이 쓰는 작업 시간, 직접 조회 횟수와 개입 횟수를 수작업 방식과 비교한다.</td>
+</tr>
+<tr>
+<td>협업과 인계의 명확성 향상</td>
+<td>다른 담당자가 근거·진행·남은 일을 확인하고 필요한 판단을 이어갈 수 있는지 확인한다.</td>
+</tr>
+<tr>
+<td>처리 결과의 신뢰성 향상</td>
+<td>제품의 성공 표시가 아니라 주문·결제·가맹점 기록으로 실제 결과를 대조한다. 중복·잘못된 처리와 재조사·복구 부담도 함께 기록한다.</td>
+</tr>
+</tbody>
+</table></div>
+<p>시간 절감률·정확도·운영비는 아직 측정해 확정하지 않았다. 가상 시험의 결과를 실제 현업 효과로 일반화하지 않으며, 실제 수요와 기존 도구 대비 추가 가치도 별도로 확인할 계획이다.</p>
+<h2 id="section-8">8. 적용 범위와 주요 유의사항</h2>
+<ul>
+<li><strong>가상자료 사용:</strong> 실제 기업·고객 자료와 내부 정책을 사용하지 않고 가상 온라인 주문 환경에서 시험한다.</li>
+<li><strong>자동 실행의 경계:</strong> 모든 문의를 사람 승인 대기로 만들지는 않는다. 다만 임의 신규 주문 생성·추가 결제·환불·결제 취소 자동화는 금지하고, 고객 자동 발송도 별도 승인 전까지 하지 않는다.</li>
+<li><strong>확인할 수 없는 결과:</strong> 응답이 끊기거나 처리 여부가 불분명하면 실패로 단정해 다시 실행하지 않는다. 실제 상태를 확인하고 필요한 경우 담당자에게 연결한다.</li>
+<li><strong>책임과 권한 유지:</strong> 담당 변경은 맡겠다는 확인과 연결하고, 문의 종료와 남은 외부 작업의 확인 책임을 구분한다. 권한 없는 조회·처리는 하지 않으며 필요한 최소정보만 다룬다.</li>
+<li><strong>후속 결정:</strong> 담당 역할, 자동 실행 조건, 대기·재시도 기준, 비용·정보 보관 기준과 실행 환경은 적용 전에 구체화한다. AI가 임의로 정하거나 미정 상태를 실행 허가로 보지 않는다.</li>
+</ul>
+<h3>참고자료</h3>
+<p><a href="https://www.salesforce.com/it/customer-stories/automating-workflows-uber-eats/">Salesforce의 Uber Eats 공개 사례</a>는 주문·결제 정보와 운영지원 업무의 연결을 살펴보기 위한 산업 참고자료다. 이 사례가 본 기획의 재전송 자동화나 현업 수요·효과를 입증하는 것은 아니다.</p></article></main>
+</div>
+<footer class="page-footer">VOC 업무 처리 자동화 서비스 · 프로젝트 기획안 <a href="#document">처음으로</a></footer>
+</body>
+</html>

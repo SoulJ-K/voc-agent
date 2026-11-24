@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Resolved_SOP__c</fullName>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <description>과거 Case가 어떤 SOP로 해결됐는지</description>
+    <externalId>false</externalId>
+    <label>Resolved SOP</label>
+    <referenceTo>SOP__c</referenceTo>
+    <relationshipLabel>Resolved Cases</relationshipLabel>
+    <relationshipName>Resolved_Cases</relationshipName>
+    <required>false</required>
+    <trackTrending>false</trackTrending>
+    <type>Lookup</type>
+</CustomField>

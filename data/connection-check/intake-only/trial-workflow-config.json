@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "version": "trial-integrated-workflow-screen-review-v2",
+  "origins": "origins.json",
+  "read_policy": "trial-read-policy.json",
+  "safety_policy": "trial-order-resend-policy.json",
+  "review_policy": "trial-human-review-policy.json",
+  "screen_review_policy": "trial-screen-review-policy.json",
+  "actor": "ORDER_READ_AGENT",
+  "screen_fixture": "FILTER",
+  "max_model_calls": 6,
+  "timeout_seconds": 180
+}

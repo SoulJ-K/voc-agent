@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Source_Case__c</fullName>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <description>근거가 되는 과거 Case</description>
+    <externalId>false</externalId>
+    <label>Source Case</label>
+    <referenceTo>Case</referenceTo>
+    <relationshipLabel>Source Suggestions</relationshipLabel>
+    <relationshipName>Source_Suggestions</relationshipName>
+    <required>false</required>
+    <trackTrending>false</trackTrending>
+    <type>Lookup</type>
+</CustomField>

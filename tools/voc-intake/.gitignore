@@ -1,0 +1,12 @@
+/lib/*.jar
+/build/
+/runs/
+/work-records/
+/query-runs/
+/investigation-runs/
+/scenario-work-records/
+/review-runs/
+/safety-runs/
+/action-records/
+/resend-runs/
+/synthetic-order-services/

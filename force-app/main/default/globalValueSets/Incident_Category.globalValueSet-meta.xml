@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<GlobalValueSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <customValue>
+        <fullName>Payment</fullName>
+        <default>false</default>
+        <label>Payment</label>
+    </customValue>
+    <customValue>
+        <fullName>Order</fullName>
+        <default>false</default>
+        <label>Order</label>
+    </customValue>
+    <customValue>
+        <fullName>Shipping</fullName>
+        <default>false</default>
+        <label>Shipping</label>
+    </customValue>
+    <customValue>
+        <fullName>Login</fullName>
+        <default>false</default>
+        <label>Login</label>
+    </customValue>
+    <customValue>
+        <fullName>Coupon</fullName>
+        <default>false</default>
+        <label>Coupon</label>
+    </customValue>
+    <masterLabel>Incident Category</masterLabel>
+    <sorted>false</sorted>
+</GlobalValueSet>

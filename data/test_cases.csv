@@ -1,0 +1,21 @@
+Subject,Description,Status,Origin,Priority,Category__c,Error_Code__c,Order_Number__c,Expected_SOP__r.Error_Code__c
+결제 서버 응답이 없다고 나와요,결제하려는데 PAY-503 결제 서버 응답 없음이라고 떠요. 카드 승인 문자는 왔어요.,New,Web,High,Payment,PAY-503,20261103-00021,PAY-503
+새벽에 결제가 안 됐어요,새벽 세일에서 결제하는데 결제 서버 응답 없음(PAY-503)이 떠요. 세 번 해봤어요.,New,Phone,High,Payment,PAY-503,20261107-00003,PAY-503
+카드 인증 실패(PAY-401)가 떠요,카드 인증 단계에서 실패라고 나와요. 다른 쇼핑몰에서는 되는 카드예요.,New,Web,Medium,Payment,PAY-401,20261104-00188,PAY-401
+재고 부족이라며 주문이 실패했어요,재고 있음으로 나오는 상품인데 주문하니 ORD-409 재고 부족이래요.,New,Email,Medium,Order,ORD-409,20261104-00402,ORD-409
+주문 저장 오류 ORD-500,주문 완료를 누르면 ORD-500 오류가 나요. 두 번 시도했는데 똑같아요.,New,Web,High,Order,ORD-500,20261105-00257,ORD-500
+송장번호 조회가 안 돼요(SHP-404),배송 조회를 누르면 송장번호를 찾을 수 없다고 나와요.,New,Phone,Low,Shipping,SHP-404,20261105-00390,SHP-404
+배송 조회하면 송장이 없대요,배송 조회 페이지에서 SHP-404 오류가 떠요. 출고 문자는 받았어요.,New,Web,Low,Shipping,SHP-404,20261108-00044,SHP-404
+배송 상태가 갱신이 안 돼요,이틀째 배송중인데 택배사는 배달 완료라고 해요. 오류 코드 SHP-408.,New,Email,Low,Shipping,SHP-408,20261106-00118,SHP-408
+계정이 잠겼어요(LGN-401),비밀번호를 여러 번 틀려서 계정이 잠겼어요. 풀어 주세요.,New,Phone,Medium,Login,LGN-401,,LGN-401
+간편 로그인이 안 돼요(LGN-503),간편 로그인을 누르면 LGN-503이라고 뜨고 첫 화면으로 돌아가요.,New,Web,High,Login,LGN-503,,LGN-503
+쿠폰 사용 조건이 안 맞는다고 해요(CPN-400),대상 상품이 아니라고 나오는데 쿠폰 설명에는 전 상품이라고 되어 있어요.,New,Web,Low,Coupon,CPN-400,20261107-00512,CPN-400
+쿠폰이 만료됐대요(CPN-410),오늘까지라고 알고 있던 쿠폰인데 만료됐다고 나와요.,New,Phone,Low,Coupon,CPN-410,20261108-00230,CPN-410
+배송 조회가 안 돼요,배송 조회를 누르면 아무것도 안 나와요. 주문번호 20261104-00615 이에요.,New,Phone,Medium,Shipping,,20261104-00615,SHP-404
+쿠폰 넣었는데 할인이 안 됐어요,쿠폰을 넣고 결제했는데 할인이 안 된 금액으로 결제됐어요.,New,Web,Low,Coupon,,20261106-00321,CPN-400
+로그인이 안 돼요,간편 로그인으로 들어가려는데 계속 오류가 나고 첫 화면으로 돌아가요.,New,Email,Medium,Login,,,LGN-503
+배송이 안 와요,주문한 지 이틀인데 배송 준비중에서 안 넘어가요. 주문 내역에 ORD-409라고 떠 있어요.,New,Phone,Medium,Shipping,ORD-409,20261103-00077,ORD-409
+결제할 때 할인이 안 돼요,결제 화면에서 할인이 적용 안 되고 CPN-410이라고 떠요.,New,Web,Low,Payment,CPN-410,20261108-00466,CPN-410
+송장번호를 찾을 수 없대요,출고 문자는 어제 왔는데 배송 조회하면 SHP-404 송장번호 없음이라고 나와요.,New,Web,Medium,Shipping,SHP-404,20261106-00059,SHP-408
+주문 오류가 났는데 결제는 됐어요,주문 저장 중 오류(ORD-500)라고 떴는데 카드 승인 문자는 왔어요. 주문 내역에는 없어요.,New,Phone,High,Order,ORD-500,20261103-00277,PAY-503
+결제 오류 pay-401,결제하면 pay-401 이라고 뜨고 안 돼요. 카드 유효기간은 확인했어요.,New,Email,Medium,Payment,pay-401,20261105-00588,PAY-401

@@ -1,0 +1,71 @@
+{
+  "kind": "OBSERVATIONS",
+  "observations": [
+    {
+      "tool": "get_order",
+      "arguments": {
+        "order_id": "ORDER-TEST-001"
+      },
+      "response": {
+        "result_id": "READ-ad979d2c-319b-5874-83b4-15575ec2c575",
+        "source": "ORDER_SOURCE",
+        "observed_at": "2000-01-01T09:06:37.035120Z",
+        "source_version": "cb911775e1e9e3c3cb10191e64df8dd638892a321de9b045f314f95425307af9",
+        "status": "FOUND",
+        "data": {
+          "id": "ORDER-TEST-001",
+          "store_id": "STORE-TEST-001",
+          "payment_id": "PAYMENT-TEST-001",
+          "currency": "KRW",
+          "amount": 18000,
+          "cancelled": false
+        }
+      }
+    },
+    {
+      "tool": "get_payment",
+      "arguments": {
+        "order_id": "ORDER-TEST-001"
+      },
+      "response": {
+        "result_id": "READ-29ce2004-073b-56dd-9c11-edd225e7878b",
+        "source": "PAYMENT_SOURCE",
+        "observed_at": "2000-01-01T09:06:37.058906Z",
+        "source_version": "cb911775e1e9e3c3cb10191e64df8dd638892a321de9b045f314f95425307af9",
+        "status": "FOUND",
+        "data": {
+          "id": "PAYMENT-TEST-001",
+          "order_id": "ORDER-TEST-001",
+          "currency": "KRW",
+          "amount": 18000,
+          "status": "SUCCEEDED",
+          "cancelled": false,
+          "refunded": false
+        }
+      }
+    },
+    {
+      "tool": "get_merchant_status",
+      "arguments": {
+        "order_id": "ORDER-TEST-001",
+        "store_id": "STORE-TEST-001"
+      },
+      "response": {
+        "result_id": "READ-e323d0ab-913b-583a-af90-1a0ca5d00d7b",
+        "source": "MERCHANT_SOURCE",
+        "observed_at": "2000-01-01T09:06:37.061003Z",
+        "source_version": "cb911775e1e9e3c3cb10191e64df8dd638892a321de9b045f314f95425307af9",
+        "status": "FOUND",
+        "data": {
+          "order_id": "ORDER-TEST-001",
+          "store_id": "STORE-TEST-001",
+          "accepted": false,
+          "visible": false
+        }
+      }
+    }
+  ],
+  "cause": null,
+  "resolved": false,
+  "action_permission": "NONE"
+}

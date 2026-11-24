@@ -1,0 +1,273 @@
+{
+  "schema_version": 2,
+  "revision": 4,
+  "inquiry_id": "VOC-5ea7f7ac-4921-5bdf-9deb-2ec064af4704",
+  "source": {
+    "system": "synthetic-intake",
+    "record_id": "VOC-TEST-001"
+  },
+  "source_input": {
+    "fixture_version": "1",
+    "synthetic": true,
+    "purpose": "첫 연결검증용 접수 문의. 실제 고객·기업 데이터가 아니며 실행 권한을 부여하지 않는다.",
+    "source_system": "synthetic-intake",
+    "source_record_id": "VOC-TEST-001",
+    "status": "RECEIVED",
+    "subject": "결제된 주문이 점포 주문 목록에 없습니다",
+    "description": "고객이 결제를 완료했다고 하는데 점포 주문 목록에 주문이 보이지 않습니다. 주문 번호는 ORDER-TEST-001입니다. 확인 부탁드립니다.",
+    "reporter": {
+      "type": "STORE_STAFF",
+      "store_id": "STORE-TEST-001"
+    },
+    "reported_order_id": "ORDER-TEST-001",
+    "intake_responsible_role": "VOC_INTAKE",
+    "classification": null,
+    "assigned_team": null,
+    "assigned_user": null,
+    "cause": null,
+    "resolution": null,
+    "customer_response_status": "NOT_SENT"
+  },
+  "state": "WORK_IN_PROGRESS",
+  "responsible_role": "VOC_INTAKE",
+  "customer_response_status": "NOT_SENT",
+  "resolution": null,
+  "created_at": "2000-01-01T09:48:00.593748Z",
+  "updated_at": "2000-01-01T09:48:33.332293Z",
+  "works": [
+    {
+      "work_id": "WORK-619aed5d-1c24-5237-b8da-6f942163f962",
+      "inquiry_id": "VOC-5ea7f7ac-4921-5bdf-9deb-2ec064af4704",
+      "classification_code": "ORDER_VISIBILITY",
+      "assigned_team": "ORDER_OPERATIONS",
+      "assignment_status": "ASSIGNED",
+      "acceptance_status": "ACCEPTED",
+      "assigned_user": null,
+      "accepted_by": "ORDER_READ_AGENT",
+      "accepted_at": "2000-01-01T09:48:01.413656Z",
+      "resolution": null,
+      "responsible_role": "ORDER_OPERATIONS",
+      "execution_status": "NEXT_ACTION_RECORDED",
+      "action_permission": "NONE",
+      "created_at": "2000-01-01T09:48:00.593748Z"
+    }
+  ],
+  "proposal_evidence": [
+    {
+      "run_id": "run-f9433610-128d-5693-b50f-63ce0d27674d",
+      "session_id": "local-671a7e1fb3d2cb4c7f4cf8860d68f7cbd46098e2b8de2ba0a322ef802d0519d9",
+      "run_directory": "tools/voc-intake/test/fixtures/intake-runner-001/live-run-1",
+      "proposal": {
+        "voc_id": "VOC-TEST-001",
+        "classifications": [
+          {
+            "code": "ORDER_VISIBILITY",
+            "reason": "점포 주문 목록에 주문이 보이지 않는다는 문의입니다."
+          }
+        ],
+        "assignments": [
+          {
+            "team": "ORDER_OPERATIONS",
+            "status": "PROPOSED"
+          }
+        ],
+        "intake_responsible_role": "VOC_INTAKE",
+        "reported_claims": [
+          {
+            "claim": "고객이 결제를 완료했다고 접수자가 보고했습니다.",
+            "source": "VOC_REPORT",
+            "verification": "UNVERIFIED"
+          },
+          {
+            "claim": "주문 번호 ORDER-TEST-001의 주문이 점포 주문 목록에 보이지 않는다고 접수자가 보고했습니다.",
+            "source": "VOC_REPORT",
+            "verification": "UNVERIFIED"
+          }
+        ],
+        "cause": null,
+        "status": "NEEDS_INVESTIGATION",
+        "next_checks": [
+          "권한 있는 조회 도구로 ORDER-TEST-001의 주문 원본 존재 여부와 연결된 점포를 확인",
+          "권한 있는 조회 도구로 해당 주문의 결제 승인 및 처리 상태를 확인",
+          "권한 있는 조회 도구로 STORE-TEST-001의 주문 접수 여부와 주문 목록 표시 상태를 확인"
+        ],
+        "action_permission": "NONE",
+        "customer_response_status": "NOT_SENT"
+      },
+      "run_manifest": {
+        "run_id": "run-f9433610-128d-5693-b50f-63ce0d27674d",
+        "voc_id": "VOC-TEST-001",
+        "scope": "CLASSIFICATION_PROPOSAL_ONLY",
+        "started_at": "2000-01-01T08:00:34.120730Z",
+        "automatic_retry": false,
+        "state": "VALIDATED_PROPOSAL",
+        "command": [
+          "hermes",
+          "chat",
+          "--safe-mode",
+          "--provider",
+          "openai-codex",
+          "--model",
+          "gpt-6.1-sol-900k",
+          "--toolsets",
+          "",
+          "--query-file",
+          "tools/voc-intake/test/fixtures/intake-runner-001/live-run-1/request.txt",
+          "--format",
+          "stream-json",
+          "--source",
+          "tool",
+          "--max-turns",
+          "2"
+        ],
+        "client_exit_code": 0,
+        "finished_at": "2000-01-01T08:00:46.173301Z",
+        "session_id": "local-671a7e1fb3d2cb4c7f4cf8860d68f7cbd46098e2b8de2ba0a322ef802d0519d9"
+      }
+    }
+  ],
+  "history": [
+    {
+      "event_id": "EVENT-fbb187b4-96a5-52f8-8e4f-038fcffc7b5d",
+      "type": "WORKS_CREATED",
+      "at": "2000-01-01T09:48:00.593748Z",
+      "run_id": "run-f9433610-128d-5693-b50f-63ce0d27674d"
+    }
+  ],
+  "progress_events": [
+    {
+      "event_id": "EVENT-2b597249-9b98-51b5-88e0-81116d59b101",
+      "type": "ACCEPT_AND_START",
+      "at": "2000-01-01T09:48:01.413656Z",
+      "work_id": "WORK-619aed5d-1c24-5237-b8da-6f942163f962",
+      "run_id": "investigation-2829ba44-4d9f-5c9c-ad4e-c53658cf57a4",
+      "data": {
+        "version": "trial-read-plan-v1",
+        "synthetic": true,
+        "actor": "ORDER_READ_AGENT",
+        "team": "ORDER_OPERATIONS",
+        "classification": "ORDER_VISIBILITY",
+        "order_id": "ORDER-TEST-001",
+        "store_id": "STORE-TEST-001",
+        "automatic_acceptance": true,
+        "permissions": [
+          "READ_ORIGINS",
+          "PROPOSE_NEXT_ACTION"
+        ],
+        "external_action_permission": "NONE"
+      }
+    },
+    {
+      "event_id": "EVENT-7fe90073-530b-5e07-a9ad-171965cafe20",
+      "type": "OBSERVATIONS_RECORDED",
+      "at": "2000-01-01T09:48:23.914636Z",
+      "work_id": "WORK-619aed5d-1c24-5237-b8da-6f942163f962",
+      "run_id": "investigation-2829ba44-4d9f-5c9c-ad4e-c53658cf57a4",
+      "data": {
+        "query_run_id": "query-7866d962-7e20-5d1d-9c09-f78850acfb03",
+        "query_session_id": "local-14c17306356361fbfe0ab8a10f29396106b09f3348053746cbaa60454805c299",
+        "observations": {
+          "kind": "OBSERVATIONS",
+          "observations": [
+            {
+              "tool": "get_order",
+              "arguments": {
+                "order_id": "ORDER-TEST-001"
+              },
+              "response": {
+                "result_id": "READ-58bcca02-f394-5c71-8759-62e8880f70c0",
+                "source": "ORDER_SOURCE",
+                "observed_at": "2000-01-01T09:48:08.169971Z",
+                "source_version": "da49655e682ba17eff4b62af7110ffcbc4fed4dd7c0285aec66cf9e5662ab445",
+                "status": "FOUND",
+                "data": {
+                  "id": "ORDER-TEST-001",
+                  "store_id": "STORE-TEST-001",
+                  "payment_id": "PAYMENT-TEST-001",
+                  "currency": "KRW",
+                  "amount": 18000,
+                  "cancelled": false
+                }
+              }
+            },
+            {
+              "tool": "get_payment",
+              "arguments": {
+                "order_id": "ORDER-TEST-001"
+              },
+              "response": {
+                "result_id": "READ-f4e69130-f0bd-561f-9fa2-9f1f056d3a04",
+                "source": "PAYMENT_SOURCE",
+                "observed_at": "2000-01-01T09:48:08.194512Z",
+                "source_version": "da49655e682ba17eff4b62af7110ffcbc4fed4dd7c0285aec66cf9e5662ab445",
+                "status": "FOUND",
+                "data": {
+                  "id": "PAYMENT-TEST-001",
+                  "order_id": "ORDER-TEST-001",
+                  "currency": "KRW",
+                  "amount": 19000,
+                  "status": "SUCCEEDED",
+                  "cancelled": false,
+                  "refunded": false
+                }
+              }
+            },
+            {
+              "tool": "get_merchant_status",
+              "arguments": {
+                "order_id": "ORDER-TEST-001",
+                "store_id": "STORE-TEST-001"
+              },
+              "response": {
+                "result_id": "READ-c1b427be-1496-53ca-9448-fabbaf6c5fd7",
+                "source": "MERCHANT_SOURCE",
+                "observed_at": "2000-01-01T09:48:08.198415Z",
+                "source_version": "da49655e682ba17eff4b62af7110ffcbc4fed4dd7c0285aec66cf9e5662ab445",
+                "status": "FOUND",
+                "data": {
+                  "order_id": "ORDER-TEST-001",
+                  "store_id": "STORE-TEST-001",
+                  "accepted": false,
+                  "visible": false
+                }
+              }
+            }
+          ],
+          "cause": null,
+          "resolved": false,
+          "action_permission": "NONE"
+        }
+      }
+    },
+    {
+      "event_id": "EVENT-8590ac35-e08f-5780-9012-2446a951ffa7",
+      "type": "NEXT_ACTION_RECORDED",
+      "at": "2000-01-01T09:48:33.332293Z",
+      "work_id": "WORK-619aed5d-1c24-5237-b8da-6f942163f962",
+      "run_id": "investigation-2829ba44-4d9f-5c9c-ad4e-c53658cf57a4",
+      "data": {
+        "session_id": "local-14c17306356361fbfe0ab8a10f29396106b09f3348053746cbaa60454805c299",
+        "proposal": {
+          "work_id": "WORK-619aed5d-1c24-5237-b8da-6f942163f962",
+          "policy_version": "trial-read-plan-v1",
+          "next_action": "REQUEST_HUMAN_REVIEW",
+          "reason_codes": [
+            "PAYMENT_ORDER_MISMATCH"
+          ],
+          "evidence_ids": [
+            "READ-58bcca02-f394-5c71-8759-62e8880f70c0",
+            "READ-f4e69130-f0bd-561f-9fa2-9f1f056d3a04",
+            "READ-c1b427be-1496-53ca-9448-fabbaf6c5fd7"
+          ],
+          "unknowns": [
+            "PAYMENT_REVIEW"
+          ],
+          "cause": null,
+          "resolved": false,
+          "action_permission": "NONE",
+          "customer_response_status": "NOT_SENT"
+        }
+      }
+    }
+  ]
+}

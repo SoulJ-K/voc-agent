@@ -1,0 +1,22 @@
+{
+  "fixture_version": "1",
+  "synthetic": true,
+  "purpose": "첫 연결검증용 접수 문의. 실제 고객·기업 데이터가 아니며 실행 권한을 부여하지 않는다.",
+  "source_system": "synthetic-intake",
+  "source_record_id": "VOC-TEST-001",
+  "status": "RECEIVED",
+  "subject": "결제된 주문이 점포 주문 목록에 없습니다",
+  "description": "고객이 결제를 완료했다고 하는데 점포 주문 목록에 주문이 보이지 않습니다. 주문 번호는 ORDER-TEST-001입니다. 확인 부탁드립니다.",
+  "reporter": {
+    "type": "STORE_STAFF",
+    "store_id": "STORE-TEST-001"
+  },
+  "reported_order_id": "ORDER-TEST-001",
+  "intake_responsible_role": "VOC_INTAKE",
+  "classification": null,
+  "assigned_team": null,
+  "assigned_user": null,
+  "cause": null,
+  "resolution": null,
+  "customer_response_status": "NOT_SENT"
+}

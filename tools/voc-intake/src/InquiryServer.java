@@ -1,0 +1,59 @@
+import com.google.gson.*;
+import com.sun.net.httpserver.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** 단일 합성 문의의 로컬 화면 어댑터. 외부 발송·금전·종결 API는 제공하지 않는다. */
+public final class InquiryServer implements AutoCloseable {
+    final Path root,tool;
+    final String reviewer,token=UUID.randomUUID().toString().replace("-","");
+    final HttpServer server;
+    final ExecutorService executor=Executors.newFixedThreadPool(4);
+    final InquiryReflection reflection;
+    InquiryServer(Path directory,String actor,Path toolDirectory) throws Exception {this(directory,actor,toolDirectory,null);}
+    InquiryServer(Path directory,String actor,Path toolDirectory,InquiryReflection bridge) throws Exception {
+        root=directory.toAbsolutePath().normalize();tool=toolDirectory.toAbsolutePath().normalize();reviewer=actor;reflection=bridge;
+        if(reflection!=null) {VocIntake.require(reviewer!=null,"CRM 응답 연결에는 명시 검토자 필요");reflection.requireFlow(root);}
+        InquirySummary.view(root,reviewer);
+        server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),16);server.setExecutor(executor);server.createContext("/",this::handle);server.start();
+    }
+    JsonObject view() throws Exception {
+        JsonObject view=InquirySummary.view(root,reviewer);view.add("crm_reflection",reflection==null?InquiryReflection.disconnected():reflection.view());return view;
+    }
+    String origin() {return "http://127.0.0.1:"+server.getAddress().getPort();}
+    static JsonObject object(String key,String value) {JsonObject out=new JsonObject();out.addProperty(key,value);return out;}
+    void respond(HttpExchange x,int status,String type,String text) throws java.io.IOException {
+        byte[] bytes=text.getBytes(StandardCharsets.UTF_8);x.getResponseHeaders().set("Content-Type",type+"; charset=utf-8");x.getResponseHeaders().set("Cache-Control","no-store");x.getResponseHeaders().set("X-Content-Type-Options","nosniff");x.getResponseHeaders().set("Referrer-Policy","no-referrer");x.getResponseHeaders().set("Content-Security-Policy","default-src 'none'; script-src 'nonce-"+token+"'; style-src 'nonce-"+token+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");x.sendResponseHeaders(status,bytes.length);x.getResponseBody().write(bytes);
+    }
+    synchronized void handle(HttpExchange x) throws java.io.IOException {
+        try {
+            String host=x.getRequestHeaders().getFirst("Host"),originHeader=x.getRequestHeaders().getFirst("Origin"),site=x.getRequestHeaders().getFirst("Sec-Fetch-Site");
+            VocIntake.require(("127.0.0.1:"+server.getAddress().getPort()).equals(host),"허용되지 않은 로컬 Host");
+            VocIntake.require(originHeader==null || originHeader.equals(origin()),"다른 출처의 접근 차단");VocIntake.require(site==null || !Set.of("cross-site","same-site").contains(site),"다른 사이트의 접근 차단");
+            String method=x.getRequestMethod(),path=x.getRequestURI().getRawPath();VocIntake.require(x.getRequestURI().getRawQuery()==null,"URL로 문의 경로나 실행 옵션을 받지 않습니다.");
+            if(method.equals("GET") && (path.equals("/") || path.equals("/api/view"))) {JsonObject view=view();respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?InquirySummary.html(view,true,token,tool):view.toString());return;}
+            if(!Set.of("/api/accept","/api/reply").contains(path)) {respond(x,404,"application/json",object("error","제공하지 않는 동작입니다.").toString());return;}
+            VocIntake.require(method.equals("POST"),"검토 동작에는 POST만 허용합니다.");
+            VocIntake.require(reviewer!=null,"읽기 전용 화면에서는 검토 동작을 받지 않습니다.");
+            String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(originHeader) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"현재 화면의 출처·요청 토큰 필요");
+            VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 요청만 받습니다.");
+            byte[] bytes=x.getRequestBody().readNBytes(16385);VocIntake.require(bytes.length<=16384,"응답 본문 한도 초과");JsonObject payload=VocIntake.parseObject(new String(bytes,StandardCharsets.UTF_8));
+            JsonObject current=InquirySummary.view(root,reviewer);VocIntake.require(!NextAction.bool(current.getAsJsonObject("summary"),"stop_requested"),"현재 문의의 자동 진행이 중지됐습니다.");
+            JsonObject receipt;boolean newResponse=true;
+            if(path.equals("/api/accept")) {
+                VocIntake.fields(payload,"request_id","request_version","work_id");JsonObject request=current.getAsJsonObject("summary").getAsJsonObject("human_request");VocIntake.require(request!=null && request.get("request_id").equals(payload.get("request_id")) && request.get("work_id").equals(payload.get("work_id")) && WorkLedger.integer(request,"version")==WorkLedger.integer(payload,"request_version"),"검토 인수의 요청·버전·업무 불일치");newResponse=!VocIntake.string(request,"acceptance_status").equals("ACCEPTED");receipt=ScreenReview.accept(root,reviewer);
+            } else {receipt=ScreenReview.handle(root,reviewer,payload);newResponse=!VocIntake.string(receipt,"receipt_state").equals("EXISTING_REPLY_REFERENCE_NO_NEW_QUERY");}
+            if(reflection!=null && newResponse) reflection.afterResponse();
+            JsonObject out=new JsonObject();out.add("receipt",receipt);
+            // Once the response is committed, a later display/read failure is not a rejected response.
+            try {out.add("view",view());} catch(Exception displayFailure) {out.add("view",JsonNull.INSTANCE);out.addProperty("view_refresh_required",true);out.addProperty("message","응답은 수신됐지만 최신 화면을 확인하지 못했습니다. 다시 제출하지 말고 기록을 확인하세요.");}
+            respond(x,200,"application/json",out.toString());
+        } catch(Exception failure) {respond(x,403,"application/json",object("error","표시·수신을 완료로 확인하지 못했습니다: "+failure.getMessage()).toString());}
+        finally {x.close();}
+    }
+    @Override public void close() {server.stop(0);executor.shutdownNow();}
+}

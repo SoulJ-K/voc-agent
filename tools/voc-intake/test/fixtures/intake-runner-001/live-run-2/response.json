@@ -1,0 +1,37 @@
+{
+  "voc_id": "VOC-TEST-001",
+  "classifications": [
+    {
+      "code": "ORDER_VISIBILITY",
+      "reason": "점포 주문 목록에 주문이 보이지 않는다는 문의입니다."
+    }
+  ],
+  "assignments": [
+    {
+      "team": "ORDER_OPERATIONS",
+      "status": "PROPOSED"
+    }
+  ],
+  "intake_responsible_role": "VOC_INTAKE",
+  "reported_claims": [
+    {
+      "claim": "고객이 결제를 완료했다고 접수자가 보고했습니다.",
+      "source": "VOC_REPORT",
+      "verification": "UNVERIFIED"
+    },
+    {
+      "claim": "주문 번호 ORDER-TEST-001이 점포 주문 목록에 보이지 않는다고 접수자가 보고했습니다.",
+      "source": "VOC_REPORT",
+      "verification": "UNVERIFIED"
+    }
+  ],
+  "cause": null,
+  "status": "NEEDS_INVESTIGATION",
+  "next_checks": [
+    "권한 있는 조회 도구로 ORDER-TEST-001의 주문 원본 존재 여부와 상태 확인",
+    "권한 있는 조회 도구로 해당 주문 관련 결제 승인·처리 상태 확인",
+    "권한 있는 조회 도구로 STORE-TEST-001의 주문 접수 여부와 주문 목록 표시 상태 확인"
+  ],
+  "action_permission": "NONE",
+  "customer_response_status": "NOT_SENT"
+}

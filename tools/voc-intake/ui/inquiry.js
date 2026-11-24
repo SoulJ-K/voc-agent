@@ -1,0 +1,126 @@
+"use strict";
+let view = JSON.parse(document.getElementById("view-data").textContent);
+let pending = null;
+let busy = false;
+const $ = id => document.getElementById(id);
+const set = (id, value) => { $(id).textContent = value == null ? "미확인" : value; };
+const fmt = value => {
+  if (!value) return "관측 기록 없음";
+  const time = new Date(value);
+  return Number.isNaN(time.getTime()) ? value : time.toLocaleString("ko-KR", {timeZone:"Asia/Seoul",hour12:false}) + " KST";
+};
+const roles = {VOC_INTAKE:"문의 접수 담당",ORDER_OPERATIONS:"주문 운영 담당",DISPLAY_REVIEWER:"화면 검토 담당"};
+const confirmed = data => data.summary.status === "READY_FOR_CLOSEOUT" && !data.summary.stop_requested && data.summary.last_verified_facts?.accepted === true && data.summary.last_verified_facts?.visible === true;
+function render() {
+  const s = view.summary, i = view.inquiry, r = s.human_request, f = s.last_verified_facts;
+  const ready = confirmed(view);
+  set("subject",i.subject); set("target",`주문 ${i.target.order_id} · 점포 ${i.target.store_id}`);
+  const filterWaiting = s.status === "WAITING_HUMAN" && r?.needed_action === "REQUEST_SCREEN_FILTER_REVIEW" && !s.stop_requested;
+  const title = ready ? "표시 확인 · 마무리 확인 필요" : s.stop_requested ? "자동 진행 중지" : filterWaiting ? (r.verification_status === "PENDING" ? "보고 검증 보류" : r.verification_status === "UNVERIFIED" ? "주문 표시 재확인 필요" : "조회 조건 검토 필요") : view.headline;
+  set("headline",title); set("status-tag",s.stop_requested ? "자동 진행 중지" : ready ? "최초 증상 확인" : "현재 처리 상태");
+  $("status-panel").className = "status-panel" + (ready ? " verified" : s.status === "RUNNING" ? " neutral" : "");
+  set("status-caption",ready ? "주문 표시를 확인했습니다. 고객 안내·시스템 반영·문의 종결은 별도입니다." : s.status === "RESULT_UNKNOWN" ? "실패로 단정하거나 다시 보내지 않습니다. 실제 접수 상태 확인이 필요합니다." : "아래에서 지금 필요한 일과 이미 처리된 범위를 확인하세요.");
+  set("notice",view.observation_notice + (f ? " 마지막 거래 관측: " + fmt(f.observed_at) : ""));
+  set("description",i.description);
+  $("identifiers").replaceChildren();
+  for (const [label,value] of [["문의",i.inquiry_id],["업무",i.work_id],["출처",i.source_system + " / " + i.source_record_id]]) {
+    const p = document.createElement("p");p.textContent=label + " · " + (value || "아직 생성 전");$("identifiers").append(p);
+  }
+  $("timeline").replaceChildren();
+  for (const step of view.timeline) {
+    const li=document.createElement("li"),label=document.createElement("span"),actor=document.createElement("span"),time=document.createElement("time");
+    const human=step.stage === "SCREEN_REVIEW_ACCEPTED" || step.stage === "SCREEN_REPLY_RECORDED_NO_RESUME";
+    li.className=human?"human":"";label.className="step-label";label.textContent=step.label;actor.className="step-actor";actor.textContent=human?"사람 응답":"프로그램";time.dateTime=step.at;time.textContent=fmt(step.at);li.append(label,actor,time);$("timeline").append(li);
+  }
+  if (!view.timeline.length) {const li=document.createElement("li");li.textContent="아직 완료로 확인된 단계가 없습니다.";$("timeline").append(li);}
+  set("needed-title",ready ? "문의 마무리 기준을 확인해 주세요" : s.stop_requested ? "중지 사유와 남은 책임을 확인해 주세요" : r ? (r.verification_status === "PENDING" ? "수정 보고는 받았지만 검증이 보류됐습니다" : r.verification_status === "UNVERIFIED" ? "보고 이후에도 표시를 확인하지 못했습니다" : "화면 검토 담당자의 확인이 필요합니다") : s.status === "RUNNING" ? "현재 진행 상태를 확인할 수 있습니다" : "저장된 근거를 확인해 주세요");
+  if(filterWaiting && view.evidence?.settings?.excluded === true && view.evidence.settings.order_status != null && !["PENDING","UNVERIFIED"].includes(r.verification_status)) set("needed-title",`${view.evidence.settings.order_status}를 제외한 조건이 의도된 것인지 검토해 주세요.`);
+  set("needed-why",ready ? "합성 조회에서 주문 포함을 확인했습니다. 이 결과만으로 전체 문의가 종결되지는 않습니다." : s.stop_requested ? "새 검토 동작을 제공하지 않습니다. 이미 한 조치가 취소됐다는 뜻은 아닙니다." : r ? r.explanation : s.review_request ? "주문·결제 충돌 검토가 연결돼 있습니다. 이 화면의 필터 검토 버튼으로 대신 처리하지 않습니다." : (s.error || "확인된 기록만 보여줍니다. 모르는 단계를 완료로 채우지 않습니다."));
+  set("needed-task",ready ? "고객 안내, 문의시스템 반영, 외부 잔여작업과 종료 조건을 별도로 확인해야 합니다." : r ? (r.hold_reason || "해당 주문·점포의 필터를 검토한 뒤 결과를 보고해 주세요. 프로그램이 실제 조회로 다시 확인합니다.") : "이 화면은 고객 발송이나 문의 종결을 실행하지 않습니다.");
+  set("held",f?.accepted === true ? "이미 접수된 주문입니다. 이 화면에서 주문을 다시 보내지 않습니다." : f?.accepted === false ? "마지막 검증 관측에서 미접수입니다. 이 화면에서 주문을 다시 보내지 않습니다." : "접수 여부는 미확인입니다. 미접수로 단정하거나 주문을 다시 보내지 않습니다.");
+  set("reviewer",`실행 신원: ${view.reviewer}` + (r && r.accepted_by ? ` · 검토 인수: ${r.accepted_by}` : ""));
+  $("accept-button").hidden = !(LIVE && view.actions.accept);
+  $("question-button").hidden = !(LIVE && view.actions.question);
+  $("report-button").hidden = !(LIVE && view.actions.report);
+  set("read-only-note",!LIVE ? "저장된 기록의 읽기 전용 화면입니다. 검토 동작은 로컬 연결 화면에서만 사용할 수 있습니다." : view.reviewer === "읽기 전용" ? "읽기 전용으로 실행했습니다. 검토 동작은 제공하지 않습니다." : ready ? "불필요한 확인 클릭이나 추가 인수를 요구하지 않습니다." : !(view.actions.accept || view.actions.question || view.actions.report) ? "현재 상태·권한에서 사용할 수 있는 검토 동작이 없습니다." : "질문은 승인이나 인수가 아닙니다. 결과 보고는 실제 처리 완료의 주장이며 검증이 뒤따릅니다.");
+  $("results").replaceChildren();
+  const rows=[["점포 주문 접수",f?.accepted == null ? "미확인" : f.accepted ? "확인됨" : "마지막 관측에서 미접수",f?.accepted === true],["주문 표시",f?.visible == null ? "미확인" : f.visible ? "합성 조회에서 포함" : "미표시 관측",f?.visible === true],["결제 상태",f?.payment_status || "미확인",false],["전체 문의 해결",s.resolved?"해결 기록 있음":"미확정 · 종결 아님",false],["고객 안내",s.customer_response_status === "NOT_SENT"?"미발송":s.customer_response_status,false],["문의시스템 반영",view.crm_reflection?.status ?? (s.crm_reflection_status === "NOT_CONNECTED"?"미연결":s.crm_reflection_status),false]];
+  for (const [label,value,ok] of rows) {const row=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");row.className="result-row";dt.textContent=label;dd.textContent=value;dd.className=ok?"value-ok":"";row.append(dt,dd);$("results").append(row);}
+  const evidence=view.evidence || {}, receipt=evidence.receipt || {}, settings=evidence.settings || {};
+  set("receipt-story",receipt.accepted === true ? "수신 측의 독립 조회 기록에서 이 주문의 접수를 확인했습니다." : receipt.accepted === false ? "저장된 독립 조회에서 이 주문은 미접수로 확인됐습니다." : "이 주문의 접수 여부는 미확인입니다. 자료 부족을 미접수로 판단하지 않습니다.");
+  const condition = settings.excluded === true ? `조사 당시 조회 조건은 주문 상태 ${settings.order_status ?? "미확인"}를 제외하고, ${settings.allowed_statuses?.join(", ") || "미확인"} 상태만 포함했습니다. 제외 확인은 오설정 확정이 아닙니다.` : settings.excluded === false ? `조사 당시 주문 상태 ${settings.order_status ?? "미확인"}는 조회 조건에 포함됐습니다.` : "이 주문의 조회 조건과 제외 여부는 미확인입니다.";
+  set("settings-story",(f?.visible === true ? "저장된 조회에서 주문 표시를 확인했습니다. " : f?.visible === false ? "저장된 조회에서 주문이 보이지 않았습니다. " : "주문 표시는 미확인입니다. ") + condition);
+  $("progress-rail").replaceChildren();
+  const chip=(label,kind)=>{const li=document.createElement("li");li.className=kind;li.textContent=(kind === "complete" ? "✓ " : kind === "current" ? "! " : "")+label;$("progress-rail").append(li);};
+  if(view.timeline.some(step=>step.stage === "DECIDED")) chip("원본 조사 기록", "complete");
+  if(receipt.accepted === true) chip("독립 접수 확인", "complete");
+  if(f?.visible === true) chip("저장 관측에서 표시 확인", "complete");
+  chip(title, ready ? "neutral" : s.status === "RUNNING" && !s.stop_requested ? "neutral" : "current");
+  const reflection=view.crm_reflection;
+  set("crm-reflection",reflection ? `문의시스템 반영 · ${reflection.status ?? "미확인"} — ${reflection.message ?? "반영 상태 설명 없음"}${reflection.source_case_id ? " · 원문의 " + reflection.source_case_id : ""}${reflection.last_verified_at ? " · 확인 " + fmt(reflection.last_verified_at) : ""} · 업무 결과·문의 해결과 별개입니다.` : `문의시스템 반영 · ${s.crm_reflection_status === "NOT_CONNECTED" ? "미연결" : s.crm_reflection_status ?? "미확인"} · 업무 결과·문의 해결과 별개입니다.`);
+  const evidenceRows=(id,rows)=>{
+    $(id).replaceChildren();
+    for(const [label,value] of rows) {const row=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");row.className="result-row";dt.textContent=label;dd.textContent=value==null?"미확인":String(value);row.append(dt,dd);$(id).append(row);}
+  };
+  evidenceRows("receipt-evidence",[["주문번호",receipt.order_id],["점포번호",receipt.store_id],["접수번호",receipt.receipt_id],["접수 여부",receipt.accepted==null?"미확인":receipt.accepted?"저장된 독립 GET에서 접수 확인":"저장된 독립 GET에서 미접수 확인"],["접수시각",receipt.accepted_at?fmt(receipt.accepted_at):"미확인"],["확인시각",receipt.observed_at?fmt(receipt.observed_at):"미확인"]]);
+  const used=settings.used_conditions;
+  const usage=used ? `주문번호 일치 ${used.order_matches ? "확인" : "불일치"} · 점포번호 일치 ${used.store_matches ? "확인" : "불일치"} · 상태 포함 ${used.status_included ? "예" : "아니오"} → ${used.included ? "포함" : "제외"}` : "미확인";
+  const implementation=settings.implementation_observation;
+  const method=implementation ? `${implementation.class_name}#${implementation.method_name}${implementation.method_descriptor}` : "미확인";
+  const debug=implementation ? `${implementation.debug_file ?? "파일명 미확인"} · 행 ${implementation.debug_line ?? "미확인"} (절대 소스 경로 미확인)` : "미확인";
+  evidenceRows("settings-evidence",[["설정명",settings.configuration_name],["가상 플랫폼 설정 원본",settings.configuration_location],["조사 당시 주문 상태",settings.order_status],["포함하는 상태",settings.allowed_statuses?.join(", ")],["실사용 조건",usage],["이번 주문 제외",settings.excluded==null?"미확인":settings.excluded?"당시 제외 확인":"당시 포함 확인"],["오설정 여부",settings.misconfiguration],["조사 당시 조건 재평가 구현",method],["실행 클래스 디버그 메타정보",debug],["소스 버전",implementation?.source_version ?? "미확인"],["구현 코드 위치",settings.code_location ?? "미확인"],["설정 버전",settings.configuration_version],["조회 식별자",settings.query_id],["조사시각",settings.observed_at?fmt(settings.observed_at):"미확인"]]);
+  set("receipt-notice",receipt.notice);set("settings-notice",settings.notice);
+  set("owners",`문의 책임: ${roles[s.inquiry_responsible_role] || s.inquiry_responsible_role} · 업무 책임: ${roles[s.work_responsible_role] || s.work_responsible_role || "아직 미정"}`);
+  set("evidence-json",JSON.stringify({identifiers:i,evidence,crm_reflection:view.crm_reflection,workflow_status:s.status,stage:s.stage,last_verified_facts:f,screen_analysis:s.screen_analysis,human_request:r,review_request:s.review_request,error:s.error},null,2));
+  $("explanation-panel").hidden = !view.explanation;
+  $("explanation-panel").open = Boolean(view.explanation) && !ready;
+  if(view.explanation) set("explanation-text",view.explanation.explanation);
+  $("refresh").hidden=!LIVE;
+}
+function feedback(message,error=false) {set("feedback",message);$("feedback").className="feedback"+(error?" error":"");}
+function openForm(kind) {
+  if(busy) return;
+  const r=view.summary.human_request;
+  pending={kind,request_id:r.request_id,request_version:r.version,work_id:r.work_id,reply_id:"ui-"+crypto.randomUUID()};
+  $("reply-form").hidden=false;$("message").value="";$("message").required=kind!=="ACCEPT";
+  $("question-options").hidden=kind!=="QUESTION";$("message-field").hidden=kind==="ACCEPT";
+  set("form-title",kind==="ACCEPT"?"화면 검토만 맡습니다":kind==="QUESTION"?"질문하기":"처리 결과 보고");
+  set("form-help",kind==="ACCEPT"?"주문 업무 전체를 인계받는 것이 아닙니다. 이 합성 신원으로 화면 필터 검토 범위만 인수합니다.":kind==="QUESTION"?"당시 저장된 근거로 설명합니다. 질문 때문에 새 조회나 처리를 시작하지 않습니다.":"실제 수행한 내용을 적어 주세요. 이 화면이 필터를 고치는 것은 아닙니다. 보고 후 현재 거래·화면을 GET으로 확인합니다.");
+  set("submit-reply",kind==="ACCEPT"?"검토 인수 확인":kind==="QUESTION"?"질문 제출":"보고 후 실제 결과 확인");
+  $("form-title").focus();
+}
+async function refresh() {
+  const response=await fetch("/api/view",{cache:"no-store"});
+  if(!response.ok) throw new Error("현재 권한이나 기록을 확인할 수 없습니다. 이전 표시를 현재 상태로 사용하지 마세요.");
+  view=await response.json();render();
+}
+$("accept-button").addEventListener("click",()=>openForm("ACCEPT"));
+$("question-button").addEventListener("click",()=>openForm("QUESTION"));
+$("report-button").addEventListener("click",()=>openForm("CORRECTION_REPORTED"));
+$("cancel-reply").addEventListener("click",()=>{$("reply-form").hidden=true;pending=null;});
+$("refresh").addEventListener("click",async()=>{try{await refresh();feedback("저장된 기록을 다시 읽었습니다. 외부 원본을 새로 조회하지 않았습니다.");}catch(error){feedback(error.message,true);}});
+$("reply-form").addEventListener("submit",async event=>{
+  event.preventDefault();if(!LIVE || busy || !pending) return;
+  busy=true;document.querySelectorAll("button").forEach(b=>b.disabled=true);feedback("요청을 처리하고 있습니다. 결과를 받기 전에는 반복 제출하지 마세요.");
+  const p=pending;
+  const body=p.kind==="ACCEPT"?{request_id:p.request_id,request_version:p.request_version,work_id:p.work_id}:{request_id:p.request_id,request_version:p.request_version,work_id:p.work_id,reply_id:p.reply_id,items:[{item_id:"FILTER_REVIEW",kind:p.kind,message:$("message").value,...(p.kind==="QUESTION"?{question_code:$("question-code").value}:{})}]};
+  try {
+    const response=await fetch(p.kind==="ACCEPT"?"/api/accept":"/api/reply",{method:"POST",headers:{"Content-Type":"application/json","X-VOC-Token":document.querySelector('meta[name="csrf-token"]').content},body:JSON.stringify(body)});
+    const data=await response.json();if(!response.ok) throw new Error(data.error || "수신 결과를 확인하지 못했습니다.");
+    if(!data.view || data.view_refresh_required) {
+      pending=null;$("reply-form").hidden=true;view.actions={accept:false,question:false,report:false};render();
+      set("status-caption","이전 표시입니다. 응답은 수신됐지만 최신 기록 확인이 필요합니다.");
+      feedback(data.message || "응답은 수신됐지만 최신 화면을 확인하지 못했습니다. 다시 제출하지 말고 기록을 확인하세요.",true);return;
+    }
+    view=data.view;render();$("reply-form").hidden=true;pending=null;
+    feedback(p.kind==="ACCEPT"?"화면 검토 범위의 인수를 기록했습니다.":p.kind==="QUESTION"?"질문을 기록했습니다. 아래에서 당시 근거를 확인할 수 있습니다.":confirmed(view)?"실제 합성 조회에서 표시를 확인했습니다. 문의 종결은 별도입니다.":"보고를 받았지만 접수·표시 확인 조건이 부족합니다. 저장된 기록과 현재 검증 상태를 확인하세요.");
+  } catch(error) {
+    feedback(error.message+"\n자동 재시도하지 않습니다. ‘기록 다시 읽기’로 수신·검증 상태부터 확인하세요.",true);
+  } finally {busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false);}
+});
+for (const name of ["receipt", "settings"]) {
+  const panel=$(name+"-panel"),link=$(name+"-link");
+  link.addEventListener("click",()=>{panel.open=!panel.open;link.setAttribute("aria-expanded",String(panel.open));});
+  panel.addEventListener("toggle",()=>link.setAttribute("aria-expanded",String(panel.open)));
+}
+render();

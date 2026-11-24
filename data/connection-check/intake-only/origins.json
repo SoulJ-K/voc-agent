@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "order": {
+    "id": "ORDER-TEST-001",
+    "store_id": "STORE-TEST-001",
+    "payment_id": "PAYMENT-TEST-001",
+    "currency": "KRW",
+    "amount": 18000,
+    "cancelled": false
+  },
+  "payment": {
+    "id": "PAYMENT-TEST-001",
+    "order_id": "ORDER-TEST-001",
+    "currency": "KRW",
+    "amount": 18000,
+    "status": "SUCCEEDED",
+    "cancelled": false,
+    "refunded": false
+  },
+  "merchant": {
+    "store_id": "STORE-TEST-001",
+    "accepted_orders": [],
+    "visible_orders": []
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "version": "trial-screen-review-v1",
+  "service_actor": "ORDER_READ_AGENT",
+  "service_permissions": ["READ_SCREEN_REVIEW", "VERIFY_SCREEN_REVIEW"],
+  "external_action_permission": "NONE",
+  "reviewers": [
+    {
+      "actor": "HUMAN-TEST-001",
+      "role": "DISPLAY_REVIEWER",
+      "active": true,
+      "order_ids": ["ORDER-TEST-001"],
+      "store_ids": ["STORE-TEST-001"],
+      "permissions": ["ACCEPT_REVIEW", "RESPOND_REVIEW"]
+    }
+  ]
+}

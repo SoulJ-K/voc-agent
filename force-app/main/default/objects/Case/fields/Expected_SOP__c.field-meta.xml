@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Expected_SOP__c</fullName>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <description>테스트용 Case의 정답 SOP (정확도 측정용)</description>
+    <externalId>false</externalId>
+    <label>Expected SOP</label>
+    <referenceTo>SOP__c</referenceTo>
+    <relationshipLabel>Expected Cases</relationshipLabel>
+    <relationshipName>Expected_Cases</relationshipName>
+    <required>false</required>
+    <trackTrending>false</trackTrending>
+    <type>Lookup</type>
+</CustomField>

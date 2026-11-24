@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "version": "trial-execution-safety-v1",
+  "rules": [
+    {
+      "rule_id": "resend-original-test-order-001",
+      "version": "1",
+      "enabled": true,
+      "action": "RESEND_ORIGINAL_ORDER",
+      "order_id": "ORDER-TEST-001",
+      "store_id": "STORE-TEST-001",
+      "grants": [
+        {
+          "actor": "ORDER_READ_AGENT",
+          "permissions": ["PREPARE_RESEND", "READ_SAFETY", "STOP_AUTOMATION", "REQUEST_HANDOVER"]
+        },
+        {
+          "actor": "HUMAN-TEST-001",
+          "permissions": ["READ_SAFETY", "ACCEPT_HANDOVER"]
+        }
+      ]
+    }
+  ]
+}

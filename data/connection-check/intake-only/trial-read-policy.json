@@ -1,0 +1,12 @@
+{
+  "version": "trial-read-plan-v1",
+  "synthetic": true,
+  "actor": "ORDER_READ_AGENT",
+  "team": "ORDER_OPERATIONS",
+  "classification": "ORDER_VISIBILITY",
+  "order_id": "ORDER-TEST-001",
+  "store_id": "STORE-TEST-001",
+  "automatic_acceptance": true,
+  "permissions": ["READ_ORIGINS", "PROPOSE_NEXT_ACTION"],
+  "external_action_permission": "NONE"
+}

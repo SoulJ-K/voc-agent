@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "version": "trial-human-review-v1",
+  "service_actor": "ORDER_READ_AGENT",
+  "service_permissions": ["CREATE_REVIEW", "VERIFY_REVIEW", "RESUME_READ_ONLY", "WITHDRAW_REVIEW"],
+  "required_role": "PAYMENT_REVIEWER",
+  "external_action_permission": "NONE",
+  "reviewers": [
+    {
+      "actor": "REVIEWER-TEST-001",
+      "role": "PAYMENT_REVIEWER",
+      "active": true,
+      "work_ids": ["WORK-619aed5d-1c24-5237-b8da-6f942163f962"],
+      "order_ids": ["ORDER-TEST-001"],
+      "store_ids": ["STORE-TEST-001"],
+      "permissions": ["ACCEPT_REVIEW", "RESPOND_REVIEW"]
+    }
+  ]
+}

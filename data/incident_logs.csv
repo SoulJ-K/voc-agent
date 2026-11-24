@@ -1,0 +1,61 @@
+Occurred_At__c,Log_Level__c,Error_Code__c,Order_Number__c,Message__c
+2026-10-01T00:03:15.000Z,ERROR,ORD-409,20261001-00012,[OrderService] insufficient stock sku=SKU-10483 requested=1 available=0 orderNo=20261001-00012
+2026-10-02T00:30:55.000Z,WARN,LGN-401,,[AuthService] account locked after 5 failed attempts memberId=M100482 ip=203.0.113.24
+2026-10-02T05:12:33.000Z,ERROR,PAY-503,20261002-00417,[PaymentService] PG approval request timed out after 30000ms orderNo=20261002-00417 pg=PG-A status=PENDING
+2026-10-03T02:11:26.000Z,ERROR,SHP-404,20261003-00017,[ShippingService] tracking number not found orderNo=20261003-00017 carrier=CARRIER-A invoiceNo=null
+2026-10-04T06:55:07.000Z,WARN,CPN-410,20261004-00301,[CouponService] expired coupon used couponId=CPN-WELCOME24H orderNo=20261004-00301 expiredAt=2026-10-04T05:59:59Z
+2026-10-05T01:22:37.000Z,ERROR,PAY-401,20261005-00256,[PaymentService] card authentication failed orderNo=20261005-00256 issuerCode=51 reason=INSUFFICIENT_LIMIT
+2026-10-06T09:52:19.000Z,ERROR,ORD-500,20261006-00811,[OrderService] order save failed orderNo=20261006-00811 cause=DuplicateKeyException ORDER_ITEM_PK clientRetry=true
+2026-10-06T23:45:12.000Z,WARN,SHP-408,20261007-00142,[CarrierSyncBatch] tracking status not updated for 72h orderNo=20261007-00142 carrier=CARRIER-A lastSync=2026-10-04T02:00:00Z
+2026-10-08T12:40:05.000Z,ERROR,PAY-503,20261008-01122,[PaymentService] PG approval response missing orderNo=20261008-01122 pg=PG-A retry=2 status=PENDING
+2026-10-09T11:15:44.000Z,ERROR,ORD-409,20261009-00640,[OrderService] insufficient stock after payment sku=SKU-20917 requested=2 available=1 orderNo=20261009-00640 action=AUTO_CANCEL
+2026-10-11T05:33:41.000Z,ERROR,SHP-404,20261011-00462,[ShippingService] tracking number not found orderNo=20261011-00462 carrier=CARRIER-B invoiceNo=null
+2026-10-12T10:15:38.000Z,ERROR,LGN-503,,[AuthService] social login provider unavailable provider=SOCIAL-A httpStatus=503 memberId=M150977
+2026-10-13T10:30:52.000Z,ERROR,PAY-401,20261013-00904,[PaymentService] card authentication failed orderNo=20261013-00904 issuerCode=05 reason=DO_NOT_HONOR
+2026-10-14T11:02:17.000Z,WARN,LGN-401,,[AuthService] account locked after 5 failed attempts memberId=M203311 ip=198.51.100.7
+2026-10-15T03:05:48.000Z,ERROR,PAY-503,20261015-00088,[PaymentService] PG approval callback not received within 30000ms orderNo=20261015-00088 status=PAYMENT_PENDING
+2026-10-16T04:20:46.000Z,ERROR,SHP-404,20261016-00377,"[ShippingService] tracking number not found orderNo=20261016-00377 carrier=CARRIER-B invoiceNo=null note=carrier batch CARRIER-B delayed 45 min, invoice feed pending"
+2026-10-17T06:47:30.000Z,ERROR,ORD-409,20261017-00521,[OrderService] insufficient stock sku=SKU-33021 requested=1 available=0 orderNo=20261017-00521 cartSync=STALE
+2026-10-18T07:10:24.000Z,WARN,CPN-400,20261018-00448,[CouponService] coupon condition not met couponId=CPN-AUT10 orderNo=20261018-00448 reason=MIN_AMOUNT_NOT_MET orderAmount=28900 minAmount=30000
+2026-10-19T00:50:08.000Z,ERROR,SHP-404,20261019-00230,[ShippingService] tracking number not found orderNo=20261019-00230 carrier=CARRIER-A invoiceNo=603211004518 registered=false
+2026-10-20T01:40:57.000Z,ERROR,ORD-500,20261020-00105,[OrderService] order save failed orderNo=20261020-00105 cause=NullPointerException at OrderMapper.insertItems rollback=true
+2026-10-21T15:00:01.000Z,WARN,CPN-410,20261021-00999,[CouponService] expired coupon used couponId=CPN-OCT21 orderNo=20261021-00999 expiredAt=2026-10-21T14:59:59Z requestedAt=2026-10-21T14:58:40Z processedAt=2026-10-21T15:00:01Z
+2026-10-21T18:14:20.000Z,ERROR,PAY-503,20261022-00009,[PaymentService] PG gateway unreachable (connect timeout 10000ms) orderNo=20261022-00009 pg=PG-A
+2026-10-23T13:30:49.000Z,ERROR,LGN-503,,[AuthService] social login provider timeout provider=SOCIAL-B elapsed=15000ms memberId=M277104 failRate5m=38%
+2026-10-24T02:05:09.000Z,ERROR,PAY-401,20261024-00333,[PaymentService] card authentication failed orderNo=20261024-00333 issuerCode=62 reason=RESTRICTED_CARD
+2026-10-25T01:10:29.000Z,ERROR,SHP-408,20261025-00066,[CarrierSyncBatch] carrier status sync failed orderNo=20261025-00066 carrier=CARRIER-C httpStatus=504 job=CARRIER_SYNC_0600
+2026-10-26T03:40:03.000Z,WARN,LGN-401,,[AuthService] account locked after 5 failed attempts memberId=M308820 ip=203.0.113.91
+2026-10-27T07:48:11.000Z,ERROR,ORD-500,20261027-00731,[OrderService] order save failed orderNo=20261027-00731 cause=payment approval response timeout (PG latency 31200ms) rollback=true
+2026-10-28T08:05:33.000Z,ERROR,SHP-404,20261028-00590,[ShippingService] tracking number not found orderNo=20261028-00590 carrier=CARRIER-C invoiceNo=null
+2026-10-29T05:05:16.000Z,WARN,CPN-410,20261029-00512,[CouponService] expired coupon used couponId=CPN-PUSH1029 orderNo=20261029-00512 expiredAt=2026-10-28T14:59:59Z
+2026-10-30T04:28:02.000Z,ERROR,ORD-409,20261030-00277,[OrderService] insufficient stock sku=SKU-10483 requested=1 available=0 orderNo=20261030-00277 warehouseQty=12 mismatch=true
+2026-11-02T02:20:34.000Z,ERROR,PAY-503,20261102-00140,[PaymentService] PG approval request timed out after 30000ms orderNo=20261102-00140 pg=PG-A status=PENDING
+2026-11-03T00:05:12.000Z,WARN,ORD-409,20261103-00009,[InventoryService] low stock sku=SKU-77001 available=2 reserved=2 orderNo=20261103-00009
+2026-11-03T00:12:44.000Z,ERROR,ORD-409,20261103-00077,[OrderService] insufficient stock after payment sku=SKU-20917 requested=1 available=0 orderNo=20261103-00077 action=AUTO_CANCEL
+2026-11-03T01:11:40.000Z,WARN,PAY-503,20261103-00021,[PaymentService] PG approval response slow elapsed=21000ms orderNo=20261103-00021 pg=PG-A
+2026-11-03T01:12:10.000Z,ERROR,PAY-503,20261103-00021,[PaymentService] PG approval request timed out after 30000ms orderNo=20261103-00021 pg=PG-A status=PENDING
+2026-11-03T05:32:58.000Z,WARN,PAY-503,20261103-00277,[PaymentService] PG approval response slow elapsed=28000ms orderNo=20261103-00277 pg=PG-A
+2026-11-03T05:33:27.000Z,ERROR,ORD-500,20261103-00277,[OrderService] order save failed orderNo=20261103-00277 cause=payment approval response timeout (PG latency 30800ms) rollback=true
+2026-11-03T10:20:36.000Z,WARN,LGN-401,,[AuthService] account locked after 5 failed attempts memberId=M412006 ip=203.0.113.58
+2026-11-04T04:05:17.000Z,ERROR,PAY-401,20261104-00188,[PaymentService] card authentication failed orderNo=20261104-00188 issuerCode=14 reason=INVALID_CARD_NUMBER
+2026-11-04T07:22:30.000Z,WARN,ORD-409,20261104-00402,[InventoryService] low stock sku=SKU-10483 available=1 reserved=1 orderNo=20261104-00402
+2026-11-04T07:22:49.000Z,ERROR,ORD-409,20261104-00402,[OrderService] insufficient stock sku=SKU-10483 requested=1 available=0 orderNo=20261104-00402
+2026-11-04T09:40:27.000Z,ERROR,SHP-404,20261104-00615,[ShippingService] tracking number not found orderNo=20261104-00615 carrier=CARRIER-B invoiceNo=null
+2026-11-04T13:15:47.000Z,ERROR,SRCH-500,,[SearchService] search index query failed cluster=search-1 httpStatus=500 keyword=winter coat
+2026-11-04T21:00:03.000Z,WARN,SHP-408,20261105-00001,[CarrierSyncBatch] job CARRIER_SYNC_0600 finished with pending invoices carrier=CARRIER-C orderNo=20261105-00001
+2026-11-05T02:48:03.000Z,ERROR,ORD-500,20261105-00257,[OrderService] order save failed orderNo=20261105-00257 cause=DeadlockLoserDataAccessException ORDER_ITEM rollback=true
+2026-11-05T06:30:41.000Z,ERROR,SHP-404,20261105-00390,[ShippingService] tracking number not found orderNo=20261105-00390 carrier=CARRIER-A invoiceNo=null
+2026-11-05T11:05:50.000Z,ERROR,PAY-401,20261105-00588,[PaymentService] card authentication failed orderNo=20261105-00588 issuerCode=54 reason=EXPIRED_CARD
+2026-11-05T21:40:00.000Z,WARN,SHP-408,20261106-00118,[CarrierSyncBatch] job CARRIER_SYNC_0600 delayed 40 min carrier=CARRIER-A orderNo=20261106-00118
+2026-11-05T21:50:00.000Z,WARN,SHP-408,20261106-00059,"[CarrierSyncBatch] invoice feed from CARRIER-B delayed 50 min, tracking status pending orderNo=20261106-00059"
+2026-11-05T23:50:19.000Z,ERROR,SHP-404,20261106-00059,"[ShippingService] tracking number not found orderNo=20261106-00059 carrier=CARRIER-B invoiceNo=null note=carrier batch CARRIER-B delayed 50 min, invoice feed pending"
+2026-11-06T01:05:28.000Z,ERROR,SHP-408,20261106-00118,[CarrierSyncBatch] carrier status sync failed orderNo=20261106-00118 carrier=CARRIER-A httpStatus=502 job=CARRIER_SYNC_1000
+2026-11-06T04:15:33.000Z,WARN,CPN-400,20261106-00321,[CouponService] coupon condition not met couponId=CPN-NOV15 orderNo=20261106-00321 reason=MIN_AMOUNT_NOT_MET orderAmount=14500 minAmount=15000
+2026-11-06T12:10:09.000Z,ERROR,LGN-503,,[AuthService] social login provider unavailable provider=SOCIAL-A httpStatus=503 memberId=M455120
+2026-11-06T16:30:22.000Z,ERROR,PAY-503,20261107-00003,[PaymentService] PG gateway unreachable (connect timeout 10000ms) orderNo=20261107-00003 pg=PG-A retry=3
+2026-11-07T05:00:51.000Z,WARN,CPN-400,20261107-00512,[CouponService] coupon condition not met couponId=CPN-NOV15 orderNo=20261107-00512 reason=PRODUCT_NOT_ELIGIBLE sku=SKU-55010
+2026-11-07T11:45:58.000Z,ERROR,LGN-503,,[AuthService] social login provider timeout provider=SOCIAL-B elapsed=15000ms memberId=M498777
+2026-11-08T00:40:12.000Z,ERROR,SHP-404,20261108-00044,[ShippingService] tracking number not found orderNo=20261108-00044 carrier=CARRIER-C invoiceNo=null
+2026-11-08T03:35:14.000Z,WARN,CPN-410,20261108-00230,[CouponService] expired coupon used couponId=CPN-WEEKEND orderNo=20261108-00230 expiredAt=2026-11-07T14:59:59Z
+2026-11-08T08:25:06.000Z,WARN,CPN-410,20261108-00466,[CouponService] expired coupon used couponId=CPN-FIRSTBUY orderNo=20261108-00466 expiredAt=2026-11-05T14:59:59Z
+2026-11-08T14:40:29.000Z,ERROR,LGN-503,,[AuthService] social login provider unavailable provider=SOCIAL-B httpStatus=503 memberId=M501200

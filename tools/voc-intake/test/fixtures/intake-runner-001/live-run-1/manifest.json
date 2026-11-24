@@ -1,0 +1,30 @@
+{
+  "run_id": "run-f9433610-128d-5693-b50f-63ce0d27674d",
+  "voc_id": "VOC-TEST-001",
+  "scope": "CLASSIFICATION_PROPOSAL_ONLY",
+  "started_at": "2000-01-01T08:00:34.120730Z",
+  "automatic_retry": false,
+  "state": "VALIDATED_PROPOSAL",
+  "command": [
+    "hermes",
+    "chat",
+    "--safe-mode",
+    "--provider",
+    "openai-codex",
+    "--model",
+    "gpt-6.1-sol-900k",
+    "--toolsets",
+    "",
+    "--query-file",
+    "tools/voc-intake/test/fixtures/intake-runner-001/live-run-1/request.txt",
+    "--format",
+    "stream-json",
+    "--source",
+    "tool",
+    "--max-turns",
+    "2"
+  ],
+  "client_exit_code": 0,
+  "finished_at": "2000-01-01T08:00:46.173301Z",
+  "session_id": "local-671a7e1fb3d2cb4c7f4cf8860d68f7cbd46098e2b8de2ba0a322ef802d0519d9"
+}
