@@ -31,6 +31,40 @@ function concealed(a){
   for(const id of ["accept-button","question-button","report-button","receipt-link","settings-link","submit-reply"])assert.equal(a.elements.get(id).disabled,true,id+" stays disabled");
 }
 const tests={
+  async corruptAtSave(){
+    const a=await app(),v=fixture();v.customer_draft={workflow_id:'A',version:1,basis:'past',text:'PRIVATE',history:[],editable:true};const load=a.click('refresh');a.requests[0].resolve(response(v));await load;
+    const save=a.click('draft-save');a.requests[1].resolve(response({code:'DRAFT_LEDGER_UNAVAILABLE'},503));await tick();assert.equal(a.requests[2]?.url,'/api/view','draft-only refusal safely rechecks detail, never repeats save');const next=fixture();next.customer_draft_error='LEDGER_UNAVAILABLE';a.requests[2].resolve(response(next));await save;assert.equal(a.elements.get('draft-text').value,'');assert.equal(a.elements.get('draft-save').disabled,true);assert.equal(a.elements.get('description').textContent,next.inquiry.description);assert.equal(a.elements.get('question-button').disabled,false);
+  },
+  async draftOnlyUnavailable(){
+    const a=await app(),v=fixture();v.customer_draft={workflow_id:'A',version:1,basis:'past',text:'PRIVATE-EDIT',history:[{version:1,text:'PRIVATE-HISTORY'}],editable:true};
+    const load=a.click('refresh');a.requests[0].resolve(response(v));await load;await a.click('question-button');const submit=a.elements.get('reply-form').fire('submit');const next=fixture();next.customer_draft_error='LEDGER_UNAVAILABLE';a.requests[1].resolve(response({view:next,receipt:{receipt_state:'RECORDED_NO_NEW_QUERY'}}));await submit;
+    assert.equal(a.elements.get('description').textContent,next.inquiry.description);assert.equal(a.elements.get('question-button').disabled,false);assert.match(a.elements.get('feedback').textContent,/응답은 수신/);
+    assert.equal(a.elements.get('draft-section').hidden,false,'explicit local draft failure');assert.match(a.elements.get('draft-status').textContent,/저장.*(중지|차단|없)/);assert.equal(a.elements.get('draft-history').textContent,'');assert.equal(a.elements.get('draft-text').value,'');assert.equal(a.elements.get('draft-save').disabled,true);
+    await a.click('draft-save');assert.equal(a.requests.length,2);const reload=a.click('refresh');a.requests[2].resolve(response({},403));await reload;concealed(a);assert.equal(a.elements.get('draft-section').hidden,true);
+  },
+  async draftReadbackAndLate(){
+    const a=await app(),v=fixture();const d={workflow_id:'WF-TEST',basis:'before',version:0,text:'저장 전 문장',history:[],editable:true};v.customer_draft=d;
+    const load=a.click('refresh');a.requests[0].resolve(response(v));await load;a.elements.get('draft-text').value='검토한 문장';const save=a.click('draft-save');const p=JSON.parse(a.requests[1].options.body);a.requests[1].resolve(response({saved_version:1}));await tick();
+    const later=structuredClone(v);later.customer_draft={...d,version:1,text:p.text,history:[{...p,version:1}]};assert.equal(a.requests[2].url,'/api/view');a.requests[2].resolve(response(later));await save;assert.equal(a.elements.get('draft-text').value,p.text);assert.match(a.elements.get('feedback').textContent,/저장/);
+    const late=a.click('draft-save');await a.window.fire('pagehide',{persisted:true});const show=a.window.fire('pageshow',{persisted:true});a.requests[4].resolve(response({},403));await show;a.requests[3].resolve(response({saved_version:2}));await late;concealed(a);assert.equal(a.elements.get('draft-text').value,'');assert.equal(a.elements.get('draft-history').textContent,'');assert.equal(a.requests.length,5);
+  },
+  async draftWhileReceiving(){
+    const a=await app(),v=fixture();v.customer_draft={workflow_id:'WF-A',basis:'before',version:1,text:'저장한 문장',history:[],editable:true};
+    const load=a.click('refresh');a.requests[0].resolve(response(v));await load;a.elements.get('draft-text').value='아직 저장하지 않은 수정';
+    await a.click('question-button');a.elements.get('message').value='질문';const reply=a.elements.get('reply-form').fire('submit');const changed=structuredClone(v);changed.customer_draft.basis='after';changed.customer_draft.text='새 근거 문장';
+    a.requests[1].resolve(response({view:changed,receipt:{receipt_state:'RECORDED_NO_NEW_QUERY'}}));await reply;
+    assert.equal(a.elements.get('draft-text').value,'아직 저장하지 않은 수정','do not overwrite editing on reply view');assert.equal(a.elements.get('draft-save').disabled,true);assert.match(a.elements.get('draft-status').textContent,/이전/);assert.match(a.elements.get('feedback').textContent,/응답은 수신/);
+  },
+  async customerDraft(){
+    const a=await app(), v=fixture();const d={workflow_id:'WF-A',basis:'proof-A',version:1,suggestion:'확인된 주문 안내',text:'검토한 문장',history:[{version:1,text:'검토한 문장'}],stale:false,editable:true};v.customer_draft=d;
+    const load=a.click('refresh');a.requests[0].resolve(response(v));await load;
+    assert.equal(a.elements.get('draft-text')?.value,d.text,'saved draft shown in detail');
+    a.elements.get('draft-text').value='수정한 문장';const save=a.click('draft-save');await a.click('draft-save');assert.equal(a.requests.length,2);
+    const req=a.requests[1];assert.equal(req.url,'/api/draft');const p=JSON.parse(req.options.body);assert.equal(p.basis,d.basis);assert.equal(p.version,1);assert.equal(p.text,'수정한 문장');assert.equal(p.workflow_id,d.workflow_id);
+    req.resolve(response({},409));await save;assert.match(a.elements.get('feedback').textContent,/변경|충돌/);assert.equal(a.elements.get('draft-save').disabled,true);
+    await a.window.fire('pagehide',{persisted:true});assert.equal(a.elements.get('draft-text').value,'');assert.equal(a.elements.get('draft-history').textContent,'');
+    const show=a.window.fire('pageshow',{persisted:true});a.requests[2].resolve(response({},403));await show;concealed(a);assert.equal(a.elements.get('draft-section').hidden,true);
+  },
   async crmFailureReceipt(){const a=await app();await a.click("question-button");const p=a.elements.get("reply-form").fire("submit");const v=fixture();v.crm_reflection={status:"FAILED",message:"응답 기록 보존 · CRM 반영 실패"};a.requests[0].resolve(response({view:v,receipt:{receipt_state:"RECORDED_NO_RESUME"}}));await p;assert.match(a.elements.get("crm-reflection").textContent,/FAILED.*CRM 반영 실패/);assert.match(a.elements.get("feedback").textContent,/응답은 수신/);const refresh=a.click("refresh");a.requests[1].resolve(response({},403));await refresh;concealed(a);assert.match(a.elements.get("feedback").textContent,/응답은 수신/);assert.match(a.elements.get("feedback").textContent,/다시 제출하지/);},
   async lateFailure(){const a=await app();const old=a.click("refresh"),latest=a.click("refresh");a.requests[1].resolve(response());await latest;a.requests[0].reject(new Error("old failed request"));await old;assert.equal(a.elements.get("description").textContent,fixture().inquiry.description);assert.doesNotMatch(a.elements.get("feedback").textContent,/old failed/);},
   async lateJson(){const a=await app();let release;const old=a.click("refresh");a.requests[0].resolve({ok:true,json:()=>new Promise(r=>release=r)});await tick();const latest=a.click("refresh");a.requests[1].resolve(response({},403));await latest;release(fixture());await old;concealed(a);},

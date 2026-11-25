@@ -4,6 +4,7 @@ let pending = null;
 let busy = false;
 let generation = 0;
 let receivedNotice = "";
+let draftBlocked=false;
 const $ = id => document.getElementById(id);
 const set = (id, value) => { $(id).textContent = value == null ? "미확인" : value; };
 const fmt = value => {
@@ -78,13 +79,27 @@ function render() {
   $("explanation-panel").hidden = !view.explanation;
   $("explanation-panel").open = Boolean(view.explanation) && !ready;
   if(view.explanation) set("explanation-text",view.explanation.explanation);
-  $("refresh").hidden=!LIVE;
+  renderDraft();$("refresh").hidden=!LIVE;
+}
+function clearDraft() {
+  draftBlocked=false;$("draft-section").hidden=true;$("draft-text").value="";$("draft-text").disabled=true;
+  $("draft-versions").open=false;$("draft-history").replaceChildren();set("draft-status","");
+}
+function renderDraft() {
+  const d=view?.customer_draft;clearDraft();if(!LIVE) return;
+  if(view?.customer_draft_error){$("draft-section").hidden=false;set("draft-status","초안 기록을 확인할 수 없어 초안 열람과 저장을 중지했습니다. 문의 조회와 검토 응답은 계속할 수 있습니다.");return;}
+  if(!d)return;
+  $("draft-section").hidden=false;$("draft-text").value=d.text;
+  set("draft-status",(d.stale ? `근거가 바뀌었습니다. ${d.version}판은 이전 저장본에 남겼습니다. 현재 근거로 새로 작성한 문장을 검토하세요.` : d.version ? `저장된 초안 ${d.version}판` : "확인한 기록으로 작성한 초안 · 아직 저장 전")+" · 고객에게 발송되지 않습니다. 기록을 다시 읽으면 저장 전 수정은 사라집니다.");
+  for(const row of d.history){const p=document.createElement("p");p.textContent=`${row.version}판 · ${fmt(row.at)} · ${row.basis===d.basis?'현재 근거':'이전 근거'} — ${row.text}`;$("draft-history").append(p);}
 }
 function updateControls() {
   document.querySelectorAll("button").forEach(button=>button.disabled=button.id === "refresh" ? !LIVE : busy || !view);
+  const locked=!LIVE || busy || draftBlocked || !view?.customer_draft?.editable;
+  $("draft-save").disabled=locked;$("draft-text").disabled=locked;
 }
 function conceal() {
-  view=null;pending=null;
+  view=null;pending=null;clearDraft();
   for(const id of ["subject","target","headline","status-tag","status-caption","notice","description","identifiers","timeline","needed-title","needed-why","needed-task","held","reviewer","read-only-note","results","receipt-story","settings-story","progress-rail","crm-reflection","receipt-evidence","settings-evidence","receipt-notice","settings-notice","owners","evidence-json","explanation-text","form-title","form-help","view-data"]) $(id).textContent="";
   $("message").value="";$("question-code").value="WHY_BLOCKED";
   for(const id of ["reply-form","explanation-panel","accept-button","question-button","report-button"]) $(id).hidden=true;
@@ -128,6 +143,22 @@ $("question-button").addEventListener("click",()=>openForm("QUESTION"));
 $("report-button").addEventListener("click",()=>openForm("CORRECTION_REPORTED"));
 $("cancel-reply").addEventListener("click",()=>{$("reply-form").hidden=true;pending=null;});
 $("refresh").addEventListener("click",refresh);
+$("draft-save").addEventListener("click",async()=>{
+  const d=view?.customer_draft;if(!LIVE || !d?.editable || busy || draftBlocked) return;
+  const text=$("draft-text").value;if(!text.trim()){feedback("저장할 고객 안내 문장을 입력하세요.");return;}
+  const payload={workflow_id:d.workflow_id,version:d.version,basis:d.basis,text,save_id:crypto.randomUUID()};
+  const ticket=++generation;busy=true;updateControls();
+  try {
+    const res=await fetch("/api/draft",{method:"POST",headers:{"Content-Type":"application/json","X-VOC-Token":document.querySelector('meta[name="csrf-token"]').content},body:JSON.stringify(payload)});
+    if(ticket!==generation)return;
+    if(res.status===409){draftBlocked=true;set("draft-status","이전 상태에서 편집한 문장 · 저장되지 않았습니다.");feedback("근거나 저장 버전이 변경되어 덮어쓰지 않았습니다. 기록을 다시 읽고 이전 저장본과 비교하세요.",true);return;}
+    if(res.status===503){const error=await res.json();if(ticket!==generation)return;if(error.code==="DRAFT_LEDGER_UNAVAILABLE"){await refresh();return;}}
+    if(!res.ok)throw new Error();const ack=await res.json();if(ticket!==generation)return;
+    if(ack.saved_version!==d.version+1)throw new Error();
+    await refresh();if(generation===ticket+1)feedback(view?.customer_draft ? `초안 ${ack.saved_version}판을 저장했습니다. 고객에게 발송되지 않았습니다.` : "초안은 저장했지만 현재 기록을 표시하지 못했습니다. 다시 저장하지 말고 기록을 확인하세요.");
+  }catch(error){if(ticket===generation){conceal();feedback("초안 저장 결과를 확인하지 못했습니다. 자동 재시도하지 않습니다. 기록 다시 읽기로 확인하세요.",true);}}
+  finally{busy=false;updateControls();}
+});
 $("reply-form").addEventListener("submit",async event=>{
   event.preventDefault();if(!LIVE || busy || !pending) return;
   const ticket=++generation;
@@ -145,7 +176,13 @@ $("reply-form").addEventListener("submit",async event=>{
       conceal();
       feedback("최신 화면을 확인하지 못했습니다. ‘기록 다시 읽기’로 현재 권한·기록을 확인하세요.",true);return;
     }
+    const oldDraft=view?.customer_draft,edited=$("draft-text").value,wasBlocked=draftBlocked;
     view=data.view;render();$("reply-form").hidden=true;pending=null;$("message").value="";
+    const latest=view.customer_draft;
+    if(oldDraft && latest?.editable && oldDraft.workflow_id===latest.workflow_id && (edited!==oldDraft.text || wasBlocked)) {
+      $("draft-text").value=edited;draftBlocked=wasBlocked || oldDraft.basis!==latest.basis || oldDraft.version!==latest.version;
+      if(draftBlocked)set("draft-status","이전 상태에서 편집한 문장 · 저장되지 않았습니다. 현재 버전과 근거를 다시 읽고 비교하세요.");
+    }
     feedback(p.kind==="ACCEPT"?"화면 검토 범위의 인수를 기록했습니다.":p.kind==="QUESTION"?"질문을 기록했습니다. 아래에서 당시 근거를 확인할 수 있습니다.":confirmed(view)?"실제 합성 조회에서 표시를 확인했습니다. 문의 종결은 별도입니다.":"보고를 받았지만 접수·표시 확인 조건이 부족합니다. 저장된 기록과 현재 검증 상태를 확인하세요.");
   } catch(error) {
     if(ticket!==generation) return;

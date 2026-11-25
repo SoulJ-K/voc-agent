@@ -26,7 +26,7 @@ public final class InquiryServer implements AutoCloseable {
         server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),16);server.setExecutor(executor);server.createContext("/",this::handle);server.start();
     }
     JsonObject view() throws Exception {
-        JsonObject view=InquirySummary.view(root,reviewer);view.add("crm_reflection",reflection==null?InquiryReflection.disconnected():reflection.view());return view;
+        JsonObject view=InquirySummary.view(root,reviewer);CustomerDraft.attach(root,reviewer,view);view.add("crm_reflection",reflection==null?InquiryReflection.disconnected():reflection.view());return view;
     }
     String origin() {return "http://127.0.0.1:"+server.getAddress().getPort();}
     static JsonObject object(String key,String value) {JsonObject out=new JsonObject();out.addProperty(key,value);return out;}
@@ -44,13 +44,21 @@ public final class InquiryServer implements AutoCloseable {
                 && "navigate".equals(x.getRequestHeaders().getFirst("Sec-Fetch-Mode")) && "document".equals(x.getRequestHeaders().getFirst("Sec-Fetch-Dest"));
             VocIntake.require(site==null || (!site.equals("cross-site") && (!site.equals("same-site") || documentNavigation)),"다른 사이트의 접근 차단");
             VocIntake.require(x.getRequestURI().getRawQuery()==null,"URL로 문의 경로나 실행 옵션을 받지 않습니다.");
-            if(method.equals("GET") && (path.equals("/") || path.equals("/api/view"))) {JsonObject view=view();respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?InquiryWorkspace.detail(InquirySummary.html(view,true,token,tool),workspace):view.toString());return;}
-            if(!Set.of("/api/accept","/api/reply").contains(path)) {respond(x,404,"application/json",object("error","제공하지 않는 동작입니다.").toString());return;}
+            if(method.equals("GET") && (path.equals("/") || path.equals("/api/view"))) {
+                JsonObject view=view();
+                if(path.equals("/")) {
+                    // Live clients fetch the draft only after the current permission GET.
+                    view.remove("customer_draft");respond(x,200,"text/html",InquiryWorkspace.detail(InquirySummary.html(view,true,token,tool),workspace));
+                } else respond(x,200,"application/json",view.toString());
+                return;
+            }
+            if(!Set.of("/api/accept","/api/reply","/api/draft").contains(path)) {respond(x,404,"application/json",object("error","제공하지 않는 동작입니다.").toString());return;}
             VocIntake.require(method.equals("POST"),"검토 동작에는 POST만 허용합니다.");
             VocIntake.require(reviewer!=null,"읽기 전용 화면에서는 검토 동작을 받지 않습니다.");
             String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(originHeader) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"현재 화면의 출처·요청 토큰 필요");
             VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 요청만 받습니다.");
             byte[] bytes=x.getRequestBody().readNBytes(16385);VocIntake.require(bytes.length<=16384,"응답 본문 한도 초과");JsonObject payload=VocIntake.parseObject(new String(bytes,StandardCharsets.UTF_8));
+            if(path.equals("/api/draft")) {respond(x,200,"application/json",CustomerDraft.save(root,reviewer,payload).toString());return;}
             JsonObject current=InquirySummary.view(root,reviewer);VocIntake.require(!NextAction.bool(current.getAsJsonObject("summary"),"stop_requested"),"현재 문의의 자동 진행이 중지됐습니다.");
             JsonObject receipt;boolean newResponse=false;
             if(path.equals("/api/accept")) {
@@ -61,7 +69,9 @@ public final class InquiryServer implements AutoCloseable {
             // Once the response is committed, a later display/read failure is not a rejected response.
             try {out.add("view",view());} catch(Exception displayFailure) {out.add("view",JsonNull.INSTANCE);out.addProperty("view_refresh_required",true);out.addProperty("message","응답은 수신됐지만 최신 화면을 확인하지 못했습니다. 다시 제출하지 말고 기록을 확인하세요.");}
             respond(x,200,"application/json",out.toString());
-        } catch(Exception failure) {respond(x,403,"application/json",object("error","표시·수신을 완료로 확인하지 못했습니다: "+failure.getMessage()).toString());}
+        } catch(CustomerDraft.Conflict conflict) {respond(x,409,"application/json",object("error","초안 버전 또는 확인 근거가 변경되었습니다.").toString());}
+        catch(CustomerDraft.LedgerUnavailable unavailable) {respond(x,503,"application/json",object("code","DRAFT_LEDGER_UNAVAILABLE").toString());}
+        catch(Exception failure) {respond(x,403,"application/json",object("error","표시·수신을 완료로 확인하지 못했습니다: "+failure.getMessage()).toString());}
         finally {x.close();}
     }
     @Override public void close() {server.stop(0);executor.shutdownNow();}
