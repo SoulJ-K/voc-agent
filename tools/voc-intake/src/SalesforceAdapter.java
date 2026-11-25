@@ -132,8 +132,11 @@ public final class SalesforceAdapter {
     public static final class SfReader implements Reader {
         private final Scope scope;
         private final Path testExecutable;
-        public SfReader(Scope scope) {this.scope=Objects.requireNonNull(scope);testExecutable=null;}
-        private SfReader(Scope scope,Path fakeSf) throws Exception {this.scope=Objects.requireNonNull(scope);testExecutable=checkedTestExecutable(fakeSf);}
+        private final VisibilityFollowup.Step readGuard;
+        public SfReader(Scope scope) {this.scope=Objects.requireNonNull(scope);testExecutable=null;readGuard=()->{};}
+        private SfReader(Scope scope,Path fakeSf) throws Exception {this.scope=Objects.requireNonNull(scope);testExecutable=checkedTestExecutable(fakeSf);readGuard=()->{};}
+        private SfReader(Scope scope,Path fakeSf,VisibilityFollowup.Step guard) throws Exception {this.scope=Objects.requireNonNull(scope);testExecutable=fakeSf==null?null:checkedTestExecutable(fakeSf);readGuard=Objects.requireNonNull(guard);}
+        static SfReader forDiscovery(Scope scope,Path fakeSf,VisibilityFollowup.Step guard) throws Exception {return new SfReader(scope,fakeSf,guard);}
         /** 명시 fake 실행파일 고정. production Reader에 테스트 활성화 옵션을 넣지 않는다. */
         public static SfReader forTest(Scope scope,Path absoluteFakeSf) throws Exception {return new SfReader(scope,absoluteFakeSf);}
         static Path checkedTestExecutable(Path fakeSf) throws Exception {
@@ -146,6 +149,21 @@ public final class SalesforceAdapter {
             return one(query("SELECT Id, OrganizationType, IsSandbox FROM Organization LIMIT 1"));
         }
         static JsonObject organizationMetadata() throws Exception {return one(runSf(List.of("data","query","--query","SELECT Id, OrganizationType, IsSandbox FROM Organization LIMIT 1","--target-org","voc","--json"),null));}
+        /** Discovery has its own finite batch approval; a past single-Case policy grants no access here. */
+        static JsonObject discoveryPage(SalesforceDiscoveryRunner.Settings settings,Instant since) throws Exception {
+            return discoveryPage(settings,since,null);
+        }
+        static JsonObject discoveryPage(SalesforceDiscoveryRunner.Settings settings,Instant since,Path explicitFakeSf) throws Exception {
+            return discoveryPage(settings,since,explicitFakeSf,settings::check);
+        }
+        static JsonObject discoveryPage(SalesforceDiscoveryRunner.Settings settings,Instant since,Path explicitFakeSf,VisibilityFollowup.Step guard) throws Exception {
+            VisibilityFollowup.Step batch=()->{guard.run();VocIntake.require(NextAction.bool(settings.original,"allow_salesforce_read"),"batch read approval required");};batch.run();
+            if(explicitFakeSf!=null) checkedTestExecutable(explicitFakeSf);
+            JsonObject org=one(runSf(List.of("data","query","--query","SELECT Id, OrganizationType, IsSandbox FROM Organization LIMIT 1","--target-org","voc","--json"),explicitFakeSf,batch));
+            VocIntake.require(sameId(VocIntake.string(org,"Id"),settings.org,"00D") && VocIntake.string(org,"OrganizationType").equals("Developer Edition") && !NextAction.bool(org,"IsSandbox"),"discovery org mismatch");
+            JsonObject page=runSf(List.of("data","query","--query",settings.soql(since),"--target-org","voc","--json"),explicitFakeSf,batch);
+            page.add("organization",org);return page;
+        }
         public JsonObject caseRecord(String exactCaseId) throws Exception {
             VocIntake.require(scope.approvedSynthetic() && scope.caseId().equals(exactCaseId),"지정 합성 Case 읽기 승인 필요");
             // 이 Reader를 단독 호출해도 org 검증 이전 고객 자료를 읽지 않는다.
@@ -162,12 +180,15 @@ public final class SalesforceAdapter {
             VocIntake.require(NextAction.bool(result,"done") && !result.has("nextRecordsUrl") && WorkLedger.integer(result,"totalSize")==1
                 && result.getAsJsonArray("records").size()==1,"단일 지정 조회 결과 필요");return VocIntake.object(result.getAsJsonArray("records").get(0));
         }
-        private JsonObject query(String soql) throws Exception {return runSf(List.of("data","query","--query",soql,"--target-org","voc","--json"),testExecutable);}
+        private JsonObject query(String soql) throws Exception {return runSf(List.of("data","query","--query",soql,"--target-org","voc","--json"),testExecutable,readGuard);}
         private static JsonObject runSf(List<String> arguments,Path testExecutable) throws Exception {
+            return runSf(arguments,testExecutable,()->{});
+        }
+        private static JsonObject runSf(List<String> arguments,Path testExecutable,VisibilityFollowup.Step guard) throws Exception {
             List<String> command=new ArrayList<>();command.add(testExecutable==null?"sf":checkedTestExecutable(testExecutable).toString());command.addAll(arguments);
             ProcessBuilder builder=new ProcessBuilder(command);builder.environment().clear();builder.environment().putAll(childEnvironment(System.getenv()));
             builder.environment().put("SF_AUTOUPDATE_DISABLE","true");builder.environment().put("SF_DISABLE_TELEMETRY","true");
-            Process process=builder.start();
+            guard.run();Process process=builder.start();
             try(var pool=Executors.newFixedThreadPool(2)) {
                 Future<byte[]> stdout=pool.submit(()->boundedBytes(process.getInputStream()));
                 Future<byte[]> stderr=pool.submit(()->boundedBytes(process.getErrorStream()));
@@ -176,7 +197,7 @@ public final class SalesforceAdapter {
                     byte[] bytes=stdout.get(2,TimeUnit.SECONDS);stderr.get(2,TimeUnit.SECONDS);
                     VocIntake.require(process.exitValue()==0,"sf 읽기 실패 (원시 오류 비공개)");
                     JsonObject envelope=VocIntake.parseObject(new String(bytes,StandardCharsets.UTF_8));
-                    VocIntake.require(WorkLedger.integer(envelope,"status")==0,"sf 읽기 상태 오류");return VocIntake.object(envelope.get("result"));
+                    VocIntake.require(WorkLedger.integer(envelope,"status")==0,"sf 읽기 상태 오류");guard.run();return VocIntake.object(envelope.get("result"));
                 } catch(Exception failure) {throw new IOException("SF_READ_FAILED_OR_UNCONFIRMED");}
                 finally {process.destroyForcibly();stdout.cancel(true);stderr.cancel(true);}
             }
@@ -226,6 +247,14 @@ public final class SalesforceAdapter {
      * 운전자는 합성 transport만 주입할 책임이 있다. 사용자 CLI는 replay만 선택한다.
      */
     public Path receive(Path template,Path config,Path tool,VocIntake.Transport model) throws Exception {
+        return receive(template,config,tool,model,()->{});
+    }
+    /** Reuse the workflow's existing pre-send hook for a batch's current stop/deadline checks. */
+    Path receive(Path template,Path config,Path tool,VocIntake.Transport model,VisibilityFollowup.Step beforeSend) throws Exception {
+        return receive(template,config,tool,model,beforeSend,beforeSend);
+    }
+    /** Batch source revalidation belongs at actual send, separately from the pre-start guard. */
+    Path receive(Path template,Path config,Path tool,VocIntake.Transport model,VisibilityFollowup.Step beforeStart,VisibilityFollowup.Step beforeSend) throws Exception {
         // 미지정 상태에서는 장부를 생성하기 전 차단한다.
         VocIntake.require(scope.approvedSynthetic(),"BLOCKED: 지정 합성 Case 승인 필요");Objects.requireNonNull(model);
         return locked(entry->{
@@ -254,7 +283,7 @@ public final class SalesforceAdapter {
             save(entry,"engine-input.json",input);save(entry,"binding.json",b);
             checkedInitialFiles(template,config,tool);
             VocIntake.require(sourceConfigDigest.equals(VocWorkflow.digest(config)),"엔진 진입 전 config 변경: 시작 보류");
-            VocWorkflow.start(entry.resolve("engine-input.json"),config,flow,tool,model);
+            beforeStart.run();VocWorkflow.start(entry.resolve("engine-input.json"),config,flow,tool,new VocWorkflow.Hooks(model,SyntheticOrderService::call,beforeSend));
             b.addProperty("start_status","START_RETURNED");save(entry,"binding.json",b);return flow;
         });
     }

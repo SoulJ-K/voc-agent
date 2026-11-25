@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Local stored-inquiry entrance. Optional host-bound result reflection.
+set -euo pipefail
+if [[ "${1:-}" == --help ]]; then
+  printf '%s\n' '사용법: bash tools/voc-intake/portal.sh --registry 신뢰된_discovery_장부 [--reviewer 합성검토자] [--reflection-settings 호스트_CRM연결설정.json]' '기본 읽기 전용. 호스트의 합성 신원 선택은 직원 인증이 아닙니다.' 'CRM 연결은 reviewer와 기존 단일 Case execution policy를 호스트가 명시한 문의만 허용합니다.' '목록/열기/질문/인수/중복은 CRM 송신을 시작하지 않습니다. 새 결과보고의 기존 검증 뒤 같은 Case 반영·readback만 연결합니다.' '고객 발송·종결·수신/업무 재실행은 제공하지 않습니다. Ctrl+C로 작업함과 여기서 연 상세 서버를 함께 종료합니다.'
+  exit 0
+fi
+: "${HERMES_HOME:?active profile required}"
+SCRATCH="$(cd "$HERMES_HOME/cache/scratch" && pwd -P)"
+TOOL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+JAR="$TOOL/lib/gson-2.13.2.jar"; ANNOTATIONS="$TOOL/lib/error_prone_annotations-2.41.0.jar"
+read -r digest unused < <(shasum -a 256 "$JAR"); [[ "$digest" == dd0ce1b55a3ed2080cb70f9c655850cda86c206862310009dcb5e5c95265a5e0 ]] || exit 1
+read -r digest unused < <(shasum -a 256 "$ANNOTATIONS"); [[ "$digest" == a56e782b5b50811ac204073a355a21d915a2107fce13ec711331ad036f660fcc ]] || exit 1
+JDK="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}"
+BUILD="$(mktemp -d "$SCRATCH/portal-build.XXXXXX")"
+"$JDK/bin/javac" --add-modules jdk.httpserver --release 21 -Xlint:all -Werror -encoding UTF-8 -cp "$JAR:$ANNOTATIONS" -d "$BUILD" "$TOOL/src/"*.java
+exec "$JDK/bin/java" --add-modules jdk.httpserver -Dfile.encoding=UTF-8 -Dvoc.tool.home="$TOOL" -cp "$BUILD:$JAR:$ANNOTATIONS" InquiryPortal "$@"

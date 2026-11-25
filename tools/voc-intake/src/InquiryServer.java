@@ -14,9 +14,13 @@ public final class InquiryServer implements AutoCloseable {
     final HttpServer server;
     final ExecutorService executor=Executors.newFixedThreadPool(4);
     final InquiryReflection reflection;
+    final InquiryPortal workspace;
     InquiryServer(Path directory,String actor,Path toolDirectory) throws Exception {this(directory,actor,toolDirectory,null);}
     InquiryServer(Path directory,String actor,Path toolDirectory,InquiryReflection bridge) throws Exception {
-        root=directory.toAbsolutePath().normalize();tool=toolDirectory.toAbsolutePath().normalize();reviewer=actor;reflection=bridge;
+        this(directory,actor,toolDirectory,bridge,null);
+    }
+    InquiryServer(Path directory,String actor,Path toolDirectory,InquiryReflection bridge,InquiryPortal portal) throws Exception {
+        root=directory.toAbsolutePath().normalize();tool=toolDirectory.toAbsolutePath().normalize();reviewer=actor;reflection=bridge;workspace=portal;
         if(reflection!=null) {VocIntake.require(reviewer!=null,"CRM 응답 연결에는 명시 검토자 필요");reflection.requireFlow(root);}
         InquirySummary.view(root,reviewer);
         server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),16);server.setExecutor(executor);server.createContext("/",this::handle);server.start();
@@ -33,9 +37,14 @@ public final class InquiryServer implements AutoCloseable {
         try {
             String host=x.getRequestHeaders().getFirst("Host"),originHeader=x.getRequestHeaders().getFirst("Origin"),site=x.getRequestHeaders().getFirst("Sec-Fetch-Site");
             VocIntake.require(("127.0.0.1:"+server.getAddress().getPort()).equals(host),"허용되지 않은 로컬 Host");
-            VocIntake.require(originHeader==null || originHeader.equals(origin()),"다른 출처의 접근 차단");VocIntake.require(site==null || !Set.of("cross-site","same-site").contains(site),"다른 사이트의 접근 차단");
-            String method=x.getRequestMethod(),path=x.getRequestURI().getRawPath();VocIntake.require(x.getRequestURI().getRawQuery()==null,"URL로 문의 경로나 실행 옵션을 받지 않습니다.");
-            if(method.equals("GET") && (path.equals("/") || path.equals("/api/view"))) {JsonObject view=view();respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?InquirySummary.html(view,true,token,tool):view.toString());return;}
+            VocIntake.require(originHeader==null || originHeader.equals(origin()),"다른 출처의 접근 차단");
+            String method=x.getRequestMethod(),path=x.getRequestURI().getRawPath();
+            // Portal -> detail crosses loopback ports. Only a top-level read-only document navigation may be same-site.
+            boolean documentNavigation=originHeader==null && method.equals("GET") && path.equals("/") && x.getRequestURI().getRawQuery()==null
+                && "navigate".equals(x.getRequestHeaders().getFirst("Sec-Fetch-Mode")) && "document".equals(x.getRequestHeaders().getFirst("Sec-Fetch-Dest"));
+            VocIntake.require(site==null || (!site.equals("cross-site") && (!site.equals("same-site") || documentNavigation)),"다른 사이트의 접근 차단");
+            VocIntake.require(x.getRequestURI().getRawQuery()==null,"URL로 문의 경로나 실행 옵션을 받지 않습니다.");
+            if(method.equals("GET") && (path.equals("/") || path.equals("/api/view"))) {JsonObject view=view();respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?InquiryWorkspace.detail(InquirySummary.html(view,true,token,tool),workspace):view.toString());return;}
             if(!Set.of("/api/accept","/api/reply").contains(path)) {respond(x,404,"application/json",object("error","제공하지 않는 동작입니다.").toString());return;}
             VocIntake.require(method.equals("POST"),"검토 동작에는 POST만 허용합니다.");
             VocIntake.require(reviewer!=null,"읽기 전용 화면에서는 검토 동작을 받지 않습니다.");
@@ -43,10 +52,10 @@ public final class InquiryServer implements AutoCloseable {
             VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 요청만 받습니다.");
             byte[] bytes=x.getRequestBody().readNBytes(16385);VocIntake.require(bytes.length<=16384,"응답 본문 한도 초과");JsonObject payload=VocIntake.parseObject(new String(bytes,StandardCharsets.UTF_8));
             JsonObject current=InquirySummary.view(root,reviewer);VocIntake.require(!NextAction.bool(current.getAsJsonObject("summary"),"stop_requested"),"현재 문의의 자동 진행이 중지됐습니다.");
-            JsonObject receipt;boolean newResponse=true;
+            JsonObject receipt;boolean newResponse=false;
             if(path.equals("/api/accept")) {
-                VocIntake.fields(payload,"request_id","request_version","work_id");JsonObject request=current.getAsJsonObject("summary").getAsJsonObject("human_request");VocIntake.require(request!=null && request.get("request_id").equals(payload.get("request_id")) && request.get("work_id").equals(payload.get("work_id")) && WorkLedger.integer(request,"version")==WorkLedger.integer(payload,"request_version"),"검토 인수의 요청·버전·업무 불일치");newResponse=!VocIntake.string(request,"acceptance_status").equals("ACCEPTED");receipt=ScreenReview.accept(root,reviewer);
-            } else {receipt=ScreenReview.handle(root,reviewer,payload);newResponse=!VocIntake.string(receipt,"receipt_state").equals("EXISTING_REPLY_REFERENCE_NO_NEW_QUERY");}
+                VocIntake.fields(payload,"request_id","request_version","work_id");JsonObject request=current.getAsJsonObject("summary").getAsJsonObject("human_request");VocIntake.require(request!=null && request.get("request_id").equals(payload.get("request_id")) && request.get("work_id").equals(payload.get("work_id")) && WorkLedger.integer(request,"version")==WorkLedger.integer(payload,"request_version"),"검토 인수의 요청·버전·업무 불일치");receipt=ScreenReview.accept(root,reviewer);
+            } else {receipt=ScreenReview.handle(root,reviewer,payload);newResponse=VocIntake.string(receipt,"receipt_state").equals("RECORDED_AND_VERIFICATION_ATTEMPTED");}
             if(reflection!=null && newResponse) reflection.afterResponse();
             JsonObject out=new JsonObject();out.add("receipt",receipt);
             // Once the response is committed, a later display/read failure is not a rejected response.

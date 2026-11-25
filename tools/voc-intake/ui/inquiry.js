@@ -1,7 +1,9 @@
 "use strict";
-let view = JSON.parse(document.getElementById("view-data").textContent);
+let view = LIVE ? null : JSON.parse(document.getElementById("view-data").textContent);
 let pending = null;
 let busy = false;
+let generation = 0;
+let receivedNotice = "";
 const $ = id => document.getElementById(id);
 const set = (id, value) => { $(id).textContent = value == null ? "미확인" : value; };
 const fmt = value => {
@@ -12,6 +14,7 @@ const fmt = value => {
 const roles = {VOC_INTAKE:"문의 접수 담당",ORDER_OPERATIONS:"주문 운영 담당",DISPLAY_REVIEWER:"화면 검토 담당"};
 const confirmed = data => data.summary.status === "READY_FOR_CLOSEOUT" && !data.summary.stop_requested && data.summary.last_verified_facts?.accepted === true && data.summary.last_verified_facts?.visible === true;
 function render() {
+  if(!view) return;
   const s = view.summary, i = view.inquiry, r = s.human_request, f = s.last_verified_facts;
   const ready = confirmed(view);
   set("subject",i.subject); set("target",`주문 ${i.target.order_id} · 점포 ${i.target.store_id}`);
@@ -77,9 +80,24 @@ function render() {
   if(view.explanation) set("explanation-text",view.explanation.explanation);
   $("refresh").hidden=!LIVE;
 }
-function feedback(message,error=false) {set("feedback",message);$("feedback").className="feedback"+(error?" error":"");}
+function updateControls() {
+  document.querySelectorAll("button").forEach(button=>button.disabled=button.id === "refresh" ? !LIVE : busy || !view);
+}
+function conceal() {
+  view=null;pending=null;
+  for(const id of ["subject","target","headline","status-tag","status-caption","notice","description","identifiers","timeline","needed-title","needed-why","needed-task","held","reviewer","read-only-note","results","receipt-story","settings-story","progress-rail","crm-reflection","receipt-evidence","settings-evidence","receipt-notice","settings-notice","owners","evidence-json","explanation-text","form-title","form-help","view-data"]) $(id).textContent="";
+  $("message").value="";$("question-code").value="WHY_BLOCKED";
+  for(const id of ["reply-form","explanation-panel","accept-button","question-button","report-button"]) $(id).hidden=true;
+  for(const id of ["receipt-panel","settings-panel","history-panel","explanation-panel"]) $(id).open=false;
+  for(const id of ["receipt-link","settings-link"]) $(id).setAttribute("aria-expanded","false");
+  $("status-panel").className="status-panel neutral";
+  set("headline","현재 기록 확인 필요");
+  set("status-caption","현재 권한·기록 확인 전에는 이전 내용을 표시하지 않습니다.");
+  updateControls();
+}
+function feedback(message,error=false) {set("feedback",(receivedNotice ? receivedNotice+"\n" : "")+message);$("feedback").className="feedback"+(error?" error":"");}
 function openForm(kind) {
-  if(busy) return;
+  if(busy || !LIVE || !view || !view.actions[{ACCEPT:"accept",QUESTION:"question",CORRECTION_REPORTED:"report"}[kind]]) return;
   const r=view.summary.human_request;
   pending={kind,request_id:r.request_id,request_version:r.version,work_id:r.work_id,reply_id:"ui-"+crypto.randomUUID()};
   $("reply-form").hidden=false;$("message").value="";$("message").required=kind!=="ACCEPT";
@@ -90,37 +108,59 @@ function openForm(kind) {
   $("form-title").focus();
 }
 async function refresh() {
-  const response=await fetch("/api/view",{cache:"no-store"});
-  if(!response.ok) throw new Error("현재 권한이나 기록을 확인할 수 없습니다. 이전 표시를 현재 상태로 사용하지 마세요.");
-  view=await response.json();render();
+  if(!LIVE) return;
+  const ticket=++generation;
+  conceal();
+  try {
+    const response=await fetch("/api/view",{cache:"no-store"});
+    if(!response.ok) throw new Error("현재 권한이나 기록을 확인할 수 없습니다. 이전 내용은 숨겼습니다.");
+    const data=await response.json();
+    if(ticket!==generation) return;
+    view=data;render();updateControls();
+    feedback("저장된 기록을 다시 읽었습니다. 외부 원본을 새로 조회하지 않았습니다.");
+  } catch(error) {
+    if(ticket!==generation) return;
+    conceal();feedback(error.message,true);
+  }
 }
 $("accept-button").addEventListener("click",()=>openForm("ACCEPT"));
 $("question-button").addEventListener("click",()=>openForm("QUESTION"));
 $("report-button").addEventListener("click",()=>openForm("CORRECTION_REPORTED"));
 $("cancel-reply").addEventListener("click",()=>{$("reply-form").hidden=true;pending=null;});
-$("refresh").addEventListener("click",async()=>{try{await refresh();feedback("저장된 기록을 다시 읽었습니다. 외부 원본을 새로 조회하지 않았습니다.");}catch(error){feedback(error.message,true);}});
+$("refresh").addEventListener("click",refresh);
 $("reply-form").addEventListener("submit",async event=>{
   event.preventDefault();if(!LIVE || busy || !pending) return;
-  busy=true;document.querySelectorAll("button").forEach(b=>b.disabled=true);feedback("요청을 처리하고 있습니다. 결과를 받기 전에는 반복 제출하지 마세요.");
+  const ticket=++generation;
+  busy=true;updateControls();feedback("요청을 처리하고 있습니다. 결과를 받기 전에는 반복 제출하지 마세요.");
   const p=pending;
   const body=p.kind==="ACCEPT"?{request_id:p.request_id,request_version:p.request_version,work_id:p.work_id}:{request_id:p.request_id,request_version:p.request_version,work_id:p.work_id,reply_id:p.reply_id,items:[{item_id:"FILTER_REVIEW",kind:p.kind,message:$("message").value,...(p.kind==="QUESTION"?{question_code:$("question-code").value}:{})}]};
   try {
     const response=await fetch(p.kind==="ACCEPT"?"/api/accept":"/api/reply",{method:"POST",headers:{"Content-Type":"application/json","X-VOC-Token":document.querySelector('meta[name="csrf-token"]').content},body:JSON.stringify(body)});
-    const data=await response.json();if(!response.ok) throw new Error(data.error || "수신 결과를 확인하지 못했습니다.");
-    if(!data.view || data.view_refresh_required) {
-      pending=null;$("reply-form").hidden=true;view.actions={accept:false,question:false,report:false};render();
-      set("status-caption","이전 표시입니다. 응답은 수신됐지만 최신 기록 확인이 필요합니다.");
-      feedback(data.message || "응답은 수신됐지만 최신 화면을 확인하지 못했습니다. 다시 제출하지 말고 기록을 확인하세요.",true);return;
+    const data=await response.json();if(!response.ok) throw new Error("수신 결과를 확인하지 못했습니다.");
+    receivedNotice="응답은 수신됐습니다. 다시 제출하지 마세요. 업무 검증·CRM 반영은 별도이며 기록에서 확인하세요.";
+    if(ticket!==generation) {
+      feedback("현재 열람 권한·기록은 별도 확인이 필요합니다. 늦게 받은 이전 화면은 표시하지 않습니다.",true);return;
     }
-    view=data.view;render();$("reply-form").hidden=true;pending=null;
+    if(!data.view || data.view_refresh_required) {
+      conceal();
+      feedback("최신 화면을 확인하지 못했습니다. ‘기록 다시 읽기’로 현재 권한·기록을 확인하세요.",true);return;
+    }
+    view=data.view;render();$("reply-form").hidden=true;pending=null;$("message").value="";
     feedback(p.kind==="ACCEPT"?"화면 검토 범위의 인수를 기록했습니다.":p.kind==="QUESTION"?"질문을 기록했습니다. 아래에서 당시 근거를 확인할 수 있습니다.":confirmed(view)?"실제 합성 조회에서 표시를 확인했습니다. 문의 종결은 별도입니다.":"보고를 받았지만 접수·표시 확인 조건이 부족합니다. 저장된 기록과 현재 검증 상태를 확인하세요.");
   } catch(error) {
-    feedback(error.message+"\n자동 재시도하지 않습니다. ‘기록 다시 읽기’로 수신·검증 상태부터 확인하세요.",true);
-  } finally {busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false);}
+    if(ticket!==generation) return;
+    conceal();
+    feedback("수신 결과를 확인하지 못했습니다."+"\n자동 재시도하지 않습니다. ‘기록 다시 읽기’로 수신·검증 상태부터 확인하세요.",true);
+  } finally {busy=false;updateControls();}
 });
 for (const name of ["receipt", "settings"]) {
   const panel=$(name+"-panel"),link=$(name+"-link");
-  link.addEventListener("click",()=>{panel.open=!panel.open;link.setAttribute("aria-expanded",String(panel.open));});
+  link.addEventListener("click",()=>{if(!view || busy) return;panel.open=!panel.open;link.setAttribute("aria-expanded",String(panel.open));});
   panel.addEventListener("toggle",()=>link.setAttribute("aria-expanded",String(panel.open)));
 }
-render();
+if(LIVE) {
+  // Scrub before the document can enter the history cache, not only after restoration.
+  window.addEventListener("pagehide",()=>{++generation;conceal();feedback("현재 권한·기록 확인 전에는 이전 내용을 표시하지 않습니다.");});
+  window.addEventListener("pageshow",event=>{if(event.persisted) return refresh();});
+  refresh();
+} else render();
