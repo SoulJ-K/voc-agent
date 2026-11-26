@@ -47,8 +47,15 @@ public final class VocIntake {
     @FunctionalInterface interface Transport {
         CallResult call(List<String> command, Path directory, Duration timeout) throws Exception;
     }
+    // Shared allowlist, kept here so the standalone intake compiler needs no CRM classes.
+    static Map<String,String> childEnvironment(Map<String,String> parent) {
+        Map<String,String> clean=new HashMap<>();for(String k:List.of("PATH","HOME","HERMES_HOME","TMPDIR","LANG","LC_ALL","JAVA_HOME")) if(parent.containsKey(k)) clean.put(k,parent.get(k));return Map.copyOf(clean);
+    }
+    static ProcessBuilder isolatedModelProcess(List<String> command,Path directory,Map<String,String> parent) {
+        ProcessBuilder p=new ProcessBuilder(command).directory(directory.toFile());p.environment().clear();p.environment().putAll(childEnvironment(parent));return p;
+    }
     static CallResult callHermes(List<String> command, Path directory, Duration timeout) throws Exception {
-        Process process=new ProcessBuilder(command).directory(directory.toFile())
+        Process process=isolatedModelProcess(command,directory,System.getenv())
             .redirectOutput(directory.resolve("stdout.jsonl").toFile())
             .redirectError(directory.resolve("stderr.txt").toFile()).start();
         try {

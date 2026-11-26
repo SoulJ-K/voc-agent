@@ -427,10 +427,10 @@ public final class SalesforceAdapter {
     }
     /** sf 프로세스의 실제 허용목록. Java 주입 model 자체에는 자동 적용되지 않는다. */
     static Map<String,String> childEnvironment(Map<String,String> parent) {
-        Map<String,String> clean=new HashMap<>();for(String k:List.of("PATH","HOME","HERMES_HOME","TMPDIR","LANG","LC_ALL","JAVA_HOME")) if(parent.containsKey(k)) clean.put(k,parent.get(k));return Map.copyOf(clean);
+        return VocIntake.childEnvironment(parent);
     }
     static ProcessBuilder isolatedModelProcess(List<String> command,Path directory,Map<String,String> parent) {
-        ProcessBuilder p=new ProcessBuilder(command).directory(directory.toFile());p.environment().clear();p.environment().putAll(childEnvironment(parent));return p;
+        return VocIntake.isolatedModelProcess(command,directory,parent);
     }
     static VocIntake.Transport noLiveModel() {return (command,directory,timeout)->{throw new IllegalArgumentException("BLOCKED: 새 라이브 AI 미승인. 합성 replay 또는 시험 transport 필요");};}
     /** 신뢰된 합성 답변 fixture. 현재 실행의 correlation/실제 tool 결과만 다시 연결한다. */

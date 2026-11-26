@@ -88,12 +88,12 @@ public final class InquiryPortal implements AutoCloseable {
     @Override public synchronized void close() {for(InquiryServer detail:opened.values())detail.close();opened.clear();server.stop(0);executor.shutdownNow();}
     public static void main(String[] args) {
         try {
-            Set<String> allowed=Set.of("--registry","--reviewer","--reflection-settings");Map<String,String> options=new HashMap<>();
+            Set<String> allowed=Set.of("--registry","--reviewer","--reflection-settings","--review-ai-policy");Map<String,String> options=new HashMap<>();
             for(int i=0;i<args.length;i+=2) {VocIntake.require(i+1<args.length && allowed.contains(args[i]) && !options.containsKey(args[i]),"작업함 옵션 오류");options.put(args[i],args[i+1]);}
             VocIntake.require(options.containsKey("--registry"),"신뢰된 수신 장부 필요");
             Path tool=Path.of(System.getProperty("voc.tool.home","tools/voc-intake"));
-            try(var portal=new InquiryPortal(Path.of(options.get("--registry")),options.get("--reviewer"),tool,options.containsKey("--reflection-settings")?Path.of(options.get("--reflection-settings")):null)) {
-                JsonObject out=new JsonObject();out.addProperty("url",portal.origin());out.addProperty("mode",options.containsKey("--reviewer")?"HOST_SELECTED_SYNTHETIC_REVIEWER":"READ_ONLY");System.out.println(out);System.out.flush();Runtime.getRuntime().addShutdownHook(new Thread(portal::close));new CountDownLatch(1).await();
+            try(var portal=new InquiryPortal(Path.of(options.get("--registry")),options.get("--reviewer"),tool,options.containsKey("--reflection-settings")?Path.of(options.get("--reflection-settings")):null,null,InquiryReviewAi.selected(options))) {
+                JsonObject out=new JsonObject();out.addProperty("url",portal.origin());out.addProperty("review_ai_enabled",options.containsKey("--review-ai-policy"));out.addProperty("mode",options.containsKey("--reviewer")?"HOST_SELECTED_SYNTHETIC_REVIEWER":"READ_ONLY");System.out.println(out);System.out.flush();Runtime.getRuntime().addShutdownHook(new Thread(portal::close));new CountDownLatch(1).await();
             }
         }catch(Exception unavailable) {System.err.println("문의 작업함을 열지 못했습니다. 신뢰된 장부·현재 읽기 권한을 확인하세요.");System.exit(1);}
     }

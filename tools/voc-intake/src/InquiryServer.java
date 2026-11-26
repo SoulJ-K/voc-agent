@@ -24,7 +24,7 @@ public final class InquiryServer implements AutoCloseable {
     InquiryServer(Path directory,String actor,Path toolDirectory,InquiryReflection bridge,InquiryPortal portal) throws Exception {
         this(directory,actor,toolDirectory,bridge,portal,NO_MODEL);
     }
-    /** Host-injected transport only. No URL, JSON, CLI option or live-model default. */
+    /** Host-injected transport only. Browser cannot select it; CLI opt-in requires a scoped host policy. */
     InquiryServer(Path directory,String actor,Path toolDirectory,InquiryReflection bridge,InquiryPortal portal,VocIntake.Transport transport) throws Exception {
         root=directory.toAbsolutePath().normalize();tool=toolDirectory.toAbsolutePath().normalize();reviewer=actor;reflection=bridge;workspace=portal;
         reviewTransport=Objects.requireNonNull(transport);
