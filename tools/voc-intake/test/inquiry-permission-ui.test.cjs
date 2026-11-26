@@ -25,12 +25,40 @@ async function app(live=true){
   return {initialState,elements,context,window,requests,read:x=>vm.runInContext(x,context),click:id=>elements.get(id).fire("click")};
 }
 function concealed(a){
-  for(const id of ["subject","description","target","reviewer","identifiers","evidence-json","receipt-evidence","settings-evidence","explanation-text"])assert.equal(a.elements.get(id).textContent,"",id+" must be cleared, not only hidden");
+  for(const id of ["subject","description","target","reviewer","identifiers","evidence-json","receipt-evidence","settings-evidence","closeout-story","closeout-evidence","explanation-text"])assert.equal(a.elements.get(id).textContent,"",id+" must be cleared, not only hidden");
   assert.equal(a.read("view"),null,"old view object must be discarded");assert.equal(a.read("pending"),null,"pending identifiers must be discarded");
   assert.equal(a.elements.get("message").value,"");assert.equal(a.elements.get("view-data").textContent,"");assert.equal(a.elements.get("reply-form").hidden,true);
   for(const id of ["accept-button","question-button","report-button","receipt-link","settings-link","submit-reply"])assert.equal(a.elements.get(id).disabled,true,id+" stays disabled");
 }
 const tests={
+  async humanPayment(){
+    const a=await app(),v=fixture();delete v.summary.human_request;
+    v.summary.review_request={request_id:'PAYMENT-REQUEST',version:1,work_id:'PAYMENT-WORK',scope:'PAYMENT_CONSISTENCY_REVIEW_ONLY',requested_role:'PAYMENT_REVIEWER',acceptance_status:'ACCEPTED',accepted_by:v.reviewer,status:'PARTIALLY_VERIFIED',needed_action:'금액·통화 원본 검토',items:[{item_id:'AMOUNT_REVIEW',question:'금액 차이 확인',state:'VERIFIED'},{item_id:'CURRENCY_REVIEW',question:'통화 차이 확인',state:'UNVERIFIED'}]};
+    v.actions={accept:false,question:true,report:true,judgement:true,investigate:true};
+    const load=a.click('refresh');a.requests[0].resolve(response(v));await load;
+    assert.match(a.elements.get('needed-title').textContent,/금액|통화/,'payment title must not describe screen filter review');
+    assert.match(a.elements.get('review-items').textContent,/금액.*확인/);assert.match(a.elements.get('review-items').textContent,/통화.*미확인/);
+    await a.click('report-button');const options=a.elements.get('reply-items').children;assert.equal(options.length,2);
+    options[0].children[0].checked=false;options[1].children[0].checked=true;a.elements.get('message').value='통화 확인보고';
+    const submit=a.elements.get('reply-form').fire('submit');const payload=JSON.parse(a.requests[1].options.body);
+    assert.equal(payload.request_id,'PAYMENT-REQUEST');assert.deepEqual(payload.items,[{item_id:'CURRENCY_REVIEW',kind:'CORRECTION_REPORTED',message:'통화 확인보고'}]);
+    a.requests[1].resolve(response({view:v,receipt:{handler_kind:'PAYMENT_CONSISTENCY_REVIEW_ONLY',receipt_state:'WAITING_REMAINING_CONDITIONS',manifest:{state:'WAITING_REMAINING_CONDITIONS'}}}));await submit;
+    assert.match(a.elements.get('feedback').textContent,/필수조건|남은 조건/);assert.doesNotMatch(a.elements.get('feedback').textContent,/표시 확인 조건/);
+    await a.click('judgement-button');assert.equal(a.read('pending.kind'),'JUDGEMENT');await a.click('cancel-reply');await a.click('investigate-button');assert.equal(a.read('pending.kind'),'INVESTIGATE');
+    const held=structuredClone(v);held.summary.status='HELD';held.summary.review_request.status='RESUMED';const failed=a.elements.get('reply-form').fire('submit');a.requests[2].resolve(response({view:held,receipt:{handler_kind:'PAYMENT_CONSISTENCY_REVIEW_ONLY',receipt_state:'RECORDED_FOLLOWUP_HELD_NO_RETRY'}}));await failed;
+    assert.doesNotMatch(a.elements.get('needed-title').textContent,/판단을 기록했습니다/,'RESUMED alone is not a successful followup manifest');assert.match(a.elements.get('feedback').textContent,/보류/);
+    await a.window.fire('pagehide',{persisted:true});concealed(a);assert.equal(a.elements.get('review-items').textContent,'');assert.equal(a.elements.get('reply-items').textContent,'');
+  },
+  async closeoutConnected(){
+    const a=await app(),v=fixture();
+    v.closeout_assessment={symptom:{status:'UNRESOLVED'},customer_draft:{status:'SAVED',reason:'저장은 검토 승인·발송·해결이 아닙니다.'},crm_reflection:{status:'STALE_REFLECTION',reason:'과거 결과의 저장 확인',observed_at:null},human_work:{status:'PENDING',reason:'완료보고 수신·검증 대기',next_action:'원래 검증 근거 확인'},external_work:{status:'RESULT_UNKNOWN',reason:'외부 결과 미확인',next_action:'원래 시도 확인'},customer_delivery:{status:'UNKNOWN',reason:'발송 관측 없음',next_action:'고객 안내 기록 확인'},case_closeout:{status:'UNKNOWN',reason:'종료 관측 없음',next_action:'종료 조건 확인'}};
+    const load=a.click('refresh');a.requests[0].resolve(response(v));await load;
+    assert.ok(a.elements.get('closeout-story'),'detail must render connected closeout assessment in the existing narrative');
+    assert.match(a.elements.get('closeout-story').textContent,/미해결/);assert.match(a.elements.get('closeout-story').textContent,/저장/);assert.match(a.elements.get('closeout-story').textContent,/과거/);
+    assert.match(a.elements.get('closeout-evidence').textContent,/검증 대기/);assert.match(a.elements.get('closeout-evidence').textContent,/원래 시도/);
+    await a.click('question-button');const submit=a.elements.get('reply-form').fire('submit');a.requests[1].resolve(response({view:null,view_refresh_required:true,receipt:{}}));await submit;
+    concealed(a);assert.equal(a.elements.get('closeout-story').textContent,'');assert.equal(a.elements.get('closeout-evidence').textContent,'');assert.match(a.elements.get('feedback').textContent,/수신/);
+  },
   async corruptAtSave(){
     const a=await app(),v=fixture();v.customer_draft={workflow_id:'A',version:1,basis:'past',text:'PRIVATE',history:[],editable:true};const load=a.click('refresh');a.requests[0].resolve(response(v));await load;
     const save=a.click('draft-save');a.requests[1].resolve(response({code:'DRAFT_LEDGER_UNAVAILABLE'},503));await tick();assert.equal(a.requests[2]?.url,'/api/view','draft-only refusal safely rechecks detail, never repeats save');const next=fixture();next.customer_draft_error='LEDGER_UNAVAILABLE';a.requests[2].resolve(response(next));await save;assert.equal(a.elements.get('draft-text').value,'');assert.equal(a.elements.get('draft-save').disabled,true);assert.equal(a.elements.get('description').textContent,next.inquiry.description);assert.equal(a.elements.get('question-button').disabled,false);
@@ -78,5 +106,23 @@ const tests={
   async postFailure(){const a=await app();await a.click("question-button");const p=a.elements.get("reply-form").fire("submit");a.requests[0].resolve(response({error:"PRIVATE-BACKEND-IDENTIFIER"},403));await p;concealed(a);assert.doesNotMatch(a.elements.get("feedback").textContent,/PRIVATE/);assert.equal(a.elements.get("refresh").disabled,false);},
   async lateGet(){const a=await app();const old=a.click("refresh"),latest=a.click("refresh");a.requests[1].resolve(response({},403));await latest;a.requests[0].resolve(response());await old;concealed(a);assert.match(a.elements.get("feedback").textContent,/권한/);const granted=a.click("refresh");a.requests[2].resolve(response());await granted;assert.equal(a.elements.get("description").textContent,fixture().inquiry.description);},
   async denied(){const a=await app();await a.click("question-button");a.elements.get("message").value="PRIVATE-DRAFT";const p=a.click("refresh");a.requests[0].resolve(response({},403));await p;concealed(a);assert.equal(a.elements.get("refresh").disabled,false);await a.click("question-button");assert.equal(a.read("pending"),null);a.read("render()");concealed(a);},
+};
+if(process.argv[3])tests.closeoutHttpPayload=async()=>{
+  const v=JSON.parse(fs.readFileSync(process.argv[3],'utf8')),a=await app();
+  assert.equal(v.closeout_assessment.customer_draft.status,'REVIEW_REQUIRED');assert.equal(v.customer_draft.stale,true);
+  const load=a.click('refresh');a.requests[0].resolve(response(v));await load;
+  assert.match(a.elements.get('closeout-story').textContent,/재검토/);
+  assert.match(a.elements.get('results').textContent,/고객 안내미확인/,'legacy NOT_SENT default must not override connected UNKNOWN delivery assessment');
+  assert.equal(a.elements.get('draft-text').value,v.customer_draft.text);assert.match(a.elements.get('draft-status').textContent,/근거가 바뀌/);
+  const old=a.click('refresh'),latest=a.click('refresh');a.requests[2].resolve(response({},403));await latest;a.requests[1].resolve(response(v));await old;concealed(a);
+  const restored=a.click('refresh');a.requests[3].resolve(response(v));await restored;await a.window.fire('pagehide',{persisted:true});concealed(a);
+  const show=a.window.fire('pageshow',{persisted:true});a.requests[4].resolve(response({},403));await show;concealed(a);
+};
+if(process.argv[3])tests.humanHttpPayload=async()=>{
+  const v=JSON.parse(fs.readFileSync(process.argv[3],'utf8')),a=await app();assert.equal(v.summary.review_request.status,'PARTIALLY_VERIFIED');assert.equal(v.closeout_assessment.customer_draft.status,'REVIEW_REQUIRED');
+  const load=a.click('refresh');a.requests[0].resolve(response(v));await load;assert.match(a.elements.get('review-story').textContent,/일부 확인.*미해결/);assert.match(a.elements.get('review-items').textContent,/금액.*일치 확인/);assert.match(a.elements.get('review-items').textContent,/통화/);assert.match(a.elements.get('closeout-story').textContent,/재검토/);
+  await a.click('report-button');a.elements.get('reply-items').children[0].children[0].checked=false;a.elements.get('message').value='HTTP 원본 연결 뒤 통화 보고';const submit=a.elements.get('reply-form').fire('submit');const p=JSON.parse(a.requests[1].options.body);assert.equal(p.items.length,1);assert.equal(p.items[0].item_id,'CURRENCY_REVIEW');assert.equal(p.request_id,v.summary.review_request.request_id);
+  const current=a.click('refresh');a.requests[2].resolve(response({},403));await current;a.requests[1].resolve(response({view:v,receipt:{handler_kind:'PAYMENT_CONSISTENCY_REVIEW_ONLY',receipt_state:'READ_ONLY_NEXT_ACTION_RECORDED'}}));await submit;concealed(a);assert.equal(a.elements.get('review-items').textContent,'');assert.equal(a.elements.get('reply-items').textContent,'');assert.match(a.elements.get('feedback').textContent,/수신/);
+  const restored=a.click('refresh');a.requests[3].resolve(response(v));await restored;await a.window.fire('pagehide',{persisted:true});concealed(a);const show=a.window.fire('pageshow',{persisted:true});a.requests[4].resolve(response({},403));await show;concealed(a);
 };
 (async()=>{let failed=0;for(const [name,test] of Object.entries(tests)){if(process.argv[2]&&process.argv[2]!==name)continue;try{await test();console.log("PASS inquiry-permission-ui."+name);}catch(e){failed++;console.error("FAIL inquiry-permission-ui."+name+"\n"+e.stack);}}process.exitCode=failed?1:0;})();

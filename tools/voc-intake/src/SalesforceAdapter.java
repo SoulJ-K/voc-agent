@@ -230,7 +230,7 @@ public final class SalesforceAdapter {
     }
     static void save(Path e,String name,JsonObject value) throws Exception {SalesforceConnection.save(e,name,value);}
     static JsonObject read(Path p) throws Exception {return SalesforceConnection.read(p);}
-    private JsonObject binding(Path entry) throws Exception {
+    JsonObject binding(Path entry) throws Exception {
         JsonObject b=read(entry.resolve("binding.json"));
         VocIntake.require(WorkLedger.integer(b,"schema_version")==1 && b.get("scope").equals(scope.json())
             && VocIntake.string(b,"source_digest").equals(SalesforceConnection.sourceHash(b.getAsJsonObject("source_original"))),"연결 장부 범위/원문 지문 손상");
@@ -414,9 +414,8 @@ public final class SalesforceAdapter {
     }
     private static Map<String,String> storedFingerprint(Path root) throws Exception {
         SalesforceConnection.safe(root);Map<String,String> out=new TreeMap<>();long bytes=0;
-        try(var paths=Files.walk(root)) {
-            var all=paths.limit(8193).toList();VocIntake.require(all.size()<=8192,"저장 반영 파일 수 한도");
-            for(Path file:all) {
+        {
+            for(Path file:SalesforceConnection.businessEvidencePaths(root,root.resolve("workflow"),8192)) {
                 SalesforceConnection.safe(file);var a=Files.readAttributes(file,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
                 if(a.isDirectory()) {out.put(root.relativize(file)+"/",a.fileKey()+":"+a.lastModifiedTime());continue;}
                 VocIntake.require(a.isRegularFile() && a.size()<=1048576 && (bytes+=a.size())<=134217728,"저장 반영 파일 범위·크기 오류");

@@ -20,8 +20,8 @@ public final class InquiryReflection {
         this.scope=Objects.requireNonNull(scope);this.registry=registry.toAbsolutePath().normalize();this.policy=Objects.requireNonNull(policy);this.testSf=testSf;
         flow=directory.toAbsolutePath().normalize();SalesforceConnection.safe(flow);policy.requireBinding(scope,this.registry);policy.check(false,true);
         adapter=new SalesforceAdapter(this.registry,scope,reader);bindingFile=this.registry.resolve(scope.key()).resolve("binding.json");
-        JsonObject shown=adapter.show();VocIntake.require(Path.of(VocIntake.string(shown,"workflow_directory")).equals(flow),"화면과 CRM의 현재 workflow 결속 불일치");
-        bindingDigest=VocWorkflow.digest(bindingFile);policy.pin();
+        Path entry=this.registry.resolve(scope.key());VocIntake.require(SalesforceConnection.checkedFlow(entry,adapter.binding(entry)).equals(flow),"화면과 CRM의 현재 workflow 결속 불일치");
+        bindingDigest=VocWorkflow.digest(bindingFile);
     }
     void requireFlow(Path directory) {VocIntake.require(flow.equals(directory.toAbsolutePath().normalize()),"화면과 반영 연결의 문의 불일치");}
     private void bound() throws Exception {
@@ -32,20 +32,20 @@ public final class InquiryReflection {
         JsonObject out=new JsonObject();out.addProperty("status","NOT_CONNECTED");out.addProperty("message","CRM 자동 반영이 연결되지 않았습니다.");out.add("source_case_id",JsonNull.INSTANCE);out.add("last_verified_at",JsonNull.INSTANCE);return out;
     }
     /** 저장기록만 읽는다. GET으로 sf 조회·POST·복구·모델 실행을 하지 않는다. */
-    synchronized JsonObject view() {
-        JsonObject out=disconnected();out.addProperty("source_case_id",scope.caseId());
+    synchronized JsonObject assessment() {
         try {
-            bound();JsonObject shown=adapter.show();String status=VocIntake.string(shown,"reflection_status");
-            if(Set.of("NOT_PREVIEWED","PREVIEW_ONLY","STALE_PREVIEW").contains(status)) status="NOT_REFLECTED";
-            out.addProperty("status",status);out.addProperty("message",message(status));
-            if(status.equals("VERIFIED")) {
-                String digest=ReviewLedger.hash(shown.getAsJsonObject("business_result").toString());Path record=registry.resolve(scope.key()).resolve("policy-reflections").resolve(digest).resolve("reflection.json");SalesforceConnection.safe(record);
-                out.addProperty("last_verified_at",Files.getLastModifiedTime(record,LinkOption.NOFOLLOW_LINKS).toInstant().toString());
-            }
-            policy.check(false,false);
-            if(failureStatus!=null) {out.addProperty("status",failureStatus);out.addProperty("message",message(failureStatus));}
-        } catch(Exception failure) {out.addProperty("status","HELD");out.addProperty("message",message("HELD"));}
-        return out;
+            bound();JsonObject out=new InquiryCloseoutAssessment.CrmRead(registry,scope,policy,adapter).projection(flow);bound();
+            if(failureStatus!=null) {out.addProperty("status",failureStatus);out.addProperty("reason",message(failureStatus));}
+            return out;
+        } catch(Exception failure) {
+            JsonObject out=InquiryCloseoutAssessment.section("HELD",message("HELD"),null,"고정 CRM 정책·저장 연결 확인; 업무·응답·송신 반복 금지");out.addProperty("source_case_id",scope.caseId());return out;
+        }
+    }
+    static JsonObject display(JsonObject assessment) {
+        JsonObject out=assessment.deepCopy();out.add("message",out.get("reason").deepCopy());out.add("last_verified_at",out.get("observed_at").deepCopy());return out;
+    }
+    synchronized JsonObject view() {
+        return display(assessment());
     }
     private static String message(String status) {
         return switch(status) {

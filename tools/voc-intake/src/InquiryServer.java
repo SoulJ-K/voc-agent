@@ -15,18 +15,30 @@ public final class InquiryServer implements AutoCloseable {
     final ExecutorService executor=Executors.newFixedThreadPool(4);
     final InquiryReflection reflection;
     final InquiryPortal workspace;
+    final VocIntake.Transport reviewTransport;
+    static final VocIntake.Transport NO_MODEL=(command,directory,timeout)->{throw new IllegalArgumentException("호스트가 승인한 조사 transport가 연결되지 않았습니다. 수신·검증 기록을 확인하며 자동 재시도하지 않습니다.");};
     InquiryServer(Path directory,String actor,Path toolDirectory) throws Exception {this(directory,actor,toolDirectory,null);}
     InquiryServer(Path directory,String actor,Path toolDirectory,InquiryReflection bridge) throws Exception {
         this(directory,actor,toolDirectory,bridge,null);
     }
     InquiryServer(Path directory,String actor,Path toolDirectory,InquiryReflection bridge,InquiryPortal portal) throws Exception {
+        this(directory,actor,toolDirectory,bridge,portal,NO_MODEL);
+    }
+    /** Host-injected transport only. No URL, JSON, CLI option or live-model default. */
+    InquiryServer(Path directory,String actor,Path toolDirectory,InquiryReflection bridge,InquiryPortal portal,VocIntake.Transport transport) throws Exception {
         root=directory.toAbsolutePath().normalize();tool=toolDirectory.toAbsolutePath().normalize();reviewer=actor;reflection=bridge;workspace=portal;
+        reviewTransport=Objects.requireNonNull(transport);
         if(reflection!=null) {VocIntake.require(reviewer!=null,"CRM 응답 연결에는 명시 검토자 필요");reflection.requireFlow(root);}
         InquirySummary.view(root,reviewer);
         server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),16);server.setExecutor(executor);server.createContext("/",this::handle);server.start();
     }
     JsonObject view() throws Exception {
-        JsonObject view=InquirySummary.view(root,reviewer);CustomerDraft.attach(root,reviewer,view);view.add("crm_reflection",reflection==null?InquiryReflection.disconnected():reflection.view());return view;
+        var before=InquiryCloseoutAssessment.fingerprint(root);
+        JsonObject view=InquirySummary.view(root,reviewer);CustomerDraft.attach(root,reviewer,view);
+        JsonObject assessment=InquiryCloseoutAssessment.assess(root,VocIntake.string(view.getAsJsonObject("inquiry"),"workflow_id"),()->{},null,reviewer);
+        if(reflection!=null) assessment.add("crm_reflection",reflection.assessment());
+        view.add("closeout_assessment",assessment);view.add("crm_reflection",reflection==null?InquiryReflection.disconnected():InquiryReflection.display(assessment.getAsJsonObject("crm_reflection")));
+        InquirySummary.view(root,reviewer);VocIntake.require(before.equals(InquiryCloseoutAssessment.fingerprint(root)),"읽는 중 문의·권한 변경");return view;
     }
     String origin() {return "http://127.0.0.1:"+server.getAddress().getPort();}
     static JsonObject object(String key,String value) {JsonObject out=new JsonObject();out.addProperty(key,value);return out;}
@@ -62,8 +74,8 @@ public final class InquiryServer implements AutoCloseable {
             JsonObject current=InquirySummary.view(root,reviewer);VocIntake.require(!NextAction.bool(current.getAsJsonObject("summary"),"stop_requested"),"현재 문의의 자동 진행이 중지됐습니다.");
             JsonObject receipt;boolean newResponse=false;
             if(path.equals("/api/accept")) {
-                VocIntake.fields(payload,"request_id","request_version","work_id");JsonObject request=current.getAsJsonObject("summary").getAsJsonObject("human_request");VocIntake.require(request!=null && request.get("request_id").equals(payload.get("request_id")) && request.get("work_id").equals(payload.get("work_id")) && WorkLedger.integer(request,"version")==WorkLedger.integer(payload,"request_version"),"검토 인수의 요청·버전·업무 불일치");receipt=ScreenReview.accept(root,reviewer);
-            } else {receipt=ScreenReview.handle(root,reviewer,payload);newResponse=VocIntake.string(receipt,"receipt_state").equals("RECORDED_AND_VERIFICATION_ATTEMPTED");}
+                VocIntake.fields(payload,"request_id","request_version","work_id");JsonObject request=VocWorkflow.reviewRequest(root,VocWorkflow.load(root));VocIntake.require(request.get("request_id").equals(payload.get("request_id")) && request.get("work_id").equals(payload.get("work_id")) && WorkLedger.integer(request,"version")==WorkLedger.integer(payload,"request_version"),"검토 인수의 요청·버전·업무 불일치");receipt=VocWorkflow.acceptReview(root,reviewer);
+            } else {receipt=VocWorkflow.handleReview(root,reviewer,payload,tool,reviewTransport);String state=VocIntake.string(receipt,"receipt_state");newResponse=state.equals("RECORDED_AND_VERIFICATION_ATTEMPTED") || (new JsonPrimitive("PAYMENT_CONSISTENCY_REVIEW_ONLY").equals(receipt.get("handler_kind")) && Set.of("WAITING_REMAINING_CONDITIONS","READ_ONLY_NEXT_ACTION_RECORDED","RECORDED_FOLLOWUP_HELD_NO_RETRY").contains(state));}
             if(reflection!=null && newResponse) reflection.afterResponse();
             JsonObject out=new JsonObject();out.add("receipt",receipt);
             // Once the response is committed, a later display/read failure is not a rejected response.

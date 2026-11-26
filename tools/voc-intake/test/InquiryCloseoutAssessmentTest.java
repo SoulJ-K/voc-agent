@@ -23,7 +23,7 @@ public final class InquiryCloseoutAssessmentTest {
         ok(VocIntake.string(result.getAsJsonObject("automatic_work"),"status").equals("WAITING_HUMAN"),"자동업무 대기와 증상 분리");
         ok(result.getAsJsonObject("automatic_work").has("recorded_progress") && !result.getAsJsonObject("automatic_work").getAsJsonArray("recorded_progress").isEmpty(),"기존 확인된 단계·시각을 같은 판단에서 함께 반환");
         ok(VocIntake.string(result.getAsJsonObject("human_work"),"status").equals("OPEN"),"현재 검토 이력 재사용");
-        ok(VocIntake.string(result.getAsJsonObject("customer_draft"),"status").equals("NOT_CONNECTED"),"별도 branch의 초안 스키마 발명 금지");
+        ok(VocIntake.string(result.getAsJsonObject("customer_draft"),"status").equals("UNAVAILABLE"),"검토자 없는 읽기는 실제 초안 계약의 현재 열람불가이며 미작성·미연결 단정 금지");
         ok(VocIntake.string(result.getAsJsonObject("crm_reflection"),"status").equals("NOT_CONNECTED"),"CRM 미연결은 업무실패 아님");
         ok(VocIntake.string(result.getAsJsonObject("case_closeout"),"status").equals("UNKNOWN"),"Case 종료를 READY와 혼동 금지");
         ok(!NextAction.bool(result,"overall_success") && VocIntake.string(result,"closeout_decision").equals("NOT_DETERMINED"),"종료 정책 임의 확정 없음");

@@ -34,6 +34,9 @@ public final class InquiryCloseoutAssessment {
     static final class CrmRead {
         final Path scopeFile,registry;final String scopeDigest;final SalesforceAdapter.Scope scope;
         final SalesforceAdapter.ExecutionPolicy policy;final SalesforceAdapter adapter;
+        CrmRead(Path registry,SalesforceAdapter.Scope scope,SalesforceAdapter.ExecutionPolicy policy,SalesforceAdapter adapter) {
+            this.scopeFile=null;this.scopeDigest=null;this.registry=registry;this.scope=scope;this.policy=policy;this.adapter=adapter;
+        }
         CrmRead(Path scopeFile,Path registry,Path policyFile) throws Exception {
             this.scopeFile=scopeFile.toAbsolutePath().normalize();this.registry=registry.toAbsolutePath().normalize();
             VocIntake.require(scopeFile.toAbsolutePath().equals(this.scopeFile) && registry.toAbsolutePath().equals(this.registry) && policyFile.toAbsolutePath().equals(policyFile.toAbsolutePath().normalize()),"CRM 읽기 경로 정규형 필요");
@@ -45,7 +48,7 @@ public final class InquiryCloseoutAssessment {
             });
         }
         JsonObject projection(Path root) throws Exception {
-            SalesforceConnection.safe(scopeFile);VocIntake.require(scopeDigest.equals(VocWorkflow.digest(scopeFile)),"CRM 읽기 Scope 변경");
+            if(scopeFile!=null) {SalesforceConnection.safe(scopeFile);VocIntake.require(scopeDigest.equals(VocWorkflow.digest(scopeFile)),"CRM 읽기 Scope 변경");}
             JsonObject view=adapter.readStored(root,policy);String raw=VocIntake.string(view,"reflection_status");
             String status=Set.of("NOT_PREVIEWED","PREVIEW_ONLY","STALE_PREVIEW").contains(raw)?"NOT_REFLECTED":raw;
             String reason=switch(status) {
@@ -62,7 +65,7 @@ public final class InquiryCloseoutAssessment {
             out.addProperty("source_case_id",scope.caseId());out.add("reflection_matches_current_result",view.get("reflection_matches_current_result").deepCopy());
             out.addProperty("business_result_digest",digest);out.addProperty("observation_notice","저장 readback 판정입니다. readback 자체의 조회시각 필드가 없어 observed_at은 null입니다. 파일 mtime을 외부 관측시각으로 사용하지 않습니다.");
             for(String key:List.of("reflection_transport_scope","actual_salesforce_write_status")) if(view.has(key)) out.add(key,view.get(key).deepCopy());
-            VocIntake.require(scopeDigest.equals(VocWorkflow.digest(scopeFile)),"CRM 읽는 중 Scope 변경");return out;
+            if(scopeFile!=null) VocIntake.require(scopeDigest.equals(VocWorkflow.digest(scopeFile)),"CRM 읽는 중 Scope 변경");return out;
         }
     }
     static JsonElement lastEvent(JsonObject state) {
@@ -75,8 +78,14 @@ public final class InquiryCloseoutAssessment {
         SalesforceConnection.safe(root);Map<String,String> out=new TreeMap<>();long bytes=0;int count=0;
         try(var paths=Files.walk(root)) {
             for(Path file:paths.toList()) {
-                SalesforceConnection.safe(file);var a=Files.readAttributes(file,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+                var a=Files.readAttributes(file,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
                 VocIntake.require(++count<=8192,"문의 파일 수 한도");
+                // Draft-only corruption is quarantined by CustomerDraft.history, not an inquiry READ failure.
+                // Walk never follows links; retain metadata without opening a linked/unsupported/oversized draft.
+                if(root.relativize(file).startsWith(CustomerDraft.DIRECTORY) && ((!a.isRegularFile() && !a.isDirectory()) || (a.isRegularFile() && a.size()>1048576))) {
+                    out.put(root.relativize(file).toString(),a.fileKey()+":"+a.lastModifiedTime()+":"+a.size()+":QUARANTINED");continue;
+                }
+                SalesforceConnection.safe(file);
                 if(a.isDirectory()) {out.put(root.relativize(file).toString()+"/",a.fileKey()+":"+a.lastModifiedTime());continue;}
                 VocIntake.require(a.isRegularFile() && a.size()<=1048576 && (bytes+=a.size())<=134217728,"문의 증거 파일 범위·크기 오류");
                 byte[] data=Files.readAllBytes(file);var b=Files.readAttributes(file,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
@@ -217,13 +226,23 @@ public final class InquiryCloseoutAssessment {
         return assess(directory,workflowId,beforeReturn,null);
     }
     static JsonObject assess(Path directory,String workflowId,VisibilityFollowup.Step beforeReturn,CrmRead crm) throws Exception {
+        return assess(directory,workflowId,beforeReturn,crm,null);
+    }
+    static JsonObject draftSection(JsonObject view) {
+        JsonObject draft=view.getAsJsonObject("customer_draft");
+        if(draft==null) return section("UNAVAILABLE",view.has("customer_draft_error")?"초안 장부를 확인하지 못해 초안만 열람·저장을 중지했습니다.":"현재 신원·권한에서는 고객 초안을 열람할 수 없습니다. 초안 부재나 미작성이라는 판단이 아닙니다.",null,"현재 초안 권한·장부 확인; 문의 조회와 기존 응답은 별도");
+        int version=WorkLedger.integer(draft,"version");boolean stale=NextAction.bool(draft,"stale");JsonArray history=draft.getAsJsonArray("history");
+        JsonObject out=section(version==0?"UNSAVED":stale?"REVIEW_REQUIRED":"SAVED",version==0?"확인된 기록으로 작성한 문장이며 아직 저장 전입니다.":stale?"저장 이후 근거 사실이 바뀌어 이전 문장의 재검토가 필요합니다.":"현재 근거와 연결된 초안 저장본입니다. 저장은 검토 승인·고객 발송·문의 해결이 아닙니다.",history.isEmpty()?null:history.get(history.size()-1).getAsJsonObject().get("at"),"현재 근거의 안내 문장 검토·필요한 수정 저장; 고객 발송은 별도",version==0?null:CustomerDraft.DIRECTORY+"/"+CustomerDraft.FILE+"#/versions/"+(version-1));
+        out.addProperty("version",version);out.addProperty("stale",stale);out.add("editable",draft.get("editable").deepCopy());out.addProperty("review_approval","NOT_RECORDED");return out;
+    }
+    static JsonObject assess(Path directory,String workflowId,VisibilityFollowup.Step beforeReturn,CrmRead crm,String reviewer) throws Exception {
         Path absolute=directory.toAbsolutePath();VocIntake.require(absolute.equals(absolute.normalize()),"문의 경로 정규형 필요");
         Path root=absolute.normalize();SalesforceConnection.safe(root);SalesforceConnection.safe(root.resolve("state.json"));SalesforceConnection.safe(root.resolve("safety-policy.json"));
         VocIntake.require(workflowId!=null && workflowId.matches("WF-[0-9a-f-]{36}"),"문의 식별 형식 오류");
         JsonObject state=VocWorkflow.load(root);VocIntake.require(state.get("workflow_id").equals(new JsonPrimitive(workflowId)),"문의 식별 불일치");
         Map<String,String> before=fingerprint(root);
         VocIntake.require(VocWorkflow.load(root).equals(state) && VocWorkflow.digest(root.resolve("config.json")).equals(VocIntake.string(state,"config_digest")),"문의 진행·최초 통합 설정 변경");
-        references(root,state);JsonObject view=InquirySummary.view(root,null);
+        references(root,state);JsonObject view=InquirySummary.view(root,reviewer);CustomerDraft.attach(root,reviewer,view);
         JsonObject summary=view.getAsJsonObject("summary"),receipt=verifiedReceipt(root,state,view.getAsJsonObject("evidence").getAsJsonObject("receipt"),before.keySet());
         String status=VocIntake.string(summary,"status");boolean stopped=NextAction.bool(summary,"stop_requested") || status.equals("STOPPED");
         JsonElement at=lastEvent(state),observed=receipt.get("observed_at");
@@ -246,7 +265,7 @@ public final class InquiryCloseoutAssessment {
 
         String external=status.equals("RESULT_UNKNOWN")?"RESULT_UNKNOWN":status.equals("WAITING_EXTERNAL")?"WAITING_EXTERNAL":"NOT_FULLY_ASSESSED";
         result.add("external_work",section(external,"이미 보낸 조치의 확인 책임과 다른 외부 작업을 별도로 유지합니다. 기록 부재는 남은 일 없음의 증거가 아닙니다.",at,external.equals("RESULT_UNKNOWN")?"원래 시도와 외부 결과의 허용된 확인; POST 반복 금지":"기존 다음 행동·외부 작업의 남은 책임 확인","state.json#/action_id","state.json#/next_action"));
-        result.add("customer_draft",section("NOT_CONNECTED","고객 초안 기능은 별도 작업의 연결 계약이 미확인입니다. 스키마·작성·검토 상태를 추측하지 않습니다.",null,"별도 초안 기능의 같은 문의·버전·현재 권한 연결 확인"));
+        result.add("customer_draft",draftSection(view));
         result.add("customer_delivery",section("UNKNOWN","명시적인 고객 발송·미발송 기록이 연결되지 않았습니다. 기존 요약 기본값은 발송 근거가 아닙니다.",null,"권한 있는 고객 안내 기록 확인; 이 명령은 발송하지 않음"));
         result.add("crm_reflection",section("NOT_CONNECTED","명시 CRM 읽기 설정이 연결되지 않았습니다. 실제 CRM에 반영 기록이 없다는 단정이 아닙니다.",null,"필요하면 같은 문의의 기존 Scope·장부·고정 정책을 명시; 업무·응답 재실행 금지"));
         result.add("case_closeout",section("UNKNOWN","Case 종결 관측·성공/비성공 종료 정책이 연결되지 않았습니다. READY_FOR_CLOSEOUT·내부 댓글 VERIFIED·수신 completed는 종결이 아닙니다.",null,"승인된 종료 정책·Case 상태·남은 외부 책임 확인; 자동 종결 금지"));

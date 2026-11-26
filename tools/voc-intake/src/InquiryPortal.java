@@ -16,10 +16,16 @@ public final class InquiryPortal implements AutoCloseable {
     final ExecutorService executor=Executors.newFixedThreadPool(4);
     private final Map<String,InquiryServer> opened=new HashMap<>();
     private final Map<String,InquiryReflection> reflections;
+    private final VocIntake.Transport reviewTransport;
     InquiryPortal(Path registry,String reviewer,Path toolDirectory) throws Exception {this(registry,reviewer,toolDirectory,null);}
     InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings) throws Exception {this(registry,reviewer,toolDirectory,reflectionSettings,null);}
     /** Explicit fake executable is a trusted Java test seam, never a CLI/browser option. */
     InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf) throws Exception {
+        this(registry,reviewer,toolDirectory,reflectionSettings,testSf,InquiryServer.NO_MODEL);
+    }
+    /** Trusted host seam; synthetic tests inject explicitly, browser cannot select it. */
+    InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf,VocIntake.Transport transport) throws Exception {
+        reviewTransport=Objects.requireNonNull(transport);
         catalog=new InquiryCatalog(registry,reviewer);catalog.view();tool=toolDirectory.toAbsolutePath().normalize();VocInboxRunner.noLinks(tool);
         reflections=reflectionSettings==null?Map.of():loadReflections(reflectionSettings,testSf);
         server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),16);
@@ -48,7 +54,7 @@ public final class InquiryPortal implements AutoCloseable {
     String origin() {return "http://127.0.0.1:"+server.getAddress().getPort();}
     synchronized String open(String identity) throws Exception {
         InquiryCatalog.Entry selected=catalog.select(identity);InquiryServer detail=opened.get(identity);
-        if(detail==null) {detail=new InquiryServer(selected.flow(),catalog.reviewer,tool,reflections.get(identity),this);opened.put(identity,detail);}
+        if(detail==null) {detail=new InquiryServer(selected.flow(),catalog.reviewer,tool,reflections.get(identity),this,reviewTransport);opened.put(identity,detail);}
         VocIntake.require(detail.root.equals(selected.flow()),"기존 상세 연결 변경");detail.view();return detail.origin();
     }
     void respond(HttpExchange x,int status,String type,String text) throws java.io.IOException {
