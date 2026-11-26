@@ -31,6 +31,60 @@ function concealed(a){
   for(const id of ["accept-button","question-button","report-button","receipt-link","settings-link","submit-reply"])assert.equal(a.elements.get(id).disabled,true,id+" stays disabled");
 }
 const tests={
+  async receiptLabels(){
+    for(const [accepted,label] of [[true,"접수 근거"],[false,"미접수 근거"],[null,"접수 기록 없음"]]){
+      const a=await app(),v=fixture();v.evidence.receipt.accepted=accepted;
+      const load=a.click("refresh");a.requests[0].resolve(response(v));await load;
+      assert.equal(a.elements.get("receipt-link").textContent,label);
+      assert.equal(a.elements.get("receipt-link").hidden,accepted===null);
+    }
+    const v=fixture(),target=v.inquiry.target;
+    delete v.summary.human_request;
+    const data={...target,accepted:false,visible:false};
+    const record={tool:"get_merchant_status",arguments:{...target},response:{source:"MERCHANT_SOURCE",status:"FOUND",source_version:"synthetic-version",observed_at:"2026-11-26T05:35:54Z",data}};
+    v.summary.review_request={request_id:"review",version:1,work_id:v.inquiry.work_id,inquiry_id:v.inquiry.inquiry_id,items:[],latest_verification:{request_id:"review",version:1,source_fingerprint:"synthetic-version",observations:{observations:[record]}}};
+    const a=await app();
+    async function show(value) {
+      const refresh=a.click("refresh");a.requests.at(-1).resolve(response(value));await refresh;
+    }
+    await show(v);
+    assert.equal(a.elements.get("receipt-link").textContent,"미접수 근거");
+    assert.equal(a.elements.get("settings-link").textContent,"미표시 근거");
+    assert.match(a.elements.get("receipt-evidence").textContent,/결제 검토 중 조회한 점포 기록.*조회 시각.*2026/);
+    assert.match(a.elements.get("settings-evidence").textContent,/목록 조회 결과주문 미표시/);
+    for(const corrupt of [
+      proof=>{proof.request_id="different-request";},
+      proof=>{proof.observations.observations[0].response.data.store_id="different-store";},
+      proof=>{proof.observations.observations[0].response.source_version="another-version";},
+      proof=>{proof.observations.observations[0].response.observed_at="";},
+      proof=>{proof.observations.observations.push(record);}
+    ]) {
+      const invalid=structuredClone(v);corrupt(invalid.summary.review_request.latest_verification);
+      await show(invalid);
+      assert.equal(a.elements.get("receipt-link").hidden,true);
+      assert.equal(a.elements.get("settings-link").hidden,true);
+      assert.equal(a.elements.get("receipt-evidence").textContent,"");
+    }
+    v.evidence.receipt={accepted:true,visible:true};
+    await show(v);
+    assert.equal(a.elements.get("receipt-link").textContent,"접수 근거","independent receipt takes precedence");
+    assert.equal(a.elements.get("settings-link").textContent,"표시 근거");
+    await a.window.fire("pagehide",{persisted:true});
+    assert.equal(a.elements.get("receipt-link").textContent,"");
+    assert.equal(a.elements.get("settings-link").textContent,"");
+  },
+  async paymentHandoff(){
+    const a=await app(),v=fixture();delete v.summary.human_request;
+    Object.assign(v.summary,{status:"HELD",work_responsible_role:"ORDER_OPERATIONS",next_action:"CHECK_RESEND_SAFETY",read_only_followup_status:"NEXT_ACTION_RECORDED_NO_EXECUTION",
+      review_request:{status:"RESUMED",items:["AMOUNT_REVIEW","CURRENCY_REVIEW"].map(item_id=>({item_id,state:"VERIFIED",required:true}))}});
+    const render=async()=>{const load=a.click("refresh");a.requests.at(-1).resolve(response(v));await load;};
+    await render();
+    assert.match(a.elements.get("needed-title").textContent,/주문 운영 담당/);
+    assert.match(a.elements.get("needed-task").textContent,/중복/);
+    assert.match(a.elements.get("needed-why").textContent,/재전송.*아직|아직.*재전송/);
+    delete v.summary.read_only_followup_status;await render();
+    assert.doesNotMatch(a.elements.get("needed-title").textContent,/재전송/);
+  },
   async humanPayment(){
     const a=await app(),v=fixture();delete v.summary.human_request;
     v.summary.review_request={request_id:'PAYMENT-REQUEST',version:1,work_id:'PAYMENT-WORK',scope:'PAYMENT_CONSISTENCY_REVIEW_ONLY',requested_role:'PAYMENT_REVIEWER',acceptance_status:'ACCEPTED',accepted_by:v.reviewer,status:'PARTIALLY_VERIFIED',needed_action:'금액·통화 원본 검토',items:[{item_id:'AMOUNT_REVIEW',question:'금액 차이 확인',state:'VERIFIED'},{item_id:'CURRENCY_REVIEW',question:'통화 차이 확인',state:'UNVERIFIED'}]};
@@ -124,5 +178,24 @@ if(process.argv[3])tests.humanHttpPayload=async()=>{
   await a.click('report-button');a.elements.get('reply-items').children[0].children[0].checked=false;a.elements.get('message').value='HTTP 원본 연결 뒤 통화 보고';const submit=a.elements.get('reply-form').fire('submit');const p=JSON.parse(a.requests[1].options.body);assert.equal(p.items.length,1);assert.equal(p.items[0].item_id,'CURRENCY_REVIEW');assert.equal(p.request_id,v.summary.review_request.request_id);
   const current=a.click('refresh');a.requests[2].resolve(response({},403));await current;a.requests[1].resolve(response({view:v,receipt:{handler_kind:'PAYMENT_CONSISTENCY_REVIEW_ONLY',receipt_state:'READ_ONLY_NEXT_ACTION_RECORDED'}}));await submit;concealed(a);assert.equal(a.elements.get('review-items').textContent,'');assert.equal(a.elements.get('reply-items').textContent,'');assert.match(a.elements.get('feedback').textContent,/수신/);
   const restored=a.click('refresh');a.requests[3].resolve(response(v));await restored;await a.window.fire('pagehide',{persisted:true});concealed(a);const show=a.window.fire('pageshow',{persisted:true});a.requests[4].resolve(response({},403));await show;concealed(a);
+};
+tests.nonPaymentHandoff=async()=>{
+  const a=await app(),sample=fixture();
+  function copy(summary,ready=false,filterWaiting=false){
+    const v={...sample,summary:{inquiry_responsible_role:"VOC_INTAKE",work_responsible_role:"ORDER_OPERATIONS",...summary}};
+    return a.read(`nonPaymentHandoff(${JSON.stringify(v)},${ready},${filterWaiting})`);
+  }
+  const sent={status:"RESULT_UNKNOWN",next_action:"READ_EXTERNAL_STATUS_ONLY_NO_RESEND"};
+  assert.match(copy(sent).task,/다시 보내지/);
+  assert.match(copy({...sent,stop_requested:true}).headline,/중지/);
+  assert.match(copy({status:"READY_FOR_CLOSEOUT"},true).title,/문의 접수 담당/);
+  assert.doesNotMatch(copy({status:"READY_FOR_CLOSEOUT"}).headline,/해결됐|표시됐/);
+  assert.match(copy({status:"WAITING_EXTERNAL",next_action:"WAIT_FOR_DISPLAY_PROCESSING"}).title,/주문 운영 담당/);
+  const filter={needed_action:"REQUEST_SCREEN_FILTER_REVIEW",requested_role:"DISPLAY_REVIEWER"};
+  const screenStatus=verification_status=>copy({status:"WAITING_HUMAN",human_request:{...filter,verification_status}},false,true);
+  assert.match(screenStatus("PENDING").why,/보고/);
+  assert.match(screenStatus("UNVERIFIED").headline,/재확인/);
+  assert.match(screenStatus("NEEDS_MORE_INVESTIGATION").title,/추가 조사/);
+  assert.match(copy({status:"HELD",next_action:"REQUEST_EXECUTION_AUTHORITY_REVIEW",hold_guidance:{reason:"CURRENT_EXECUTION_PERMISSION_MISSING"}}).task,/권한/);
 };
 (async()=>{let failed=0;for(const [name,test] of Object.entries(tests)){if(process.argv[2]&&process.argv[2]!==name)continue;try{await test();console.log("PASS inquiry-permission-ui."+name);}catch(e){failed++;console.error("FAIL inquiry-permission-ui."+name+"\n"+e.stack);}}process.exitCode=failed?1:0;})();

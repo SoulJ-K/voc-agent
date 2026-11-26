@@ -20,7 +20,13 @@ public final class InquiryLayoutTest {
         Path ui=VocWorkflowTest.TOOL.resolve("ui");
         String html=Files.readString(ui.resolve("inquiry.html")),js=Files.readString(ui.resolve("inquiry.js")),css=Files.readString(ui.resolve("inquiry.css"));
         check(html.contains("id=\"progress-rail\""),"one-progress-rail");
-        check(html.indexOf("id=\"description\"")<html.indexOf("id=\"progress-rail\"") && html.indexOf("id=\"progress-rail\"")<html.indexOf("id=\"narrative\"") && html.indexOf("id=\"narrative\"")<html.indexOf("id=\"action-heading\"") && html.indexOf("id=\"action-heading\"")<html.indexOf("id=\"history-panel\""),"source-rail-narrative-action-history-order");
+        check(html.contains("<h1 id=\"subject\""),"inquiry-subject-is-page-title");
+        String[] readingOrder={"subject","description","status-panel","narrative","action-heading","history-panel","progress-rail"};
+        int last=-1;
+        for(String id:readingOrder) {
+            int position=html.indexOf("id=\""+id+"\"");
+            check(position>last,"reading-order-"+id);last=position;
+        }
         check(html.contains("id=\"receipt-link\"") && html.contains("id=\"settings-link\""),"sentence-evidence-controls");
         check(html.contains("<details id=\"history-panel\"") && !html.contains("id=\"history-panel\" open"),"history-collapsed-by-default");
         check(html.contains("nonce=\"@@TOKEN@@\"") && html.contains("@@DATA@@") && html.contains("@@LIVE@@") && !html.contains("onclick="),"nonce-template-no-inline-handlers");
