@@ -87,7 +87,7 @@ public final class InquiryCloseoutAssessment {
                 }
                 SalesforceConnection.safe(file);
                 if(a.isDirectory()) {out.put(root.relativize(file).toString()+"/",a.fileKey()+":"+a.lastModifiedTime());continue;}
-                VocIntake.require(a.isRegularFile() && a.size()<=1048576 && (bytes+=a.size())<=134217728,"문의 증거 파일 범위·크기 오류");
+                VocIntake.require(a.isRegularFile() && a.size()<=VocWorkflow.evidenceFileLimit(root,file) && (bytes+=a.size())<=134217728,"문의 증거 파일 범위·크기 오류");
                 byte[] data=Files.readAllBytes(file);var b=Files.readAttributes(file,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
                 VocIntake.require(Objects.equals(a.fileKey(),b.fileKey()) && a.size()==data.length && a.lastModifiedTime().equals(b.lastModifiedTime()),"읽는 중 증거 변경");
                 out.put(root.relativize(file).toString(),a.fileKey()+":"+a.lastModifiedTime()+":"+HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(data)));

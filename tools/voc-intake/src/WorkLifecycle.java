@@ -34,12 +34,18 @@ public final class WorkLifecycle {
         }
     }
     static void persist(Path target,JsonObject record) throws Exception {
-        byte[] bytes=(VocIntake.JSON.toJson(record)+"\n").getBytes(StandardCharsets.UTF_8);VocIntake.require(bytes.length<=131072,"업무 기록 한도 초과");
         Path pending=target.getParent().resolve(".pending-"+UUID.randomUUID()+".json");
-        try(FileChannel writer=FileChannel.open(pending,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE)) {
-            ByteBuffer buffer=ByteBuffer.wrap(bytes);while(buffer.hasRemaining()) writer.write(buffer);writer.force(true);
-        }
+        writeNewRecord(pending,record);
         Files.move(pending,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+    }
+    static void writeNewRecord(Path target,JsonObject record) throws Exception {
+        byte[] bytes=(VocIntake.JSON.toJson(record)+"\n").getBytes(StandardCharsets.UTF_8);
+        VocIntake.require(bytes.length<=131072,"업무 기록 한도 초과");
+        try(FileChannel writer=FileChannel.open(target,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE)) {
+            ByteBuffer buffer=ByteBuffer.wrap(bytes);
+            while(buffer.hasRemaining()) writer.write(buffer);
+            writer.force(true);
+        }
     }
     static JsonObject selected(JsonObject record,String workId) {
         for(JsonElement w:VocIntake.array(record,"works")) if(VocIntake.string(w.getAsJsonObject(),"work_id").equals(workId)) return w.getAsJsonObject();

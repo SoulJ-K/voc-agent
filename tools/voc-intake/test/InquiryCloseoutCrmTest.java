@@ -7,12 +7,15 @@ public final class InquiryCloseoutCrmTest {
     static void ok(boolean yes,String why) {WorkflowTest.require(yes,why);}
     record Fixture(Path dir,Path flow,Path registry,Path scopeFile,Path policyFile,SalesforceAdapter.Scope scope,SalesforceAdapter adapter,SalesforceAdapter.ExecutionPolicy policy,SalesforceAdapterTest.TransportFixture transport) {}
     static Fixture fixture(String mode) throws Exception {
+        return fixture(mode,SalesforceConnectionTest.model());
+    }
+    static Fixture fixture(String mode,VocIntake.Transport model) throws Exception {
         var sf=SalesforceAdapterTest.transportFixture();var wf=VocWorkflowTest.fixture();
         JsonObject config=Investigator.read(wf.config());config.addProperty("screen_review_policy",VocWorkflowTest.DATA.resolve("trial-screen-review-policy.json").toString());WorkLifecycle.persist(wf.config(),config);
         var reader=new SalesforceAdapterTest.Reader();reader.raw.addProperty("Id",sf.scope().caseId());
         Path registry=sf.dir().resolve("registry"),policyFile=sf.dir().resolve("policy.json");
         var adapter=new SalesforceAdapter(registry,sf.scope(),reader);
-        Path flow=adapter.receive(wf.input(),wf.config(),VocWorkflowTest.TOOL,SalesforceConnectionTest.model());
+        Path flow=adapter.receive(wf.input(),wf.config(),VocWorkflowTest.TOOL,model);
         JsonObject rawPolicy=SalesforceAdapterTest.executionPolicy(sf.scope(),registry,sf.dir().resolve("STOP"));rawPolicy.addProperty("allow_live_model",false);WorkLifecycle.persist(policyFile,rawPolicy);
         var policy=SalesforceAdapter.ExecutionPolicy.load(policyFile,sf.scope(),registry);
         if(!mode.equals("unreflected")) {

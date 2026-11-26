@@ -71,6 +71,11 @@ public final class VocWorkflow {
     static final Set<String> TERMINAL=Set.of("WAITING_HUMAN","WAITING_EXTERNAL","READY_FOR_CLOSEOUT","RESULT_UNKNOWN","HELD","STOPPED");
     record Hooks(VocIntake.Transport model,OrderResend.Wire wire,VisibilityFollowup.Step beforeSend) {}
     static JsonObject read(Path p) throws Exception {return Investigator.read(p);}
+    static long evidenceFileLimit(Path flow,Path file) {
+        if(file.startsWith(flow.resolve("runs")) && file.getFileName().toString().equals("stdout.jsonl"))
+            return VocIntake.MODEL_OUTPUT_LIMIT;
+        return 1024 * 1024;
+    }
     static String digest(Path p) throws Exception {return ReviewLedger.hash(Files.readString(p));}
     static Path resolve(Path config,String value) {Path p=Path.of(value);return (p.isAbsolute()?p:config.toAbsolutePath().getParent().resolve(p)).normalize();}
     static void active(Path root,JsonObject s) throws Exception {

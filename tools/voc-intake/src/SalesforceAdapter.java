@@ -418,7 +418,7 @@ public final class SalesforceAdapter {
             for(Path file:SalesforceConnection.businessEvidencePaths(root,root.resolve("workflow"),8192)) {
                 SalesforceConnection.safe(file);var a=Files.readAttributes(file,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
                 if(a.isDirectory()) {out.put(root.relativize(file)+"/",a.fileKey()+":"+a.lastModifiedTime());continue;}
-                VocIntake.require(a.isRegularFile() && a.size()<=1048576 && (bytes+=a.size())<=134217728,"저장 반영 파일 범위·크기 오류");
+                VocIntake.require(a.isRegularFile() && a.size()<=VocWorkflow.evidenceFileLimit(root.resolve("workflow"),file) && (bytes+=a.size())<=134217728,"저장 반영 파일 범위·크기 오류");
                 String digest=VocWorkflow.digest(file);var after=Files.readAttributes(file,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
                 VocIntake.require(Objects.equals(a.fileKey(),after.fileKey()) && a.size()==after.size() && a.lastModifiedTime().equals(after.lastModifiedTime()),"읽는 중 저장 반영 변경");
                 out.put(root.relativize(file).toString(),a.fileKey()+":"+a.lastModifiedTime()+":"+digest);

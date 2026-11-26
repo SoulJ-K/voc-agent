@@ -135,8 +135,57 @@ public final class DraftCloseoutIntegrationTest {
         }
         System.out.println("PASS draft-closeout.P2-connected-draft-link-"+(reopen?"new-startup":"existing-get"));
     }
+    static void largeModelOutput() throws Exception {
+        var model=SalesforceConnectionTest.model();
+        var fixture=InquiryCloseoutCrmTest.fixture("verified",(command,dir,timeout)->{
+            var result=model.call(command,dir,timeout);
+            if(dir.getFileName().toString().equals("round-1")) {
+                JsonObject progress=new JsonObject();
+                progress.addProperty("type","progress");
+                progress.addProperty("text","x".repeat(8170));
+                Files.writeString(dir.resolve("stdout.jsonl"),(progress+"\n").repeat(256),StandardOpenOption.APPEND);
+            }
+            return result;
+        });
+        Path flow=fixture.flow();
+        check(VocIntake.string(VocWorkflow.load(flow),"status").equals("WAITING_HUMAN"),"valid large model output must complete investigation");
+        var reflection=new InquiryReflection(flow,fixture.scope(),fixture.registry(),fixture.policy());
+        try(var server=new InquiryServer(flow,ACTOR,VocWorkflowTest.TOOL,reflection)) {
+            JsonObject view=get(server);
+            check(state(view,"crm_reflection").equals("VERIFIED"),"large valid output must preserve confirmed CRM status");
+            check(view.has("customer_draft"),"authorized detail includes draft after large model output");
+            check(InquirySummaryTest.http(server,"GET","/",null,null,null).statusCode()==200,"detail page opens");
+            Files.writeString(flow.resolve("unrelated.json")," ".repeat(1048577));
+            check(InquirySummaryTest.http(server,"GET","/api/view",null,null,null).statusCode()==403,"other evidence keeps its original size limit");
+        }
+        System.out.println("PASS draft-closeout.large-model-output");
+    }
+    static void interruptedFirstSave() throws Exception {
+        Path flow=ScreenReviewTest.fixture();
+        try(var server=new InquiryServer(flow,ACTOR,VocWorkflowTest.TOOL)) {
+            JsonObject payload=CustomerDraftTest.edit(server,"첫 저장 재시도");
+            Path input=flow.resolveSibling("draft-request.json");
+            WorkLifecycle.persist(input,payload);
+            // Deny writes inside newly created directories in the child process only.
+            var child=new ProcessBuilder("sh","-c","umask 0777; exec \"$@\"","draft-writer",
+                Path.of(System.getProperty("java.home"),"bin","java").toString(),"-cp",System.getProperty("java.class.path"),
+                DraftCloseoutIntegrationTest.class.getName(),"fail-first-write",flow.toString(),input.toString()).inheritIO().start();
+            check(child.waitFor()==0,"first write must reach a filesystem permission failure");
+            check(CustomerDraftTest.post(server,payload)==200,"same request must succeed after first write interruption");
+            check(CustomerDraftTest.post(server,payload)==200,"duplicate must return original save");
+            check(get(server).getAsJsonObject("customer_draft").getAsJsonArray("history").size()==1,"exactly one saved version");
+            Files.delete(flow.resolve(CustomerDraft.DIRECTORY).resolve(CustomerDraft.FILE));
+            check(CustomerDraftTest.post(server,payload)==503,"lost published ledger must remain unavailable");
+        }
+        System.out.println("PASS draft-closeout.interrupted-first-save");
+    }
     public static void main(String[] args) throws Exception {
-        if(args.length==1){switch(args[0]){case "crm"->crm();case "no-write"->noWriteBridge();case "draft-link"->draftLinkQuarantine();case "startup-integrity"->startupIntegrity();case "p2-get"->p2DraftCrm(false);case "p2-startup"->p2DraftCrm(true);case "browser-serve"->browserServe();default->throw new IllegalArgumentException();}return;}
-        detail();crm();noWriteBridge();journey();crmStatuses();draftLinkQuarantine();startupIntegrity();p2DraftCrm(false);p2DraftCrm(true);
+        if(args.length==3 && args[0].equals("fail-first-write")) {
+            try {CustomerDraft.save(Path.of(args[1]),ACTOR,Investigator.read(Path.of(args[2])));}
+            catch(AccessDeniedException expected) {return;}
+            throw new AssertionError("filesystem fault was not injected");
+        }
+        if(args.length==1){switch(args[0]){case "large-output"->largeModelOutput();case "first-save"->interruptedFirstSave();case "crm"->crm();case "no-write"->noWriteBridge();case "draft-link"->draftLinkQuarantine();case "startup-integrity"->startupIntegrity();case "p2-get"->p2DraftCrm(false);case "p2-startup"->p2DraftCrm(true);case "browser-serve"->browserServe();default->throw new IllegalArgumentException();}return;}
+        largeModelOutput();interruptedFirstSave();detail();crm();noWriteBridge();journey();crmStatuses();draftLinkQuarantine();startupIntegrity();p2DraftCrm(false);p2DraftCrm(true);
     }
 }

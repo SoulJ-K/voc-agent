@@ -135,8 +135,26 @@ final class CustomerDraft {
             if(rows.size()!=version || !expected.equals(basis(view)))throw new Conflict();VocIntake.require(version<100,"초안 버전 한도");
             JsonObject row=new JsonObject();row.addProperty("version",version+1);row.addProperty("basis",expected);row.addProperty("suggestion",compose(view));row.addProperty("text",text);row.addProperty("actor",actor);row.addProperty("at",java.time.Instant.now().toString());row.addProperty("save_id",id);rows.add(row);
             JsonObject log=new JsonObject();log.addProperty("schema_version",1);log.add("scope",scope(i));log.add("versions",rows);log.addProperty("checksum",ReviewLedger.hash(log.toString()));
-            Path dir=root.resolve(DIRECTORY);if(version==0)Files.createDirectory(dir);WorkLifecycle.persist(dir.resolve(FILE),log);ack.addProperty("saved_version",version+1);return ack;
+            Path dir=root.resolve(DIRECTORY);
+            if(version==0) publishFirstVersion(dir,log);
+            else WorkLifecycle.persist(dir.resolve(FILE),log);
+            ack.addProperty("saved_version",version+1);
+            return ack;
         });
+    }
+    private static void publishFirstVersion(Path directory,JsonObject log) throws Exception {
+        // The published directory is evidence of prior history. Only expose it with its first complete record.
+        Path staging=Files.createTempDirectory(directory.getParent(),".draft-init-");
+        try {
+            WorkLifecycle.writeNewRecord(staging.resolve(FILE),log);
+            Files.move(staging,directory,StandardCopyOption.ATOMIC_MOVE);
+        } catch(Exception failure) {
+            try {Files.deleteIfExists(staging.resolve(FILE));}
+            catch(java.io.IOException cleanup) {failure.addSuppressed(cleanup);}
+            try {Files.deleteIfExists(staging);}
+            catch(java.io.IOException cleanup) {failure.addSuppressed(cleanup);}
+            throw failure;
+        }
     }
     private static JsonObject locked(Path root,ScreenReview.Operation op) throws Exception {
         if(ScreenReview.connected(root))return ScreenReview.locked(root,op);

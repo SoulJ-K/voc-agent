@@ -46,7 +46,7 @@ public final class Investigator {
         guard.check();VocIntake.CallResult call=transport.call(command,decision,timeout);
         if(call.timedOut()) {manifest.addProperty("state","UNKNOWN_TIMEOUT");throw new IllegalArgumentException("판단 대기 시간 초과. CLI 종료는 gateway 중단 증거가 아님");}
         VocIntake.require(call.exitCode()==0,"판단 응답 실패 또는 결과불명");
-        JsonObject result=QueryProbe.resultEvent(VocIntake.readSmall(decision.resolve("stdout.jsonl"),4194304));VocIntake.require(result.get("session_id").equals(queryManifest.get("session_id")),"판단 세션 불일치");
+        JsonObject result=QueryProbe.resultEvent(VocIntake.readSmall(decision.resolve("stdout.jsonl"),VocIntake.MODEL_OUTPUT_LIMIT));VocIntake.require(result.get("session_id").equals(queryManifest.get("session_id")),"판단 세션 불일치");
         guard.check();VocIntake.require(fingerprint(origins).equals(sourceVersion),"판단 응답 중 원본 변경: 늦은 제안을 적용하지 않음");
         JsonObject proposal=NextAction.validate(workId,policy,observations,VocIntake.string(result,"text"));VocIntake.writeNew(dir.resolve("decision.json"),VocIntake.JSON.toJson(proposal));
         JsonObject decisionData=new JsonObject();decisionData.add("session_id",result.get("session_id").deepCopy());decisionData.add("proposal",proposal);
