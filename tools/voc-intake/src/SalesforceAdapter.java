@@ -132,8 +132,11 @@ public final class SalesforceAdapter {
     public static final class SfReader implements Reader {
         private final Scope scope;
         private final Path testExecutable;
-        public SfReader(Scope scope) {this.scope=Objects.requireNonNull(scope);testExecutable=null;}
-        private SfReader(Scope scope,Path fakeSf) throws Exception {this.scope=Objects.requireNonNull(scope);testExecutable=checkedTestExecutable(fakeSf);}
+        private final VisibilityFollowup.Step readGuard;
+        public SfReader(Scope scope) {this.scope=Objects.requireNonNull(scope);testExecutable=null;readGuard=()->{};}
+        private SfReader(Scope scope,Path fakeSf) throws Exception {this.scope=Objects.requireNonNull(scope);testExecutable=checkedTestExecutable(fakeSf);readGuard=()->{};}
+        private SfReader(Scope scope,Path fakeSf,VisibilityFollowup.Step guard) throws Exception {this.scope=Objects.requireNonNull(scope);testExecutable=fakeSf==null?null:checkedTestExecutable(fakeSf);readGuard=Objects.requireNonNull(guard);}
+        static SfReader forDiscovery(Scope scope,Path fakeSf,VisibilityFollowup.Step guard) throws Exception {return new SfReader(scope,fakeSf,guard);}
         /** 명시 fake 실행파일 고정. production Reader에 테스트 활성화 옵션을 넣지 않는다. */
         public static SfReader forTest(Scope scope,Path absoluteFakeSf) throws Exception {return new SfReader(scope,absoluteFakeSf);}
         static Path checkedTestExecutable(Path fakeSf) throws Exception {
@@ -146,6 +149,21 @@ public final class SalesforceAdapter {
             return one(query("SELECT Id, OrganizationType, IsSandbox FROM Organization LIMIT 1"));
         }
         static JsonObject organizationMetadata() throws Exception {return one(runSf(List.of("data","query","--query","SELECT Id, OrganizationType, IsSandbox FROM Organization LIMIT 1","--target-org","voc","--json"),null));}
+        /** Discovery has its own finite batch approval; a past single-Case policy grants no access here. */
+        static JsonObject discoveryPage(SalesforceDiscoveryRunner.Settings settings,Instant since) throws Exception {
+            return discoveryPage(settings,since,null);
+        }
+        static JsonObject discoveryPage(SalesforceDiscoveryRunner.Settings settings,Instant since,Path explicitFakeSf) throws Exception {
+            return discoveryPage(settings,since,explicitFakeSf,settings::check);
+        }
+        static JsonObject discoveryPage(SalesforceDiscoveryRunner.Settings settings,Instant since,Path explicitFakeSf,VisibilityFollowup.Step guard) throws Exception {
+            VisibilityFollowup.Step batch=()->{guard.run();VocIntake.require(NextAction.bool(settings.original,"allow_salesforce_read"),"batch read approval required");};batch.run();
+            if(explicitFakeSf!=null) checkedTestExecutable(explicitFakeSf);
+            JsonObject org=one(runSf(List.of("data","query","--query","SELECT Id, OrganizationType, IsSandbox FROM Organization LIMIT 1","--target-org","voc","--json"),explicitFakeSf,batch));
+            VocIntake.require(sameId(VocIntake.string(org,"Id"),settings.org,"00D") && VocIntake.string(org,"OrganizationType").equals("Developer Edition") && !NextAction.bool(org,"IsSandbox"),"discovery org mismatch");
+            JsonObject page=runSf(List.of("data","query","--query",settings.soql(since),"--target-org","voc","--json"),explicitFakeSf,batch);
+            page.add("organization",org);return page;
+        }
         public JsonObject caseRecord(String exactCaseId) throws Exception {
             VocIntake.require(scope.approvedSynthetic() && scope.caseId().equals(exactCaseId),"지정 합성 Case 읽기 승인 필요");
             // 이 Reader를 단독 호출해도 org 검증 이전 고객 자료를 읽지 않는다.
@@ -162,12 +180,15 @@ public final class SalesforceAdapter {
             VocIntake.require(NextAction.bool(result,"done") && !result.has("nextRecordsUrl") && WorkLedger.integer(result,"totalSize")==1
                 && result.getAsJsonArray("records").size()==1,"단일 지정 조회 결과 필요");return VocIntake.object(result.getAsJsonArray("records").get(0));
         }
-        private JsonObject query(String soql) throws Exception {return runSf(List.of("data","query","--query",soql,"--target-org","voc","--json"),testExecutable);}
+        private JsonObject query(String soql) throws Exception {return runSf(List.of("data","query","--query",soql,"--target-org","voc","--json"),testExecutable,readGuard);}
         private static JsonObject runSf(List<String> arguments,Path testExecutable) throws Exception {
+            return runSf(arguments,testExecutable,()->{});
+        }
+        private static JsonObject runSf(List<String> arguments,Path testExecutable,VisibilityFollowup.Step guard) throws Exception {
             List<String> command=new ArrayList<>();command.add(testExecutable==null?"sf":checkedTestExecutable(testExecutable).toString());command.addAll(arguments);
             ProcessBuilder builder=new ProcessBuilder(command);builder.environment().clear();builder.environment().putAll(childEnvironment(System.getenv()));
             builder.environment().put("SF_AUTOUPDATE_DISABLE","true");builder.environment().put("SF_DISABLE_TELEMETRY","true");
-            Process process=builder.start();
+            guard.run();Process process=builder.start();
             try(var pool=Executors.newFixedThreadPool(2)) {
                 Future<byte[]> stdout=pool.submit(()->boundedBytes(process.getInputStream()));
                 Future<byte[]> stderr=pool.submit(()->boundedBytes(process.getErrorStream()));
@@ -176,7 +197,7 @@ public final class SalesforceAdapter {
                     byte[] bytes=stdout.get(2,TimeUnit.SECONDS);stderr.get(2,TimeUnit.SECONDS);
                     VocIntake.require(process.exitValue()==0,"sf 읽기 실패 (원시 오류 비공개)");
                     JsonObject envelope=VocIntake.parseObject(new String(bytes,StandardCharsets.UTF_8));
-                    VocIntake.require(WorkLedger.integer(envelope,"status")==0,"sf 읽기 상태 오류");return VocIntake.object(envelope.get("result"));
+                    VocIntake.require(WorkLedger.integer(envelope,"status")==0,"sf 읽기 상태 오류");guard.run();return VocIntake.object(envelope.get("result"));
                 } catch(Exception failure) {throw new IOException("SF_READ_FAILED_OR_UNCONFIRMED");}
                 finally {process.destroyForcibly();stdout.cancel(true);stderr.cancel(true);}
             }
@@ -209,7 +230,7 @@ public final class SalesforceAdapter {
     }
     static void save(Path e,String name,JsonObject value) throws Exception {SalesforceConnection.save(e,name,value);}
     static JsonObject read(Path p) throws Exception {return SalesforceConnection.read(p);}
-    private JsonObject binding(Path entry) throws Exception {
+    JsonObject binding(Path entry) throws Exception {
         JsonObject b=read(entry.resolve("binding.json"));
         VocIntake.require(WorkLedger.integer(b,"schema_version")==1 && b.get("scope").equals(scope.json())
             && VocIntake.string(b,"source_digest").equals(SalesforceConnection.sourceHash(b.getAsJsonObject("source_original"))),"연결 장부 범위/원문 지문 손상");
@@ -226,6 +247,14 @@ public final class SalesforceAdapter {
      * 운전자는 합성 transport만 주입할 책임이 있다. 사용자 CLI는 replay만 선택한다.
      */
     public Path receive(Path template,Path config,Path tool,VocIntake.Transport model) throws Exception {
+        return receive(template,config,tool,model,()->{});
+    }
+    /** Reuse the workflow's existing pre-send hook for a batch's current stop/deadline checks. */
+    Path receive(Path template,Path config,Path tool,VocIntake.Transport model,VisibilityFollowup.Step beforeSend) throws Exception {
+        return receive(template,config,tool,model,beforeSend,beforeSend);
+    }
+    /** Batch source revalidation belongs at actual send, separately from the pre-start guard. */
+    Path receive(Path template,Path config,Path tool,VocIntake.Transport model,VisibilityFollowup.Step beforeStart,VisibilityFollowup.Step beforeSend) throws Exception {
         // 미지정 상태에서는 장부를 생성하기 전 차단한다.
         VocIntake.require(scope.approvedSynthetic(),"BLOCKED: 지정 합성 Case 승인 필요");Objects.requireNonNull(model);
         return locked(entry->{
@@ -254,7 +283,7 @@ public final class SalesforceAdapter {
             save(entry,"engine-input.json",input);save(entry,"binding.json",b);
             checkedInitialFiles(template,config,tool);
             VocIntake.require(sourceConfigDigest.equals(VocWorkflow.digest(config)),"엔진 진입 전 config 변경: 시작 보류");
-            VocWorkflow.start(entry.resolve("engine-input.json"),config,flow,tool,model);
+            beforeStart.run();VocWorkflow.start(entry.resolve("engine-input.json"),config,flow,tool,new VocWorkflow.Hooks(model,SyntheticOrderService::call,beforeSend));
             b.addProperty("start_status","START_RETURNED");save(entry,"binding.json",b);return flow;
         });
     }
@@ -311,7 +340,11 @@ public final class SalesforceAdapter {
             save(entry,"reflection-preview.json",r);return r.deepCopy();});
     }
     public JsonObject show() throws Exception {
-        return locked(entry->{JsonObject b=binding(entry),result=outcome(entry,b),view=new JsonObject();
+        return locked(this::storedView);
+    }
+    /** Shared stored projection. Caller chooses the original write-lock or strict no-write read boundary. */
+    private JsonObject storedView(Path entry) throws Exception {
+        JsonObject b=binding(entry),result=outcome(entry,b),view=new JsonObject();
             Path policyFile=registry.resolve("execution-policy.json");SalesforceConnection.safe(policyFile);if(Files.exists(policyFile,LinkOption.NOFOLLOW_LINKS)) result=policyOutcome(entry,b);
             view.addProperty("workflow_directory",entry.resolve("workflow").toString());
             view.add("business_result",result);view.addProperty("actual_salesforce_write_status","BLOCKED");view.addProperty("actual_salesforce_read_status","STORED_SOURCE_NOT_CURRENT_VERIFICATION");
@@ -330,14 +363,74 @@ public final class SalesforceAdapter {
                     view.addProperty("reflection_verification","STORED_READBACK_NOT_CURRENT_EXTERNAL_CHECK");
                 } else {status="STALE_REFLECTION";matches=false;}
             }
-            view.addProperty("reflection_status",status);view.addProperty("reflection_matches_current_result",matches);return view;});
+            view.addProperty("reflection_status",status);view.addProperty("reflection_matches_current_result",matches);return view;
+    }
+    /** No mkdir/lock/pin/write/source query. Exact host-selected registry, Scope, policy and workflow only. */
+    public JsonObject readStored(Path expectedWorkflow,ExecutionPolicy policy) throws Exception {
+        return readStored(expectedWorkflow,policy,()->{});
+    }
+    /** Deterministic read-boundary test seam; not an external transport or CLI option. */
+    JsonObject readStored(Path expectedWorkflow,ExecutionPolicy policy,VisibilityFollowup.Step beforeReturn) throws Exception {
+        Path entry=registry.resolve(scope.key()),flow=expectedWorkflow.toAbsolutePath().normalize();
+        SalesforceConnection.safe(entry);SalesforceConnection.safe(flow);policy.requireBinding(scope,registry);policy.check(false,false);
+        VocIntake.require(Files.isDirectory(entry,LinkOption.NOFOLLOW_LINKS) && Files.isDirectory(flow,LinkOption.NOFOLLOW_LINKS),"기존 저장 연결 필요; 읽기에서 생성하지 않음");
+        Map<String,String> before=storedFingerprint(entry);JsonObject b=binding(entry);
+        VocIntake.require(SalesforceConnection.checkedFlow(entry,b).equals(flow),"CRM 읽기의 고정 workflow 불일치");
+        VocIntake.require(read(registry.resolve("execution-policy.json")).equals(policy.json()),"현재 읽기 정책과 원래 고정 정책 불일치");
+        JsonObject view=storedView(entry),current=view.getAsJsonObject("business_result");
+        JsonArray validatedPastReflections=new JsonArray();
+        Path versions=entry.resolve("policy-reflections");
+        if(Files.exists(versions,LinkOption.NOFOLLOW_LINKS)) try(var children=Files.list(versions)) {
+            var all=children.limit(65).toList();VocIntake.require(all.size()<=64,"단일 문의 반영 버전 읽기 한도");
+            for(Path version:all) {validateStoredReflection(version,current,policy);validatedPastReflections.add(version.resolve("reflection.json").toString());}
+        }
+        beforeReturn.run();policy.check(false,false);
+        VocIntake.require(read(registry.resolve("execution-policy.json")).equals(policy.json()) && binding(entry).equals(b),"읽는 중 CRM 정책·원문 결속 변경");
+        VocIntake.require(policyOutcome(entry,b).equals(current) && before.equals(storedFingerprint(entry)),"읽는 중 업무결과·저장반영·현재권한 변경");
+        if(VocIntake.string(view,"reflection_status").equals("STALE_REFLECTION")) view.add("validated_past_reflection_files",validatedPastReflections);
+        return view;
+    }
+    private void validateStoredReflection(Path version,JsonObject current,ExecutionPolicy policy) throws Exception {
+        SalesforceConnection.safe(version);VocIntake.require(Files.isDirectory(version,LinkOption.NOFOLLOW_LINKS) && version.getFileName().toString().matches("[a-f0-9]{64}"),"반영 버전 경로 불일치");
+        JsonObject saved=read(version.resolve("reflection.json")),bound=saved.getAsJsonObject("binding"),preview=bound.getAsJsonObject("preview"),business=preview.getAsJsonObject("business_result");
+        VocIntake.require(bound.get("scope").equals(scope.json()) && bound.get("execution_policy").equals(policy.json()),"저장 반영의 원래 Scope·정책 불일치");
+        VocIntake.require(preview.equals(policyReflection(business)) && preview.get("result_digest").equals(new JsonPrimitive(version.getFileName().toString())),"저장 반영의 결과·본문 결속 불일치");
+        for(String key:List.of("workflow_id","inquiry_id","work_id")) VocIntake.require(Objects.equals(business.get(key),current.get(key)),"다른 문의·업무의 저장 반영 금지");
+        boolean attempted=NextAction.bool(saved,"attempted");String status=VocIntake.string(saved,"status");
+        VocIntake.require(attempted?Set.of("RESULT_UNKNOWN","VERIFIED").contains(status):status.equals("HELD"),"저장 반영의 시도·상태 모순");
+        Path barrier=version.resolve("send-attempt.json");SalesforceConnection.safe(barrier);
+        VocIntake.require(attempted==Files.exists(barrier,LinkOption.NOFOLLOW_LINKS),"저장 송신 장벽 유실·모순");
+        if(attempted) {
+            VocIntake.require(read(barrier).equals(bound),"저장 송신 장벽 변경");
+            Path body=version.resolve("request-body.json");SalesforceConnection.safe(body);
+            VocIntake.require(VocIntake.readSmall(body,32768).equals(VocIntake.JSON.toJson(preview.getAsJsonObject("payload"))+"\n"),"저장 송신 본문 변경");
+        }
+        if(status.equals("VERIFIED")) {
+            identity(VocIntake.string(saved,"comment_id"),"00a");
+            if(saved.has("response_comment_id")) VocIntake.require(sameId(VocIntake.string(saved,"comment_id"),VocIntake.string(saved,"response_comment_id"),"00a"),"저장 생성응답·readback 댓글 불일치");
+        }
+        String transport=VocIntake.string(saved,"transport_scope");
+        VocIntake.require(transport.equals("SYNTHETIC_SF_SUBPROCESS_ONLY")?VocIntake.string(saved,"actual_salesforce_write_status").equals("BLOCKED"):transport.equals("APPROVED_SINGLE_CASE_INTERNAL_COMMENT") && VocIntake.string(saved,"actual_salesforce_write_status").equals(status),"저장 합성·실제 반영 범위 불일치");
+    }
+    private static Map<String,String> storedFingerprint(Path root) throws Exception {
+        SalesforceConnection.safe(root);Map<String,String> out=new TreeMap<>();long bytes=0;
+        {
+            for(Path file:SalesforceConnection.businessEvidencePaths(root,root.resolve("workflow"),8192)) {
+                SalesforceConnection.safe(file);var a=Files.readAttributes(file,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+                if(a.isDirectory()) {out.put(root.relativize(file)+"/",a.fileKey()+":"+a.lastModifiedTime());continue;}
+                VocIntake.require(a.isRegularFile() && a.size()<=VocWorkflow.evidenceFileLimit(root.resolve("workflow"),file) && (bytes+=a.size())<=134217728,"저장 반영 파일 범위·크기 오류");
+                String digest=VocWorkflow.digest(file);var after=Files.readAttributes(file,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+                VocIntake.require(Objects.equals(a.fileKey(),after.fileKey()) && a.size()==after.size() && a.lastModifiedTime().equals(after.lastModifiedTime()),"읽는 중 저장 반영 변경");
+                out.put(root.relativize(file).toString(),a.fileKey()+":"+a.lastModifiedTime()+":"+digest);
+            }
+        }return out;
     }
     /** sf 프로세스의 실제 허용목록. Java 주입 model 자체에는 자동 적용되지 않는다. */
     static Map<String,String> childEnvironment(Map<String,String> parent) {
-        Map<String,String> clean=new HashMap<>();for(String k:List.of("PATH","HOME","HERMES_HOME","TMPDIR","LANG","LC_ALL","JAVA_HOME")) if(parent.containsKey(k)) clean.put(k,parent.get(k));return Map.copyOf(clean);
+        return VocIntake.childEnvironment(parent);
     }
     static ProcessBuilder isolatedModelProcess(List<String> command,Path directory,Map<String,String> parent) {
-        ProcessBuilder p=new ProcessBuilder(command).directory(directory.toFile());p.environment().clear();p.environment().putAll(childEnvironment(parent));return p;
+        return VocIntake.isolatedModelProcess(command,directory,parent);
     }
     static VocIntake.Transport noLiveModel() {return (command,directory,timeout)->{throw new IllegalArgumentException("BLOCKED: 새 라이브 AI 미승인. 합성 replay 또는 시험 transport 필요");};}
     /** 신뢰된 합성 답변 fixture. 현재 실행의 correlation/실제 tool 결과만 다시 연결한다. */

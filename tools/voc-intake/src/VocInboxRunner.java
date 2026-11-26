@@ -6,11 +6,12 @@ import java.nio.channels.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** 고정 합성 feed → 기존 엔진/검토 연결. 실 org·라이브 AI·외부 쓰기 없음. */
+/** 고정 합성 feed → 기존 요청별 검토 연결. 실제 org 수집/쓰기는 제공하지 않는다. */
 public final class VocInboxRunner {
     private final Path root;
     private final JsonObject config;
     private final String configDigest;
+    private final VocIntake.Transport reviewTransport;
 
     /** 입력 거부만 cursor로 소비한다. 일반 예외·정책/장부 손상은 시스템 장애다. */
     static final class EventRejected extends IllegalArgumentException {
@@ -33,6 +34,10 @@ public final class VocInboxRunner {
     }
     static void id(String value,String prefix) {VocIntake.require(value.matches(prefix+"[A-Za-z0-9]{12}"),"합성 계약은 검증된 15자리 식별자만 지원");}
     VocInboxRunner(Path registry,JsonObject trustedConfig) throws Exception {
+        this(registry,trustedConfig,VocIntake::callHermes);
+    }
+    VocInboxRunner(Path registry,JsonObject trustedConfig,VocIntake.Transport trustedReviewTransport) throws Exception {
+        reviewTransport=Objects.requireNonNull(trustedReviewTransport);
         config=trustedConfig.deepCopy();VocIntake.fields(config,"schema_version","synthetic","bindings");VocIntake.require(WorkLedger.integer(config,"schema_version")==1 && NextAction.bool(config,"synthetic"),"명시적 합성 수신 설정 필요");
         VocIntake.require(config.get("bindings").isJsonArray(),"고정 binding 배열 필요");JsonArray bindings=config.getAsJsonArray("bindings");VocIntake.require(bindings.size()<=20,"고정 합성 응답 시험범위 최대 20건. 빈 배열은 신규 Case source 전용");Set<String> scopes=new HashSet<>(),flows=new HashSet<>();
         for(JsonElement raw:bindings) {
@@ -40,7 +45,7 @@ public final class VocInboxRunner {
             id(VocIntake.string(b,"org_id"),"00D");id(VocIntake.string(b,"case_id"),"500");VocIntake.require(scopes.add(b.get("org_id")+":"+b.get("case_id")),"외부 문의 중복 설정");
             Path flow=scratchPath(Path.of(VocIntake.string(b,"workflow_directory")));VocIntake.require(flows.add(flow.toString()),"한 workflow를 여러 외부 Case로 연결 금지");
             for(String k:List.of("workflow_id","inquiry_id","work_id","request_id")) VocIntake.string(b,k);
-            VocIntake.require(WorkLedger.integer(b,"request_version")>0 && VocIntake.string(b,"item_id").equals("FILTER_REVIEW"),"현재 연결은 화면 필터 검토만 지원. 금액검토는 별도 경계");
+            VocIntake.require(WorkLedger.integer(b,"request_version")>0 && Set.of("FILTER_REVIEW","AMOUNT_REVIEW","CURRENCY_REVIEW").contains(VocIntake.string(b,"item_id")),"지원되는 원래 검토 항목·버전 필요");
             JsonObject creators=VocIntake.object(b.get("creator_reviewers"));VocIntake.require(!creators.isEmpty() && creators.size()<=20,"고정 공급자 CreatedBy 매핑 필요");for(String key:creators.keySet()) {id(key,"005");VocIntake.string(creators,key);}
         }
         configDigest=digest(config);root=scratchPath(registry);for(JsonElement raw:bindings) {Path flow=Path.of(VocIntake.string(raw.getAsJsonObject(),"workflow_directory")).toAbsolutePath().normalize();VocIntake.require(!root.startsWith(flow) && !flow.startsWith(root),"수신 장부와 기존 workflow 소유 경계 분리 필요");}
@@ -53,7 +58,7 @@ public final class VocInboxRunner {
         noLinks(flow);try(var paths=Files.walk(flow)) {
             var entries=paths.iterator();int count=0;while(entries.hasNext()) {VocIntake.require(++count<=10000,"B workflow 경로 검사 한도");noLinks(entries.next());}
         }
-        JsonObject original=read(flow.resolve("human-request.json"));noLinks(Path.of(VocIntake.string(original,"evidence_record")));
+        JsonObject s=VocWorkflow.load(flow);if(ScreenReview.connected(flow)) {JsonObject original=read(flow.resolve("human-request.json"));noLinks(Path.of(VocIntake.string(original,"evidence_record")));}else VocWorkflow.reviewRequest(flow,s);
     }
     JsonArray bindings() throws Exception {
         JsonArray values=config.getAsJsonArray("bindings").deepCopy();Path file=root.resolve("received-case-binding.json");
@@ -82,11 +87,11 @@ public final class VocInboxRunner {
         Path flow=scratchPath(Path.of(VocIntake.string(b,"workflow_directory")));guardWorkflow(flow);JsonObject state=VocWorkflow.load(flow);
         // 로컬 저장소/정책 검사 장애는 bad event로 바꾸지 않는다.
         VocIntake.require(VocWorkflow.digest(flow.resolve("input.json")).equals(VocIntake.string(state,"input_digest")) && VocWorkflow.digest(flow.resolve("config.json")).equals(VocIntake.string(state,"config_digest")),"현재 workflow 입력/설정 지문 불일치");
-        JsonObject request=ScreenReview.request(flow,state);for(String key:List.of("workflow_id","inquiry_id","work_id","request_id")) VocIntake.require(request.get(key).equals(b.get(key)),"신뢰 연결과 현재 요청 불일치: "+key);
+        JsonObject request=VocWorkflow.reviewRequest(flow,state);VocIntake.require(state.get("workflow_id").equals(b.get("workflow_id")),"신뢰 연결과 현재 workflow 불일치");for(String key:List.of("inquiry_id","work_id","request_id")) VocIntake.require(request.get(key).equals(b.get(key)),"신뢰 연결과 현재 요청 불일치: "+key);ReviewLedger.findItem(request,VocIntake.string(b,"item_id"));
         VocIntake.require(WorkLedger.integer(request,"version")==WorkLedger.integer(b,"request_version"),"신뢰 연결의 요청 버전 변경. 자동 이관 금지");
-        String actor=VocIntake.string(b.getAsJsonObject("creator_reviewers"),VocIntake.string(event,"created_by_id"));JsonObject policy=ScreenReview.policy(flow,state,"READ_SCREEN_REVIEW");
+        String actor=VocIntake.string(b.getAsJsonObject("creator_reviewers"),VocIntake.string(event,"created_by_id"));VocWorkflow.reviewPolicy(flow,state);
         // 정책의 구조·scope는 위에서 검증 완료. 현재 검토자 권한 거부와 검사 자체 장애를 구분한다.
-        try {ScreenReview.reviewer(policy,request,actor,type.equals("ACCEPT_REVIEW")?"ACCEPT_REVIEW":"RESPOND_REVIEW");if(type.equals("REPLY")) ScreenReview.validateReply(request,actor,VocIntake.object(event.get("reply")));}
+        try {VocWorkflow.validateReviewActor(flow,state,request,actor,type.equals("ACCEPT_REVIEW")?"ACCEPT_REVIEW":"RESPOND_REVIEW",type.equals("REPLY")?VocIntake.object(event.get("reply")):null);}
         catch(IllegalArgumentException refused) {throw new EventRejected("현재 검토 권한/응답 거부: "+refused.getMessage());}
         return new Bound(flow,b,state,request,actor);
     }
@@ -155,8 +160,8 @@ public final class VocInboxRunner {
             JsonObject completed;
             try {
                 JsonObject receipt=switch(VocIntake.string(event,"type")) {
-                    case "REPLY" -> ScreenReview.handle(bound.flow(),bound.actor(),event.getAsJsonObject("reply"));
-                    case "ACCEPT_REVIEW" -> ScreenReview.accept(bound.flow(),bound.actor());
+                    case "REPLY" -> VocWorkflow.handleReview(bound.flow(),bound.actor(),event.getAsJsonObject("reply"),Path.of(System.getProperty("voc.tool.home","tools/voc-intake")).toAbsolutePath(),reviewTransport);
+                    case "ACCEPT_REVIEW" -> VocWorkflow.acceptReview(bound.flow(),bound.actor());
                     case "INQUIRY_REFERENCE" -> VocWorkflow.show(bound.flow());
                     default -> throw new IllegalStateException("검사된 이벤트 종류 변경");
                 };completed=result("APPLIED");completed.add("receipt",receipt);
@@ -191,7 +196,7 @@ public final class VocInboxRunner {
     }
     public static void main(String[] args) {System.exit(cli(args,System.out,System.err));}
     static int cli(String[] args,java.io.PrintStream out,java.io.PrintStream err) {
-        if(args.length==1 && args[0].equals("--help")) {out.println("합성 파일 수신만 지원. 실제 Salesforce 수신·인증 아님.\nrun --config 설정.json --registry 새장부 --inbox 합성.jsonl --max-events 20 --max-runtime-ms 60000 --interval-ms 1000 --deadline 2026-11-21T19:00:00+09:00 --stop-file STOP\n모든 실행 경로는 현재 HERMES_HOME/cache/scratch 하위. 기존 workflow만 연결하며 start/resume/모델/org 호출 없음.");return 0;}
+        if(args.length==1 && args[0].equals("--help")) {out.println("합성 파일 수신만 지원. 실제 Salesforce 수신·인증 아님.\nrun --config 설정.json --registry 새장부 --inbox 합성.jsonl --max-events 20 --max-runtime-ms 60000 --interval-ms 1000 --deadline <승인된-유한-시각> --stop-file STOP\n모든 실행 경로는 현재 HERMES_HOME/cache/scratch 하위. 기존 요청 종류에 따라 ScreenReview 또는 HumanReview를 재사용합니다. 금액/통화 완료보고의 필수조건 검증 통과 후에는 기존 읽기전용 조사 AI가 호출될 수 있습니다. 기본 transport는 실제 Hermes이며 시험은 명시 합성 transport를 주입합니다. 새 문의 start/주문 POST/고객발송/종결은 응답 처리에서 실행하지 않습니다.");return 0;}
         try {VocIntake.require(args.length>0 && args[0].equals("run"),"run 명령 필요");Set<String> allowed=Set.of("--config","--registry","--inbox","--max-events","--max-runtime-ms","--interval-ms","--deadline","--stop-file");Map<String,String> options=new HashMap<>();for(int i=1;i<args.length;i+=2) {VocIntake.require(i+1<args.length && allowed.contains(args[i]) && !options.containsKey(args[i]),"옵션 누락/중복/미지원");options.put(args[i],args[i+1]);}VocIntake.require(options.keySet().equals(allowed),"유한 운전의 모든 옵션 필요");VocInboxRunner runner=new VocInboxRunner(Path.of(options.get("--registry")),read(scratchPath(Path.of(options.get("--config")))));JsonObject report=runner.run(Path.of(options.get("--inbox")),Integer.parseInt(options.get("--max-events")),Long.parseLong(options.get("--max-runtime-ms")),Long.parseLong(options.get("--interval-ms")),Instant.parse(options.get("--deadline")),Path.of(options.get("--stop-file")));out.println(VocIntake.JSON.toJson(report));return VocIntake.string(report,"status").startsWith("HELD")?2:0;
         }catch(Exception failure) {err.println("합성 inbox 중단: "+failure.getClass().getSimpleName()+": "+failure.getMessage());return 1;}
     }

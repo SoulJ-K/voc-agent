@@ -26,6 +26,7 @@ public final class WorkLifecycle {
             }
             JsonObject event=new JsonObject();event.addProperty("event_id","EVENT-"+UUID.randomUUID());event.addProperty("type",type);
             event.addProperty("at",Instant.now().toString());event.addProperty("work_id",workId);event.addProperty("run_id",runId);event.add("data",data.deepCopy());
+            if(type.equals("HUMAN_REPLY_RECEIVED")) event.addProperty("review_projection_version",2);
             if(WorkLedger.integer(record,"schema_version")==1) {record.addProperty("schema_version",2);record.add("progress_events",new JsonArray());}
             apply(record,event);record.getAsJsonArray("progress_events").add(event);
             record.addProperty("revision",WorkLedger.integer(record,"revision")+1);record.add("updated_at",event.get("at").deepCopy());
@@ -33,19 +34,25 @@ public final class WorkLifecycle {
         }
     }
     static void persist(Path target,JsonObject record) throws Exception {
-        byte[] bytes=(VocIntake.JSON.toJson(record)+"\n").getBytes(StandardCharsets.UTF_8);VocIntake.require(bytes.length<=131072,"업무 기록 한도 초과");
         Path pending=target.getParent().resolve(".pending-"+UUID.randomUUID()+".json");
-        try(FileChannel writer=FileChannel.open(pending,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE)) {
-            ByteBuffer buffer=ByteBuffer.wrap(bytes);while(buffer.hasRemaining()) writer.write(buffer);writer.force(true);
-        }
+        writeNewRecord(pending,record);
         Files.move(pending,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+    }
+    static void writeNewRecord(Path target,JsonObject record) throws Exception {
+        byte[] bytes=(VocIntake.JSON.toJson(record)+"\n").getBytes(StandardCharsets.UTF_8);
+        VocIntake.require(bytes.length<=131072,"업무 기록 한도 초과");
+        try(FileChannel writer=FileChannel.open(target,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE)) {
+            ByteBuffer buffer=ByteBuffer.wrap(bytes);
+            while(buffer.hasRemaining()) writer.write(buffer);
+            writer.force(true);
+        }
     }
     static JsonObject selected(JsonObject record,String workId) {
         for(JsonElement w:VocIntake.array(record,"works")) if(VocIntake.string(w.getAsJsonObject(),"work_id").equals(workId)) return w.getAsJsonObject();
         throw new IllegalArgumentException("연결된 담당 업무가 아님");
     }
     static void apply(JsonObject record,JsonObject event) {
-        VocIntake.fields(event,"event_id","type","at","work_id","run_id","data");VocIntake.string(event,"event_id");VocIntake.string(event,"run_id");Instant.parse(VocIntake.string(event,"at"));
+        VocIntake.fields(event,event.has("review_projection_version")?new String[]{"event_id","type","at","work_id","run_id","data","review_projection_version"}:new String[]{"event_id","type","at","work_id","run_id","data"});if(event.has("review_projection_version")) ReviewLedger.replyProjection(event);VocIntake.string(event,"event_id");VocIntake.string(event,"run_id");Instant.parse(VocIntake.string(event,"at"));
         JsonObject work=selected(record,VocIntake.string(event,"work_id")),data=VocIntake.object(event.get("data"));
         String type=VocIntake.string(event,"type");
         if(type.equals("RESUME_AFTER_REVIEW")) {ReviewLedger.apply(record,event);return;}

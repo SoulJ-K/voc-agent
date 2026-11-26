@@ -26,8 +26,8 @@ public final class InquirySummary {
         };
     }
     static boolean permitted(Path root,JsonObject s,JsonObject r,String actor,String permission) {
-        if(actor==null || r==null || !ScreenReview.connected(root)) return false;
-        try {ScreenReview.reviewer(ScreenReview.policy(root,s,"READ_SCREEN_REVIEW"),r,actor,permission);return true;}catch(IllegalArgumentException denied) {return false;}catch(Exception failure) {return false;}
+        if(actor==null || r==null) return false;
+        try {VocWorkflow.validateReviewActor(root,s,r,actor,permission,null);return true;}catch(Exception denied) {return false;}
     }
     static String html(JsonObject view,boolean live,String nonce,Path tool) throws Exception {
         VocIntake.require(nonce.matches("[A-Za-z0-9_-]+"),"화면 nonce 형식 오류");Path ui=tool.resolve("ui");
@@ -107,11 +107,15 @@ public final class InquirySummary {
         if(summary.has("last_verified_facts")) {JsonObject facts=summary.getAsJsonObject("last_verified_facts");for(String key:List.of("accepted","visible","payment_status","observed_at")) facts.add(key,receipt.get(key).deepCopy());}
         view.add("inquiry",inquiry);view.add("summary",summary);view.add("evidence",evidence);view.addProperty("headline",headline(summary));view.addProperty("observation_notice","마지막 조회 당시의 저장된 기록입니다. 이 화면을 열어 외부 상태를 새로 조회한 것은 아닙니다.");
         JsonArray timeline=new JsonArray();for(JsonElement raw:state.getAsJsonArray("events")) {JsonObject e=raw.getAsJsonObject();String stage=VocIntake.string(e,"stage");if(LABELS.containsKey(stage)) {JsonObject row=new JsonObject();row.addProperty("label",LABELS.get(stage));row.add("at",e.get("at").deepCopy());row.addProperty("stage",stage);timeline.add(row);}}view.add("timeline",timeline);
-        JsonObject request=summary.has("human_request")?summary.getAsJsonObject("human_request"):null,actions=new JsonObject();boolean waiting=VocIntake.string(summary,"status").equals("WAITING_HUMAN") && !NextAction.bool(summary,"stop_requested");
+        JsonObject request=ScreenReview.connected(root) || state.has("review_request")?VocWorkflow.reviewRequest(root,state):null,actions=new JsonObject();boolean waiting=VocIntake.string(summary,"status").equals("WAITING_HUMAN") && !NextAction.bool(summary,"stop_requested");
+        if(request!=null) {VocWorkflow.reviewPolicy(root,state);if(Set.of("WITHDRAWN","RESUMED").contains(text(request,"status","")))waiting=false;}
         boolean accepted=request!=null && text(request,"acceptance_status","").equals("ACCEPTED"),mine=accepted && reviewer!=null && text(request,"accepted_by","").equals(reviewer);
         actions.addProperty("accept",waiting && !accepted && permitted(root,state,request,reviewer,"ACCEPT_REVIEW"));actions.addProperty("question",waiting && permitted(root,state,request,reviewer,"RESPOND_REVIEW"));actions.addProperty("report",waiting && mine && permitted(root,state,request,reviewer,"RESPOND_REVIEW"));view.add("actions",actions);
+        boolean heldNotes=request!=null && !ScreenReview.connected(root) && text(summary,"status","").equals("HELD") && text(summary,"next_action","").equals("CHECK_HELD_HUMAN_REVIEW_EVIDENCE_NO_RETRY") && !NextAction.bool(summary,"stop_requested") && !Set.of("WITHDRAWN","RESUMED").contains(text(request,"status",""));
+        boolean respond=(waiting || heldNotes) && permitted(root,state,request,reviewer,"RESPOND_REVIEW");actions.addProperty("question",respond);actions.addProperty("judgement",respond && mine);actions.addProperty("investigate",respond && mine);
         view.addProperty("reviewer",reviewer==null?"읽기 전용":reviewer);view.addProperty("view_revision",ReviewLedger.hash(state.toString()+summary.toString()));
         if(ScreenReview.connected(root)) for(JsonElement raw:read(ScreenReview.journal(root)).getAsJsonArray("events")) {JsonObject e=raw.getAsJsonObject();if(VocIntake.string(e,"type").equals("REPLY_RECEIVED")) {JsonObject data=e.getAsJsonObject("data");if(VocIntake.string(data.getAsJsonObject("reply").getAsJsonArray("items").get(0).getAsJsonObject(),"kind").equals("QUESTION")) {Path p=ScreenReview.evidence(root,VocIntake.string(data,"evidence_directory")).resolve("explanation.json");if(Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)) view.add("explanation",read(p));}}}
+        if(summary.has("review_request"))for(JsonElement raw:summary.getAsJsonObject("review_request").getAsJsonArray("replies")){JsonArray answers=raw.getAsJsonObject().getAsJsonArray("explanations");if(answers!=null && !answers.isEmpty()){JsonObject answer=new JsonObject();List<String> texts=new ArrayList<>();for(JsonElement item:answers)texts.add(VocIntake.string(item.getAsJsonObject(),"explanation"));answer.addProperty("explanation",String.join("\n",texts));view.add("explanation",answer);}}
         VocIntake.require(before.equals(VocWorkflow.digest(root.resolve("state.json"))),"읽는 중 문의 진행 변경: 저장된 기록을 다시 읽어 주세요.");return view;
     }
 }
