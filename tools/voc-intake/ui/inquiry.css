@@ -7,3 +7,30 @@ main{max-width:940px;padding:24px 30px 32px}.app-bar{min-height:0;padding:15px m
 @media(max-width:375px){main{padding-left:14px;padding-right:14px}.card{padding:16px}.page-intro{gap:10px}.environment{max-width:120px;text-align:right}}
 /* Host-provided workspace navigation only; existing C-shaped detail layout is unchanged. */
 .workspace-nav{max-width:1280px;margin:0 auto;padding:8px 30px;display:flex;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line)}.workspace-nav a{display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border-radius:8px;color:var(--ink);font-weight:650;text-decoration:none}.workspace-nav a:hover,.workspace-nav a[aria-current=page]{background:var(--blue-soft);color:var(--blue)}@media(max-width:600px){.workspace-nav{padding:8px 18px;gap:6px}.workspace-nav a{padding:8px 10px}}
+
+/* Keep investigation history reachable without competing with the current handoff. */
+.inquiry-detail main { max-width: 850px; }
+.case-heading { padding-block: 12px 8px; }
+.case-heading .page-intro { margin: 0; }
+.case-heading h1 { margin: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.case-heading #target { margin: 6px 0 0; }
+.inquiry-detail .source { margin: 6px 0 20px; background: white; border: 1px solid var(--line); border-left: 3px solid #73859e; }
+.case-findings { margin: 0 0 20px; padding: 0 4px; }
+.case-findings .status-panel { margin: 0 0 8px; }
+.case-findings .status-panel h2 { font-size: 19px; line-height: 1.5; }
+.case-findings .narrative p { margin: 2px 0; font-size: 15px; line-height: 1.6; }
+.case-findings .evidence-link { font-size: 14px; margin-inline-start: 2px; }
+.case-findings .narrative p:has(> span:empty):has(> button[hidden]) { display: none; }
+.case-findings details { background: white; padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; }
+#review-panel:not([open]) { display: none; }
+.inquiry-detail .action-card { border: 1px solid #acc1dc; border-left: 4px solid var(--blue); }
+.action-card #action-heading { color: var(--blue); }
+.inquiry-detail #needed-title { font-size: 20px; line-height: 1.45; }
+.inquiry-detail .action-card p:empty, .case-findings p:empty { display: none; }
+.inquiry-detail .history { margin-top: 18px; padding: 4px 0; border-top: 1px solid var(--line); }
+.inquiry-detail .history > summary { font-weight: 650; color: var(--ink); }
+@media (max-width: 600px) {
+  .case-heading { padding-top: 4px; }
+  .case-heading h1 { font-size: 23px; }
+  .case-findings { padding: 0; }
+}

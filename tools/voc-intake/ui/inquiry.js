@@ -17,17 +17,157 @@ const reviewRequest = data => data?.summary.human_request || data?.summary.revie
 const itemLabel = id => ({AMOUNT_REVIEW:"금액",CURRENCY_REVIEW:"통화",FILTER_REVIEW:"화면 조회 조건"}[id] || id);
 const itemState = state => ({VERIFIED:"현재 검증에서 일치 확인",UNVERIFIED:"현재 검증에서 미확인·불일치",VERIFICATION_PENDING:"보고 수신·검증 대기",REPORTED_PENDING_VERIFICATION:"보고 수신·검증 대기",NEEDS_MORE_INVESTIGATION:"추가조사 필요",JUDGEMENT_RECORDED_NOT_VERIFIED:"판단 메모·검증 아님",OPEN:"검토 필요"}[state] || state || "미확인");
 const confirmed = data => data.summary.status === "READY_FOR_CLOSEOUT" && !data.summary.stop_requested && data.summary.last_verified_facts?.accepted === true && data.summary.last_verified_facts?.visible === true;
+// A receipt check and a later payment review inspect the shop through different sources.
+function merchantEvidence(data) {
+  const receipt=data.evidence?.receipt || {};
+  if(typeof receipt.accepted === "boolean") {
+    return {...receipt,source:"점포 접수 기록",context:"조회 당시"};
+  }
+  const request=data.summary.review_request, proof=request?.latest_verification;
+  const target=data.inquiry.target;
+  if(!proof || !request.request_id || request.work_id!==data.inquiry.work_id || request.inquiry_id!==data.inquiry.inquiry_id ||
+      proof.request_id!==request.request_id || proof.version!==request.version ||
+      !target?.order_id || !target.store_id || !proof.source_fingerprint) return {};
+  const records=proof.observations?.observations?.filter(row=>row.tool==="get_merchant_status") || [];
+  if(records.length!==1) return {};
+  const {arguments:args,response}=records[0], result=response?.data;
+  if(response?.status!=="FOUND" || response.source!=="MERCHANT_SOURCE" ||
+      response.source_version!==proof.source_fingerprint || !Number.isFinite(Date.parse(response.observed_at)) ||
+      args?.order_id!==target.order_id || args?.store_id!==target.store_id ||
+      result?.order_id!==target.order_id || result?.store_id!==target.store_id ||
+      typeof result.accepted!=="boolean" || typeof result.visible!=="boolean") return {};
+  return {...result,observed_at:response.observed_at,source:"결제 검토 중 조회한 점포 기록",context:"결제 검토 당시"};
+}
+function evidenceControl(name,label,available) {
+  const link=$(name+"-link"),panel=$(name+"-panel");
+  link.textContent=label;
+  set(name+"-panel-label",label);
+  link.hidden=!available;
+  panel.hidden=!available;
+  if(!available) panel.open=false;
+  link.setAttribute("aria-expanded",String(panel.open));
+}
+function nonPaymentHandoff(view, ready, filterWaiting) {
+  const s = view.summary;
+  const request = s.human_request;
+  const intake = roles[s.inquiry_responsible_role] || s.inquiry_responsible_role || "문의 담당 미확인";
+  const work = roles[s.work_responsible_role] || s.work_responsible_role || roles[request?.followup_owner] || intake;
+  const screen = roles[request?.requested_role] || work;
+  const handoff = (headline, title, why, task) => ({headline, title, why, task});
+  const attempted = s.status === "RESULT_UNKNOWN" || s.next_action === "READ_EXTERNAL_STATUS_ONLY_NO_RESEND";
+  if (s.stop_requested || s.status === "STOPPED") {
+    return handoff("자동 처리 중지", work + " · 중지 전 처리 내역 확인",
+      attempted ? "주문 전송을 시도한 기록이 있습니다." : "이 문의의 자동 처리가 중지됐습니다.",
+      attempted ? "주문을 다시 보내지 말고, 기존 전송 기록과 점포의 접수 결과를 대조해 주세요." : "처리 이력에서 마지막으로 끝난 단계와 남은 일을 확인해 주세요.");
+  }
+  if (attempted) {
+    return handoff("주문 전송 후 접수 결과 미확인", work + " · 점포 접수 여부 확인",
+      "앞선 전송이 점포에 반영됐는지 확인이 필요합니다.",
+      "주문을 다시 보내지 말고, 기존 전송 기록과 점포의 접수 결과를 대조해 주세요.");
+  }
+  if (ready) {
+    return handoff("점포 주문 목록에서 표시 확인", intake + " · 고객 안내와 문의 마무리",
+      "마지막 조회에서 점포가 주문을 접수했고 목록에도 표시된 것을 확인했습니다.",
+      "기존 문의에서 고객 안내와 처리 결과를 확인한 뒤 종료 여부를 결정해 주세요.");
+  }
+  if (s.status === "READY_FOR_CLOSEOUT") {
+    return handoff("주문 표시 확인 기록 부족", work + " · 표시 결과 확인",
+      "점포 접수와 화면 표시를 모두 확인할 기록이 부족합니다.", "점포 주문 기록과 목록을 확인한 뒤 문의 담당자에게 알려 주세요.");
+  }
+  if (filterWaiting) {
+    if (request.verification_status === "PENDING") {
+      return handoff("수정 보고 후 확인 대기", screen + " · 목록 조회 결과 확인",
+        "수정 보고는 받았지만 점포 목록을 다시 확인하지 못했습니다.", "같은 주문의 조회 결과와 확인 시각을 확인해 주세요.");
+    }
+    if (request.verification_status === "UNVERIFIED") {
+      return handoff("수정 보고 후 주문 표시 재확인 필요", screen + " · 주문 표시 재확인",
+        "수정 보고를 받은 뒤에도 해당 주문의 표시를 확인하지 못했습니다.", "해당 점포의 주문 목록과 조회 조건을 대조해 주세요.");
+    }
+    if (request.verification_status === "NEEDS_MORE_INVESTIGATION") {
+      return handoff("점포 화면 추가 조사 요청", screen + " · 조회 조건 추가 조사",
+        "검토자가 주문이 보이지 않는 이유를 더 살펴봐 달라고 요청했습니다.", "같은 점포와 조회 시각의 목록에서 어떤 조건이 주문을 제외하는지 확인해 주세요.");
+    }
+    const settings = view.evidence?.settings;
+    const excluded = settings?.excluded === true && settings.order_status;
+    const statusLabel = settings?.order_status === "PAID" ? "결제 완료" : settings?.order_status;
+    return handoff("점포의 주문 목록 조건 검토", screen + " · 목록 조건 확인",
+      excluded ? `확인 당시 목록에서 ‘${statusLabel}’ 상태의 주문을 제외하고 있었습니다.` : "이 주문에 적용된 목록 조건을 검토할 차례입니다.",
+      "이 상태의 주문도 보여야 하는지 확인해 주세요.");
+  }
+  if (s.status === "RUNNING") {
+    return handoff("자동 처리 진행 중", "자동 처리 결과 대기", "처리 중인 문의입니다.", "진행 상황은 기록을 다시 읽어 확인할 수 있습니다.");
+  }
+  switch (s.next_action) {
+    case "WAIT_FOR_DISPLAY_PROCESSING":
+      return handoff("점포 목록 반영 대기", work + " · 점포 목록 반영 결과 확인",
+        "이 주문의 화면 반영 작업이 대기 중입니다.", "반영 작업이 끝나면 점포 목록에 주문이 보이는지 확인해 주세요.");
+    case "REQUEST_EXECUTION_AUTHORITY_REVIEW":
+      return handoff("주문 재전송 권한 확인 필요", work + " · 재전송 권한 확인",
+        "자동 처리 계정에 이 주문을 다시 보낼 권한이 없습니다.", "권한 관리자에게 이 주문과 점포의 재전송 허용 여부를 확인해 주세요.");
+    case "REQUEST_AUTHORIZED_DISPLAY_REPAIR":
+      return handoff("점포 목록 반영 실패", work + " · 화면 복구 요청",
+        "화면 반영 작업에서 오류가 확인됐습니다.", "화면 관리 담당자에게 해당 주문의 반영 오류를 전달하고 복구 뒤 표시 여부를 확인해 주세요.");
+    case "REQUEST_DISPLAY_EVIDENCE":
+    case "REQUEST_FRESH_DISPLAY_EVIDENCE":
+      return handoff("점포 목록의 조회 기록 필요", work + " · 화면 조회 기록 확인",
+        "현재 기록만으로는 주문이 목록에 보이지 않는 이유를 알 수 없습니다.", "같은 주문과 점포의 조회 시각, 조회 조건, 화면 반영 기록을 대조해 주세요.");
+    case "ADDITIONAL_INVESTIGATION":
+      return handoff("주문 기록 추가 확인 필요", work + " · 거래 기록 다시 확인",
+        "조회한 주문·결제·점포 기록만으로는 처리 방법을 정할 수 없었습니다.", "같은 주문의 최근 기록을 다시 대조해 주세요.");
+    case "REQUEST_HUMAN_REVIEW":
+      return handoff("주문 처리 전 담당자 확인 필요", work + " · 처리 조건 확인",
+        "현재 주문은 자동으로 처리할 수 없습니다.", "원문의 주문·점포와 실제 주문·결제 기록을 대조해 처리할 수 있는 상태인지 확인해 주세요.");
+    case "REQUEST_EVIDENCE_RECONCILIATION":
+      return handoff("점포 화면 기록 불일치", work + " · 목록 기록 대조",
+        "화면 반영 기록과 조회 결과가 서로 일치하지 않습니다.", "같은 주문과 점포의 반영 이력, 목록 조건, 표시 당시 결과를 함께 확인해 주세요.");
+    case "REASSESS_CURRENT_ORIGINS_NO_RESEND":
+      return handoff("주문과 결제 상태 재확인 필요", work + " · 주문·결제 기록 확인",
+        "점포 화면을 확인하기 전에 거래 상태를 다시 확인해야 합니다.", "같은 주문의 결제 상태와 점포 접수 기록을 대조해 주세요.");
+    case "VERIFY_RESOLUTION":
+      return handoff("주문 표시 확인 필요", work + " · 점포 목록 재확인",
+        "목록에 주문이 포함된 조회 기록이 있습니다.", "해당 점포에서 원래 문의한 주문이 보이는지 확인해 주세요.");
+  }
+  return handoff(s.status === "HELD" ? "자동 처리 보류" : "담당자 확인 필요",
+    work + " · 남은 처리 확인", "자동 처리만으로는 다음 단계를 확정하지 못했습니다.", "처리 이력에서 마지막으로 확인한 결과와 남은 항목을 확인해 주세요.");
+}
+function paymentHandoff(s, r) {
+  const items=r.items || [];
+  const verified=items.filter(item=>item.state==="VERIFIED");
+  const remaining=items.filter(item=>item.state!=="VERIFIED" && item.required!==false);
+  const names=rows=>rows.map(item=>itemLabel(item.item_id)).join("·");
+  const owner=roles[s.work_responsible_role] || "담당 미지정";
+  if (r.status==="RESUMED" || s.status==="HELD") {
+    const checked=verified.length ? names(verified)+" 확인 완료" : "결제 검토 결과 확인 필요";
+    const recorded=r.status==="RESUMED" && s.status==="HELD" && !remaining.length &&
+      s.read_only_followup_status==="NEXT_ACTION_RECORDED_NO_EXECUTION";
+    const next=recorded && ({
+      CHECK_RESEND_SAFETY:["재전송 전 확인","결제 확인은 끝났고 주문은 아직 재전송하지 않았습니다.","점포의 최근 접수 내역과 전송 이력을 대조해, 같은 주문이 중복 접수될 위험이 없는지 확인해 주세요."],
+      INVESTIGATE_VISIBILITY:["주문 목록 확인","점포에는 주문이 접수됐지만 목록에서 보이지 않습니다.","점포의 주문 목록에서 이 주문이 조회 조건에 걸리는지 확인해 주세요."],
+      VERIFY_RESOLUTION:["표시 문제 확인","후속 조사에서 주문 접수와 목록 표시를 확인했습니다.","처음 문의한 점포와 주문이 맞는지 대조하고 고객에게 안내할 내용을 확인해 주세요."]
+    })[s.next_action];
+    if(next) return {headline:checked,title:owner+" · "+next[0],why:next[1],task:next[2]};
+    return {headline:checked,title:owner+" · 후속 조사 기록 확인",why:"다음 조치를 확정할 근거가 더 필요합니다.",task:"처리 이력에서 마지막 조사 결과와 멈춘 이유를 확인해 주세요."};
+  }
+  const role=roles[r.requested_role] || "결제 검토 담당";
+  const pending=names(remaining) || "검토 항목";
+  return {headline:verified.length ? names(verified)+" 확인 완료 · "+pending+" 확인 대기" : "주문과 결제 정보 대조 필요",
+    title:role+" · "+pending+" 확인",
+    why:verified.length ? names(verified)+" 확인은 끝났습니다." : "주문 기록과 결제 기록에 차이가 있습니다.",
+    task:"두 기록의 "+pending+" 값을 대조하고 확인한 항목만 보고해 주세요."};
+}
 function render() {
   if(!view) return;
   const s = view.summary, i = view.inquiry, r = reviewRequest(view), f = s.last_verified_facts;
+  const merchant=merchantEvidence(view);
   const payment=Boolean(s.review_request);
   const ready = confirmed(view);
   set("subject",i.subject); set("target",`주문 ${i.target.order_id} · 점포 ${i.target.store_id}`);
   const filterWaiting = s.status === "WAITING_HUMAN" && r?.needed_action === "REQUEST_SCREEN_FILTER_REVIEW" && !s.stop_requested;
-  const title = ready ? "표시 확인 · 마무리 확인 필요" : s.stop_requested ? "자동 진행 중지" : filterWaiting ? (r.verification_status === "PENDING" ? "보고 검증 보류" : r.verification_status === "UNVERIFIED" ? "주문 표시 재확인 필요" : "조회 조건 검토 필요") : view.headline;
-  set("headline",title); set("status-tag",s.stop_requested ? "자동 진행 중지" : ready ? "최초 증상 확인" : "현재 처리 상태");
-  $("status-panel").className = "status-panel" + (ready ? " verified" : s.status === "RUNNING" ? " neutral" : "");
-  set("status-caption",ready ? "주문 표시를 확인했습니다. 고객 안내·시스템 반영·문의 종결은 별도입니다." : s.status === "RESULT_UNKNOWN" ? "실패로 단정하거나 다시 보내지 않습니다. 실제 접수 상태 확인이 필요합니다." : "아래에서 지금 필요한 일과 이미 처리된 범위를 확인하세요.");
+  const handoff=payment && !s.stop_requested && s.status!=="STOPPED" ? paymentHandoff(s,r) : nonPaymentHandoff(view,ready,filterWaiting);
+  const title=handoff.headline;
+  set("headline",title);set("status-tag","처리 현황");
+  $("status-panel").className="status-panel"+(ready ? " verified" : " neutral");
+  set("status-caption","");
   set("notice",view.observation_notice + (f ? " 마지막 거래 관측: " + fmt(f.observed_at) : ""));
   set("description",i.description);
   $("identifiers").replaceChildren();
@@ -41,32 +181,36 @@ function render() {
     li.className=human?"human":"";label.className="step-label";label.textContent=step.label;actor.className="step-actor";actor.textContent=human?"사람 응답":"프로그램";time.dateTime=step.at;time.textContent=fmt(step.at);li.append(label,actor,time);$("timeline").append(li);
   }
   if (!view.timeline.length) {const li=document.createElement("li");li.textContent="아직 완료로 확인된 단계가 없습니다.";$("timeline").append(li);}
-  set("needed-title",ready ? "문의 마무리 기준을 확인해 주세요" : s.stop_requested ? "중지 사유와 남은 책임을 확인해 주세요" : r ? (r.verification_status === "PENDING" ? "수정 보고는 받았지만 검증이 보류됐습니다" : r.verification_status === "UNVERIFIED" ? "보고 이후에도 표시를 확인하지 못했습니다" : "화면 검토 담당자의 확인이 필요합니다") : s.status === "RUNNING" ? "현재 진행 상태를 확인할 수 있습니다" : "저장된 근거를 확인해 주세요");
-  if(filterWaiting && view.evidence?.settings?.excluded === true && view.evidence.settings.order_status != null && !["PENDING","UNVERIFIED"].includes(r.verification_status)) set("needed-title",`${view.evidence.settings.order_status}를 제외한 조건이 의도된 것인지 검토해 주세요.`);
-  set("needed-why",ready ? "합성 조회에서 주문 포함을 확인했습니다. 이 결과만으로 전체 문의가 종결되지는 않습니다." : s.stop_requested ? "새 검토 동작을 제공하지 않습니다. 이미 한 조치가 취소됐다는 뜻은 아닙니다." : r ? r.explanation : s.review_request ? "주문·결제 충돌 검토가 연결돼 있습니다. 이 화면의 필터 검토 버튼으로 대신 처리하지 않습니다." : (s.error || "확인된 기록만 보여줍니다. 모르는 단계를 완료로 채우지 않습니다."));
-  set("needed-task",ready ? "고객 안내, 문의시스템 반영, 외부 잔여작업과 종료 조건을 별도로 확인해야 합니다." : r ? (r.hold_reason || "해당 주문·점포의 필터를 검토한 뒤 결과를 보고해 주세요. 프로그램이 실제 조회로 다시 확인합니다.") : "이 화면은 고객 발송이나 문의 종결을 실행하지 않습니다.");
-  if(payment && !s.stop_requested){set("needed-title",r.status === "PARTIALLY_VERIFIED" ? "금액·통화의 남은 필수조건을 확인해 주세요" : r.status === "RESUMED" ? "금액·통화 검토가 재개 상태입니다 · 후속 결과 확인 필요" : "금액·통화 원본 충돌 검토가 필요합니다");set("needed-why",r.needed_action);set("needed-task",r.status === "RESUMED" ? "다음 행동의 현재 권한과 근거를 확인하세요. 주문 재송신·고객 발송·문의 종결은 실행하지 않았습니다." : "필요한 항목만 선택해 질문·판단·추가조사·처리 결과를 남기세요. 필수조건이 모두 검증돼야 읽기전용 조사·판단을 이어가며, 금전 조치나 주문 재송신은 하지 않습니다.");}
-  set("held",f?.accepted === true ? "이미 접수된 주문입니다. 이 화면에서 주문을 다시 보내지 않습니다." : f?.accepted === false ? "마지막 검증 관측에서 미접수입니다. 이 화면에서 주문을 다시 보내지 않습니다." : "접수 여부는 미확인입니다. 미접수로 단정하거나 주문을 다시 보내지 않습니다.");
+  set("needed-title",handoff.title);
+  set("needed-why",handoff.why);
+  set("needed-task",handoff.task);
+  set("held",merchant.accepted===true ? "점포에 접수된 주문입니다." : merchant.accepted===false ? "마지막 점포 조회에서 주문이 접수되지 않았습니다." : "점포 접수 여부는 확인되지 않았습니다.");
   set("reviewer",`실행 신원: ${view.reviewer}` + (r && r.accepted_by ? ` · 검토 인수: ${r.accepted_by}` : ""));
   $("accept-button").hidden = !(LIVE && view.actions.accept);
   $("question-button").hidden = !(LIVE && view.actions.question);
   $("report-button").hidden = !(LIVE && view.actions.report);
   $("judgement-button").hidden = !(LIVE && view.actions.judgement);
   $("investigate-button").hidden = !(LIVE && view.actions.investigate);
-  set("read-only-note",!LIVE ? "저장된 기록의 읽기 전용 화면입니다. 검토 동작은 로컬 연결 화면에서만 사용할 수 있습니다." : view.reviewer === "읽기 전용" ? "읽기 전용으로 실행했습니다. 검토 동작은 제공하지 않습니다." : ready ? "불필요한 확인 클릭이나 추가 인수를 요구하지 않습니다." : !(view.actions.accept || view.actions.question || view.actions.report) ? "현재 상태·권한에서 사용할 수 있는 검토 동작이 없습니다." : "질문은 승인이나 인수가 아닙니다. 결과 보고는 실제 처리 완료의 주장이며 검증이 뒤따릅니다.");
+  set("read-only-note",!LIVE ? "저장된 기록의 읽기 전용 화면입니다. 검토 동작은 로컬 연결 화면에서만 사용할 수 있습니다." : view.reviewer === "읽기 전용" ? "읽기 전용으로 실행했습니다. 검토 동작은 제공하지 않습니다." : "");
   $("results").replaceChildren();
   const customerDelivery=view.closeout_assessment?.customer_delivery;
-  const rows=[["점포 주문 접수",f?.accepted == null ? "미확인" : f.accepted ? "확인됨" : "마지막 관측에서 미접수",f?.accepted === true],["주문 표시",f?.visible == null ? "미확인" : f.visible ? "합성 조회에서 포함" : "미표시 관측",f?.visible === true],["결제 상태",f?.payment_status || "미확인",false],["전체 문의 해결",s.resolved?"해결 기록 있음":"미확정 · 종결 아님",false],["고객 안내",customerDelivery ? customerDelivery.status === "UNKNOWN" ? "미확인 · 이 화면은 발송하지 않음" : customerDelivery.status : s.customer_response_status === "NOT_SENT"?"미발송":s.customer_response_status,false],["문의시스템 반영",view.crm_reflection?.status ?? (s.crm_reflection_status === "NOT_CONNECTED"?"미연결":s.crm_reflection_status),false]];
+  const rows=[["점포 주문 접수",merchant.accepted==null ? "미확인" : merchant.accepted ? "조회 당시 접수" : "조회 당시 미접수",merchant.accepted === true],["주문 표시",merchant.visible==null ? "미확인" : merchant.visible ? "조회 당시 표시" : "조회 당시 미표시",merchant.visible === true],["결제 상태",f?.payment_status || "미확인",false],["전체 문의 해결",s.resolved?"해결 기록 있음":"미확정 · 종결 아님",false],["고객 안내",customerDelivery ? customerDelivery.status === "UNKNOWN" ? "미확인 · 이 화면은 발송하지 않음" : customerDelivery.status : s.customer_response_status === "NOT_SENT"?"미발송":s.customer_response_status,false],["문의시스템 반영",view.crm_reflection?.status ?? (s.crm_reflection_status === "NOT_CONNECTED"?"미연결":s.crm_reflection_status),false]];
   for (const [label,value,ok] of rows) {const row=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");row.className="result-row";dt.textContent=label;dd.textContent=value;dd.className=ok?"value-ok":"";row.append(dt,dd);$("results").append(row);}
-  const evidence=view.evidence || {}, receipt=evidence.receipt || {}, settings=evidence.settings || {};
-  set("receipt-story",receipt.accepted === true ? "수신 측의 독립 조회 기록에서 이 주문의 접수를 확인했습니다." : receipt.accepted === false ? "저장된 독립 조회에서 이 주문은 미접수로 확인됐습니다." : "이 주문의 접수 여부는 미확인입니다. 자료 부족을 미접수로 판단하지 않습니다.");
-  const condition = settings.excluded === true ? `조사 당시 조회 조건은 주문 상태 ${settings.order_status ?? "미확인"}를 제외하고, ${settings.allowed_statuses?.join(", ") || "미확인"} 상태만 포함했습니다. 제외 확인은 오설정 확정이 아닙니다.` : settings.excluded === false ? `조사 당시 주문 상태 ${settings.order_status ?? "미확인"}는 조회 조건에 포함됐습니다.` : "이 주문의 조회 조건과 제외 여부는 미확인입니다.";
-  set("settings-story",(f?.visible === true ? "저장된 조회에서 주문 표시를 확인했습니다. " : f?.visible === false ? "저장된 조회에서 주문이 보이지 않았습니다. " : "주문 표시는 미확인입니다. ") + condition);
+  const evidence=view.evidence || {}, settings=evidence.settings || {};
+  const hasReceipt=typeof merchant.accepted==="boolean", hasDisplay=typeof merchant.visible==="boolean";
+  const hasFilter=typeof settings.excluded==="boolean";
+  set("receipt-story",hasReceipt ? merchant.accepted ? `${merchant.context} 점포에 주문이 접수돼 있었습니다.` : `${merchant.context} 이 주문은 점포에 접수되지 않았습니다.` : "점포가 주문을 받았는지 확인할 기록이 없습니다.");
+  evidenceControl("receipt",hasReceipt ? merchant.accepted ? "접수 근거" : "미접수 근거" : "접수 기록 없음",hasReceipt);
+  const displayStory=hasDisplay ? merchant.visible ? "조회 당시 점포 목록에 주문이 보였습니다." : "조회 당시 점포 목록에 주문이 보이지 않았습니다." : "점포 목록에 주문이 보이는지는 아직 확인하지 못했습니다.";
+  const condition=hasFilter ? settings.excluded ? "화면 조사 때 이 주문의 상태가 목록의 표시 조건에서 빠져 있었습니다." : "화면 조사 때 이 주문의 상태는 목록의 표시 조건에 포함돼 있었습니다." : "";
+  set("settings-story",[displayStory,condition].filter(Boolean).join(" "));
+  const displayLabel=hasFilter ? settings.excluded ? "표시 조건에서 빠진 근거" : "표시 조건에 포함된 근거" : merchant.visible ? "표시 근거" : "미표시 근거";
+  evidenceControl("settings",hasFilter || hasDisplay ? displayLabel : "표시 기록 없음",hasFilter || hasDisplay);
   $("progress-rail").replaceChildren();
   const chip=(label,kind)=>{const li=document.createElement("li");li.className=kind;li.textContent=(kind === "complete" ? "✓ " : kind === "current" ? "! " : "")+label;$("progress-rail").append(li);};
   if(view.timeline.some(step=>step.stage === "DECIDED")) chip("원본 조사 기록", "complete");
-  if(receipt.accepted === true) chip("독립 접수 확인", "complete");
-  if(f?.visible === true) chip("저장 관측에서 표시 확인", "complete");
+  if(merchant.accepted === true) chip("독립 접수 확인", "complete");
+  if(merchant.visible === true) chip("저장 관측에서 표시 확인", "complete");
   chip(title, ready ? "neutral" : s.status === "RUNNING" && !s.stop_requested ? "neutral" : "current");
   const reflection=view.crm_reflection;
   set("crm-reflection",reflection ? `문의시스템 반영 · ${reflection.status ?? "미확인"} — ${reflection.message ?? "반영 상태 설명 없음"}${reflection.source_case_id ? " · 원문의 " + reflection.source_case_id : ""}${reflection.last_verified_at ? " · 확인 " + fmt(reflection.last_verified_at) : ""} · 업무 결과·문의 해결과 별개입니다.` : `문의시스템 반영 · ${s.crm_reflection_status === "NOT_CONNECTED" ? "미연결" : s.crm_reflection_status ?? "미확인"} · 업무 결과·문의 해결과 별개입니다.`);
@@ -74,8 +218,15 @@ function render() {
     $(id).replaceChildren();
     for(const [label,value] of rows) {const row=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");row.className="result-row";dt.textContent=label;dd.textContent=value==null?"미확인":String(value);row.append(dt,dd);$(id).append(row);}
   };
-  evidenceRows("receipt-evidence",[["주문번호",receipt.order_id],["점포번호",receipt.store_id],["접수번호",receipt.receipt_id],["접수 여부",receipt.accepted==null?"미확인":receipt.accepted?"저장된 독립 GET에서 접수 확인":"저장된 독립 GET에서 미접수 확인"],["접수시각",receipt.accepted_at?fmt(receipt.accepted_at):"미확인"],["확인시각",receipt.observed_at?fmt(receipt.observed_at):"미확인"]]);
-  set("review-story",payment ? `주문·결제 원본의 금액·통화 충돌을 검토하고 있습니다. 요청 상태는 ${r.status === "PARTIALLY_VERIFIED" ? "일부 확인·남은 조건 미해결" : r.status === "RESUMED" ? "요청은 재개 상태·후속 성공 여부는 별도 확인" : "현재 항목별 확인 필요"}입니다.` : "");
+  const merchantRows=[
+    ["조회한 곳",merchant.source],["주문번호",i.target.order_id],["점포번호",i.target.store_id],
+    ["조회 시각",merchant.observed_at ? fmt(merchant.observed_at) : null]
+  ];
+  const receiptRows=hasReceipt ? [...merchantRows,["조회 결과",merchant.accepted ? "점포 접수" : "점포 미접수"]] : [];
+  if(merchant.receipt_id) receiptRows.push(["접수번호",merchant.receipt_id]);
+  if(merchant.accepted_at) receiptRows.push(["접수 시각",fmt(merchant.accepted_at)]);
+  evidenceRows("receipt-evidence",receiptRows);
+  set("review-story",payment ? (r.status==="RESUMED" ? "결제 검토 결과" : r.status==="PARTIALLY_VERIFIED" ? "일부 확인 · 미해결 항목 있음" : "결제 검토 항목") : "");
   $("review-link").hidden=!payment;$("review-panel").hidden=!payment;
   const reviewRows=payment ? (r.items || []).map(item=>[itemLabel(item.item_id),`${itemState(item.state)} — ${item.question || "요청된 범위 확인"}`]) : [];
   if(payment)for(const row of r.observations?.observations || []){const data=row.response?.data;if(data && ["get_order","get_payment"].includes(row.tool))reviewRows.push([row.tool === "get_order" ? "요청 당시 주문 원본" : "요청 당시 결제 원본",`${data.amount ?? "미확인"} ${data.currency ?? "미확인"} · 현재 재조회 아님`]);}
@@ -85,8 +236,18 @@ function render() {
   const implementation=settings.implementation_observation;
   const method=implementation ? `${implementation.class_name}#${implementation.method_name}${implementation.method_descriptor}` : "미확인";
   const debug=implementation ? `${implementation.debug_file ?? "파일명 미확인"} · 행 ${implementation.debug_line ?? "미확인"} (절대 소스 경로 미확인)` : "미확인";
-  evidenceRows("settings-evidence",[["설정명",settings.configuration_name],["가상 플랫폼 설정 원본",settings.configuration_location],["조사 당시 주문 상태",settings.order_status],["포함하는 상태",settings.allowed_statuses?.join(", ")],["실사용 조건",usage],["이번 주문 제외",settings.excluded==null?"미확인":settings.excluded?"당시 제외 확인":"당시 포함 확인"],["오설정 여부",settings.misconfiguration],["조사 당시 조건 재평가 구현",method],["실행 클래스 디버그 메타정보",debug],["소스 버전",implementation?.source_version ?? "미확인"],["구현 코드 위치",settings.code_location ?? "미확인"],["설정 버전",settings.configuration_version],["조회 식별자",settings.query_id],["조사시각",settings.observed_at?fmt(settings.observed_at):"미확인"]]);
-  set("receipt-notice",receipt.notice);set("settings-notice",settings.notice);
+  const settingsRows=hasDisplay ? [...merchantRows,["목록 조회 결과",merchant.visible ? "주문 표시" : "주문 미표시"]] : [];
+  if(hasFilter) {
+    settingsRows.push(["화면 조사 시각",settings.observed_at ? fmt(settings.observed_at) : null],
+      ["당시 주문 상태",settings.order_status],["목록에 포함되는 상태",settings.allowed_statuses?.join(", ")],
+      ["설정 이름",settings.configuration_name],["설정 원본",settings.configuration_location],
+      ["적용한 조건",usage],["오설정 여부",settings.misconfiguration],["설정 버전",settings.configuration_version],
+      ["조회 번호",settings.query_id],["조건을 확인한 코드",method],["코드 위치 정보",debug],
+      ["소스 버전",implementation?.source_version],["코드 위치",settings.code_location]);
+  }
+  evidenceRows("settings-evidence",settingsRows.filter(([,value])=>value!=null && value!=="미확인"));
+  set("receipt-notice","");
+  set("settings-notice",hasFilter ? "표시 조건은 화면을 조사했을 때의 설정입니다." : "");
   set("owners",`문의 책임: ${roles[s.inquiry_responsible_role] || s.inquiry_responsible_role} · 업무 책임: ${roles[s.work_responsible_role] || s.work_responsible_role || "아직 미정"}`);
   set("evidence-json",JSON.stringify({identifiers:i,evidence,closeout_assessment:view.closeout_assessment,crm_reflection:view.crm_reflection,workflow_status:s.status,stage:s.stage,last_verified_facts:f,screen_analysis:s.screen_analysis,human_request:r,review_request:s.review_request,error:s.error},null,2));
   $("explanation-panel").hidden = !view.explanation;
@@ -99,8 +260,8 @@ function renderCloseout() {
 
   const symptomText={RESOLVED:"해당 표시 문제 해소 확인",UNRESOLVED:"미해결",UNKNOWN:"미확인"}[a.symptom?.status] ?? "미확인";
   const draftText={UNSAVED:"작성 전 저장본 없음 · 제안 문장 검토 필요",SAVED:"현재 근거의 저장본 있음",REVIEW_REQUIRED:"사실 변경으로 재검토 필요",UNAVAILABLE:"현재 열람 불가"}[a.customer_draft?.status] ?? "미확인";
-  const crmText={NOT_CONNECTED:"읽기 미연결",NOT_REFLECTED:"현재 결과 미반영",VERIFIED:"현재 결과의 저장 readback 확인",STALE_REFLECTION:"과거 결과만 저장 확인",RESULT_UNKNOWN:"송신 결과불명",HELD:"반영·열람 보류"}[a.crm_reflection?.status] ?? "미확인";
-  set("closeout-story",`저장된 관측 기준으로 최초 증상은 ${symptomText}입니다. 고객 초안은 ${draftText}, CRM은 ${crmText}입니다. 초안 저장은 검토 승인·고객 발송·문의 해결이 아니며, 고객 안내와 종료 조건은 별도 확인이 필요합니다.`);
+  const crmText={NOT_CONNECTED:"읽기 미연결",NOT_REFLECTED:"현재 결과 미반영",VERIFIED:"현재 결과 저장 확인",STALE_REFLECTION:"과거 결과만 저장 확인",RESULT_UNKNOWN:"송신 결과불명",HELD:"반영·열람 보류"}[a.crm_reflection?.status] ?? "미확인";
+  set("closeout-story",`점포 화면: ${symptomText} · 고객 초안: ${draftText} · 문의 기록: ${crmText}`);
   for(const [key,label] of [["symptom","최초 증상"],["automatic_work","자동 처리"],["human_work","사람의 남은 일"],["external_work","외부 확인 책임"],["customer_draft","고객 초안"],["customer_delivery","고객 발송"],["crm_reflection","CRM 저장 반영"],["case_closeout","문의 종결"]]) {
     const item=a[key];if(!item)continue;
     const row=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");row.className="result-row";dt.textContent=label;
@@ -133,7 +294,7 @@ function conceal() {
   $("message").value="";$("question-code").value="WHY_BLOCKED";
   for(const id of ["reply-form","explanation-panel","accept-button","question-button","report-button"]) $(id).hidden=true;
   for(const id of ["receipt-panel","settings-panel","history-panel","explanation-panel"]) $(id).open=false;
-  for(const id of ["receipt-link","settings-link"]) $(id).setAttribute("aria-expanded","false");
+  for(const name of ["receipt","settings"]) evidenceControl(name,"",false);
   $("status-panel").className="status-panel neutral";
   set("headline","현재 기록 확인 필요");
   set("status-caption","현재 권한·기록 확인 전에는 이전 내용을 표시하지 않습니다.");
@@ -164,7 +325,7 @@ async function refresh() {
     const data=await response.json();
     if(ticket!==generation) return;
     view=data;render();updateControls();
-    feedback("저장된 기록을 다시 읽었습니다. 외부 원본을 새로 조회하지 않았습니다.");
+    feedback("기록을 불러왔습니다.");
   } catch(error) {
     if(ticket!==generation) return;
     conceal();feedback(error.message,true);
