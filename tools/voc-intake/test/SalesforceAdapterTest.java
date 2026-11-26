@@ -337,7 +337,10 @@ public final class SalesforceAdapterTest {
             if(mode.equals("unapproved")) {JsonObject scope=SalesforceConnection.read(f.scopeFile());scope.addProperty("approved_synthetic",false);WorkLifecycle.persist(f.scopeFile(),scope);}
             if(mode.equals("closed")) fixture.getAsJsonObject("case").addProperty("IsClosed",true);
             if(mode.equals("source")) fixture.getAsJsonObject("case").addProperty("Description","허용하지 않은 원문");
-            if(mode.equals("org")) fixture.getAsJsonObject("org").addProperty("Id","00D000000000001EAA");
+            if(mode.equals("org")) {
+                fixture.getAsJsonObject("org").addProperty("Id","00D000000000002EAA");
+                ok(!SalesforceAdapter.sameId(VocIntake.string(fixture.getAsJsonObject("org"),"Id"),f.scope().orgId(),"00D"),"잘못된 org 시험은 정상 org와 실제로 달라야 함");
+            }
             if(mode.equals("parent")) row.addProperty("ParentId","500000000000002AAA");
             if(mode.equals("creator")) row.addProperty("CreatedById","005000000000001AAB");
             if(mode.equals("id")) row.addProperty("Id","00a000000000001AAB");

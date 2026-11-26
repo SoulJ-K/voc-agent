@@ -111,13 +111,27 @@ public final class SalesforceConnection {
             binding.addProperty("start_status","START_RETURNED");save(entry,"binding.json",binding);return flow;
         });
     }
+    /** CRM business evidence never consumes the optional draft subtree, including its links. */
+    static List<Path> businessEvidencePaths(Path root,Path flow,int maximum) throws Exception {
+        safe(root);safe(flow);Path drafts=flow.resolve(CustomerDraft.DIRECTORY);List<Path> result=new ArrayList<>();
+        Files.walkFileTree(root,new SimpleFileVisitor<Path>() {
+            private void record(Path path) {
+                VocIntake.require(path.normalize().startsWith(root) && result.size()<maximum,"연결 결과 증거 범위·경로 한도 초과");safe(path);result.add(path);
+            }
+            @Override public FileVisitResult preVisitDirectory(Path path,java.nio.file.attribute.BasicFileAttributes attributes) {
+                if(path.equals(drafts)) return FileVisitResult.SKIP_SUBTREE;
+                record(path);return FileVisitResult.CONTINUE;
+            }
+            @Override public FileVisitResult visitFile(Path path,java.nio.file.attribute.BasicFileAttributes attributes) {
+                // walkFileTree does not follow links. A draft-directory symlink arrives here.
+                if(!path.equals(drafts)) record(path);return FileVisitResult.CONTINUE;
+            }
+        });return result;
+    }
     static Path checkedFlow(Path entry,JsonObject binding) throws Exception {
         VocIntake.require(VocIntake.string(binding,"workflow_directory").equals("workflow"),"고정 workflow 경로 변경 금지");Path flow=entry.resolve("workflow");safe(flow);
-        // 결과 투영이 읽는 증거의 부모 링크까지, 읽기 전에 검사한다. 링크는 따라가지 않는다.
-        if(Files.exists(flow,LinkOption.NOFOLLOW_LINKS)) try(var paths=Files.walk(flow)) {
-            var all=paths.limit(4097).toList();VocIntake.require(all.size()<=4096,"연결 결과 증거 경로 한도 초과");
-            for(Path path:all) {VocIntake.require(path.normalize().startsWith(flow),"결과 증거 범위 이탈");safe(path);}
-        }
+        // Mandatory business paths retain parent-link checks; optional drafts are not traversed.
+        if(Files.exists(flow,LinkOption.NOFOLLOW_LINKS)) businessEvidencePaths(flow,flow,4096);
         if(Files.exists(flow.resolve("input.json"))) VocIntake.require(read(flow.resolve("input.json")).equals(binding.get("engine_input")),"연결된 workflow 입력 불일치");
         if(Files.exists(flow.resolve("state.json"))) {
             JsonObject s=read(flow.resolve("state.json"));VocIntake.require(VocIntake.string(s,"input_digest").equals(VocWorkflow.digest(flow.resolve("input.json"))),"workflow 입력 지문 불일치");

@@ -71,7 +71,7 @@ public final class QueryProbe {
                     throw new IllegalArgumentException("Hermes 호출 실패 또는 결과불명. CLI 종료는 gateway 중단 확인이 아닙니다.");
                 }
                 manifest.addProperty("state","VALIDATING_RESPONSE");
-                JsonObject event=resultEvent(VocIntake.readSmall(turn.resolve("stdout.jsonl"),4194304));
+                JsonObject event=resultEvent(VocIntake.readSmall(turn.resolve("stdout.jsonl"),VocIntake.MODEL_OUTPUT_LIMIT));
                 String receivedSession=VocIntake.string(event,"session_id");
                 VocIntake.require(session==null || session.equals(receivedSession),"요청한 정확한 세션과 응답 세션 불일치");
                 session=receivedSession;manifest.addProperty("session_id",session);

@@ -6,6 +6,11 @@ import java.util.*;
 /** 사람 검토 이벤트의 상태 전이. 검토 인수와 업무 전체 인수·실행 허가를 구분한다. */
 public final class ReviewLedger {
     static final Set<String> EVENTS=Set.of("HUMAN_REVIEW_CREATED","HUMAN_REVIEW_ACCEPTED","HUMAN_REPLY_RECEIVED","HUMAN_REPLY_VERIFIED","HUMAN_REVIEW_WITHDRAWN");
+    /** Unmarked stored receipts retain legacy semantics, including historical request digests. */
+    static int replyProjection(JsonObject event) {
+        if(!event.has("review_projection_version")) return 1;
+        VocIntake.require(VocIntake.string(event,"type").equals("HUMAN_REPLY_RECEIVED") && WorkLedger.integer(event,"review_projection_version")==2,"지원하지 않는 사람 응답 투영 버전·이벤트");return 2;
+    }
     static String operationKey(String type,JsonObject data) {return switch(type) {case "HUMAN_REPLY_RECEIVED" -> VocIntake.string(data,"request_id")+":"+VocIntake.string(data.getAsJsonObject("reply"),"reply_id");case "HUMAN_REPLY_VERIFIED" -> VocIntake.string(data,"verification_id");default -> "";};}
     static String hash(String text) {try {return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));} catch(NoSuchAlgorithmException impossible) {throw new IllegalStateException(impossible);}}
     static JsonObject last(JsonObject record,String workId,String type) {
@@ -105,7 +110,7 @@ public final class ReviewLedger {
         } else if(VocIntake.string(e,"type").equals("HUMAN_REPLY_RECEIVED")) {
             JsonObject data=e.getAsJsonObject("data"),request=find(requests,VocIntake.string(data,"request_id")),reply=data.getAsJsonObject("reply").deepCopy();reply.add("actor",data.get("actor").deepCopy());reply.add("received_at",e.get("at").deepCopy());reply.add("review_policy_version",data.getAsJsonObject("review_policy").get("version").deepCopy());JsonArray answers=new JsonArray();
             for(JsonElement raw:reply.getAsJsonArray("items")) {JsonObject item=raw.getAsJsonObject();if(VocIntake.string(item,"kind").equals("QUESTION")) answers.add(explanation(request,item));else {
-                JsonObject target=findItem(request,VocIntake.string(item,"item_id"));if(VocIntake.string(item,"kind").equals("CORRECTION_REPORTED")) {target.addProperty("state","REPORTED_PENDING_VERIFICATION");target.add("reported_reply_id",reply.get("reply_id").deepCopy());} else {target.addProperty("state",VocIntake.string(item,"kind").equals("JUDGEMENT")?"JUDGEMENT_RECORDED_NOT_VERIFIED":"NEEDS_MORE_INVESTIGATION");target.remove("reported_reply_id");}
+                JsonObject target=findItem(request,VocIntake.string(item,"item_id"));if(VocIntake.string(item,"kind").equals("CORRECTION_REPORTED")) {target.addProperty("state","REPORTED_PENDING_VERIFICATION");target.add("reported_reply_id",reply.get("reply_id").deepCopy());} else if(replyProjection(e)==1 || !VocIntake.string(item,"kind").equals("JUDGEMENT") || !target.has("reported_reply_id")) {target.addProperty("state",VocIntake.string(item,"kind").equals("JUDGEMENT")?"JUDGEMENT_RECORDED_NOT_VERIFIED":"NEEDS_MORE_INVESTIGATION");target.remove("reported_reply_id");}
             }}request.addProperty("status",status(request.getAsJsonArray("items")));reply.add("explanations",answers);request.getAsJsonArray("replies").add(reply);
         } else if(VocIntake.string(e,"type").equals("HUMAN_REPLY_VERIFIED")) {
             JsonObject data=e.getAsJsonObject("data"),request=find(requests,VocIntake.string(data,"request_id"));for(JsonElement raw:data.getAsJsonArray("outcomes")) {JsonObject outcome=raw.getAsJsonObject(),item=findItem(request,VocIntake.string(outcome,"item_id"));item.add("state",outcome.get("state").deepCopy());item.add("reason",outcome.get("reason").deepCopy());}
@@ -137,7 +142,7 @@ public final class ReviewLedger {
             JsonArray expected=outcomes(request,data.getAsJsonObject("observations"),VocIntake.string(data,"source_fingerprint"));VocIntake.require(expected.equals(data.get("outcomes")),"원본과 검증 결과 불일치");
             WorkLifecycle.selected(record,workId).addProperty("execution_status",status(expected).equals("READY_TO_RESUME")?"HUMAN_REVIEW_VERIFIED":"WAITING_FOR_HUMAN_REVIEW");return;
         }
-        if(VocIntake.string(event,"type").equals("HUMAN_REPLY_RECEIVED")) {validateReply(active(record,workId,data),data);for(JsonElement item:data.getAsJsonObject("reply").getAsJsonArray("items")) if(!VocIntake.string(item.getAsJsonObject(),"kind").equals("QUESTION")) WorkLifecycle.selected(record,workId).addProperty("execution_status","WAITING_FOR_HUMAN_REVIEW");return;}
+        if(VocIntake.string(event,"type").equals("HUMAN_REPLY_RECEIVED")) {validateReply(active(record,workId,data),data);for(JsonElement item:data.getAsJsonObject("reply").getAsJsonArray("items")) if(!VocIntake.string(item.getAsJsonObject(),"kind").equals("QUESTION") && (replyProjection(event)==1 || !VocIntake.string(item.getAsJsonObject(),"kind").equals("JUDGEMENT"))) WorkLifecycle.selected(record,workId).addProperty("execution_status","WAITING_FOR_HUMAN_REVIEW");return;}
         if(VocIntake.string(event,"type").equals("HUMAN_REVIEW_ACCEPTED")) {
             VocIntake.fields(data,"request_id","version","actor","review_policy");JsonObject request=active(record,workId,data);reviewer(data.getAsJsonObject("review_policy"),request,VocIntake.string(data,"actor"),"ACCEPT_REVIEW");
             VocIntake.require(VocIntake.string(request,"acceptance_status").equals("PENDING"),"이미 인수된 검토 범위를 다른 응답자가 인수하지 않음");return;

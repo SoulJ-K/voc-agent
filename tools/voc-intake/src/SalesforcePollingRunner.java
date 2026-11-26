@@ -103,6 +103,8 @@ public final class SalesforcePollingRunner {
     }
     public static void main(String[] args) {System.exit(cli(args,System.out,System.err,null,null));}
     static int cli(String[] args,java.io.PrintStream out,java.io.PrintStream err,SourceFactory testSource,VocIntake.Transport testReplay) {
+        if(args.length==2 && args[0].equals("--discovery-settings")) return SalesforceDiscoveryRunner.cli(args[1],out,err);
+        if(args.length==1 && args[0].equals("--help")) out.println("새 문의 자동 발견: inbox.sh poll --discovery-settings <새 합성시험 묶음 승인설정.json>\n발견→선저장→별도 순차 엔진 실행. 기존 단일 Case 승인과 별개이며 org/작성자/고유 시험표식/주문/기간을 제한합니다. 실 org 조회·실AI는 새 명시 승인이 필요하고 댓글 쓰기·고객발송은 하지 않습니다.");
         if(args.length==1 && args[0].equals("--help")) {out.println("고정 Case polling: inbox.sh poll --settings <현재 프로필 scratch/설정.json>\nSource는 SalesforceCommentSource의 고정 sf 읽기. scope_file 미지정/미승인 시 fetch 0회. 기본 모델은 합성 replay. execution_policy 추가 시 model_replay:null 필수이며 단일 Scope/장부/고정모델/유한 만료 정책을 재사용. 쓰기·고객 발송은 poll에서 하지 않음. max_polls/max_events/max_runtime_ms/interval_ms/deadline/stop_file 필수, 최대3시간. 실 org polling 검증은 호스트 담당·미확인.");return 0;}
         try {
             VocIntake.require(args.length==2 && args[0].equals("--settings"),"--settings 파일 하나 필요");Path file=VocInboxRunner.scratchPath(Path.of(args[1]));JsonObject c=read(file);

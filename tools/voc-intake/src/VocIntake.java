@@ -9,6 +9,7 @@ import java.util.*;
 /** 접수 문의의 분류·담당 영역 제안을 검사한다. 실제 배정이나 조치는 수행하지 않는다. */
 public final class VocIntake {
     public static void main(String[] args) { System.exit(cli(args,System.out,System.err)); }
+    static final int MODEL_OUTPUT_LIMIT = 4 * 1024 * 1024;
     static final Gson JSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().setPrettyPrinting().create();
     static final Map<String,String> ROUTES = Map.of(
         "ORDER_VISIBILITY", "ORDER_OPERATIONS", "PAYMENT_ISSUE", "PAYMENT_OPERATIONS", "OTHER", "VOC_TRIAGE");
@@ -47,8 +48,15 @@ public final class VocIntake {
     @FunctionalInterface interface Transport {
         CallResult call(List<String> command, Path directory, Duration timeout) throws Exception;
     }
+    // Shared allowlist, kept here so the standalone intake compiler needs no CRM classes.
+    static Map<String,String> childEnvironment(Map<String,String> parent) {
+        Map<String,String> clean=new HashMap<>();for(String k:List.of("PATH","HOME","HERMES_HOME","TMPDIR","LANG","LC_ALL","JAVA_HOME")) if(parent.containsKey(k)) clean.put(k,parent.get(k));return Map.copyOf(clean);
+    }
+    static ProcessBuilder isolatedModelProcess(List<String> command,Path directory,Map<String,String> parent) {
+        ProcessBuilder p=new ProcessBuilder(command).directory(directory.toFile());p.environment().clear();p.environment().putAll(childEnvironment(parent));return p;
+    }
     static CallResult callHermes(List<String> command, Path directory, Duration timeout) throws Exception {
-        Process process=new ProcessBuilder(command).directory(directory.toFile())
+        Process process=isolatedModelProcess(command,directory,System.getenv())
             .redirectOutput(directory.resolve("stdout.jsonl").toFile())
             .redirectError(directory.resolve("stderr.txt").toFile()).start();
         try {
@@ -93,7 +101,7 @@ public final class VocIntake {
             manifest.addProperty("error","호출 종료를 확인하지 못했습니다. 자동 재시도하지 않습니다.");
             saveManifest(dir,manifest); throw new IllegalArgumentException("호출 실패 또는 결과불명. 기록: "+dir,e);
         }
-        String stdout=readSmall(dir.resolve("stdout.jsonl"),4194304);
+        String stdout=readSmall(dir.resolve("stdout.jsonl"),VocIntake.MODEL_OUTPUT_LIMIT);
         String stderr=readSmall(dir.resolve("stderr.txt"),1048576);
         manifest.addProperty("client_exit_code",call.exitCode());
         manifest.addProperty("finished_at",java.time.Instant.now().toString());

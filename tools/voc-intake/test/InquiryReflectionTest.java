@@ -48,14 +48,14 @@ public final class InquiryReflectionTest {
         Fixture f=fixture();JsonObject before=VocWorkflow.load(f.flow());
         try(var server=new InquiryServer(f.flow(),"HUMAN-TEST-001",VocWorkflowTest.TOOL,f.bridge())) {
             JsonObject q=ScreenReviewTest.reply(f.flow(),"bridge-question","QUESTION");long gets=ScreenReviewTest.http(f.flow(),"GET");
-            post(server,"/api/reply",q);ok(posts(f)==1,"화면 질문 성공 뒤 같은 Case의 현재 결과가 자동 반영돼야 함");
+            post(server,"/api/reply",q);ok(posts(f)==0,"화면 질문은 CRM 댓글 송신을 시작하지 않음");
             ok(ScreenReviewTest.http(f.flow(),"GET")==gets,"질문은 원본 재조회하지 않음");
             post(server,"/api/accept",accept(f.flow()));long acceptedAudit=Files.size(f.sf().audit());post(server,"/api/accept",accept(f.flow()));ok(acceptedAudit==Files.size(f.sf().audit()),"대기 중 같은 인수의 중복은 CRM 호출0");
-            ScreenReviewTest.humanFix(f.flow());JsonObject r=ScreenReviewTest.reply(f.flow(),"bridge-report","CORRECTION_REPORTED");JsonObject response=post(server,"/api/reply",r);
-            ok(crm(response).equals("VERIFIED") && VocIntake.string(response.getAsJsonObject("view").getAsJsonObject("summary"),"status").equals("READY_FOR_CLOSEOUT"),"수정 검증 결과의 자동 CRM 반영");
+            JsonObject r=ScreenReviewTest.reply(f.flow(),"bridge-report","CORRECTION_REPORTED");JsonObject response=post(server,"/api/reply",r);
+            ok(crm(response).equals("VERIFIED") && posts(f)==1 && VocIntake.string(response.getAsJsonObject("view").getAsJsonObject("summary"),"status").equals("WAITING_HUMAN"),"미확인 완료보고의 검증 결과도 그대로 자동 CRM 반영하며 해결로 올리지 않음");
             JsonObject shown=f.adapter().show();ok(shown.getAsJsonObject("business_result").get("workflow_id").equals(before.get("workflow_id")),"같은 원문의 workflow 결과 유지");
             JsonObject state=Investigator.read(f.sf().state());JsonObject last=state.getAsJsonArray("comments").get(state.getAsJsonArray("comments").size()-1).getAsJsonObject();
-            ok(last.get("ParentId").equals(new JsonPrimitive(f.sf().scope().caseId())) && VocIntake.string(last,"CommentBody").contains("READY_FOR_CLOSEOUT"),"같은 Salesforce 원문의 실제 직렬화 결과");
+            ok(last.get("ParentId").equals(new JsonPrimitive(f.sf().scope().caseId())) && VocIntake.string(last,"CommentBody").contains("WAITING_HUMAN"),"같은 Salesforce 원문의 실제 미확인 결과 직렬화");
             long audit=Files.size(f.sf().audit()),verifiedGets=ScreenReviewTest.http(f.flow(),"GET");int p=posts(f);String journal=VocWorkflow.digest(f.flow().resolve("screen-review.json"));
             post(server,"/api/reply",r);post(server,"/api/reply",q);
             ok(audit==Files.size(f.sf().audit()) && p==posts(f) && verifiedGets==ScreenReviewTest.http(f.flow(),"GET") && journal.equals(VocWorkflow.digest(f.flow().resolve("screen-review.json"))),"유실 후 중복 보고·질문은 업무/CRM 재실행0");
@@ -69,13 +69,13 @@ public final class InquiryReflectionTest {
         if(mode.equals("query-error")) transport.addProperty("query_error",true);else transport.addProperty("mode",mode);
         WorkLifecycle.persist(f.sf().state(),transport);
         try(var server=new InquiryServer(f.flow(),"HUMAN-TEST-001",VocWorkflowTest.TOOL,f.bridge())) {
-            JsonObject q=ScreenReviewTest.reply(f.flow(),"failure-question","QUESTION"),response=post(server,"/api/reply",q);
+            post(server,"/api/accept",accept(f.flow()));JsonObject q=ScreenReviewTest.reply(f.flow(),"failure-result","CORRECTION_REPORTED"),response=post(server,"/api/reply",q);
             ok(crm(response).equals(mode.equals("query-error")?"HELD":"RESULT_UNKNOWN"),"CRM "+mode+"는 성공 receipt와 별도로 정확히 표시");
-            ok(response.has("receipt") && VocIntake.string(response.getAsJsonObject("receipt"),"receipt_state").equals("RECORDED_NO_NEW_QUERY"),"실패 뒤 수신 성공을 되돌리지 않음");
+            ok(response.has("receipt") && VocIntake.string(response.getAsJsonObject("receipt"),"receipt_state").equals("RECORDED_AND_VERIFICATION_ATTEMPTED"),"실패 뒤 수신 성공을 되돌리지 않음");
             long calls=Files.size(f.sf().audit());int p=posts(f);post(server,"/api/reply",q);InquirySummaryTest.http(server,"GET","/api/view",null,null,null);
             ok(calls==Files.size(f.sf().audit()) && p==posts(f),"CRM 실패/유실 뒤 중복과 view는 재호출0");
-            post(server,"/api/accept",accept(f.flow()));ScreenReviewTest.humanFix(f.flow());JsonObject report=post(server,"/api/reply",ScreenReviewTest.reply(f.flow(),"failure-report","CORRECTION_REPORTED"));
-            ok(VocIntake.string(report.getAsJsonObject("view").getAsJsonObject("summary"),"status").equals("READY_FOR_CLOSEOUT"),"CRM 실패가 같은 문의의 실제 후속검증을 막지 않음");
+            post(server,"/api/accept",accept(f.flow()));JsonObject report=post(server,"/api/reply",ScreenReviewTest.reply(f.flow(),"failure-report","CORRECTION_REPORTED"));
+            ok(VocIntake.string(report.getAsJsonObject("view").getAsJsonObject("summary"),"status").equals("WAITING_HUMAN"),"CRM 실패와 별개로 같은 문의 후속검증 결과의 미확인 상태를 보존");
             ok(posts(f)==p && WorkLedger.integer(VocWorkflow.load(f.flow()),"ai_calls")==4 && ScreenReviewTest.http(f.flow(),"POST")==1,"오류 후 새로운 보고도 모델/주문/불명 CRM POST 반복0");
         }
         System.out.println("PASS inquiry-reflection.crm-"+mode+"-does-not-reject-response-or-reexecute");
