@@ -6,6 +6,7 @@ import java.util.*;
 
 /** Looks up an approved synthetic store rule. A reviewer cannot grant their own authority. */
 final class DisplayPolicyRouting {
+    private static final int MAX_REGISTRY_ENTRIES=100;
     private DisplayPolicyRouting() {}
     private static String str(JsonObject o,String k) {return VocIntake.string(o,k);}
     private static void require(boolean value,String message) {VocIntake.require(value,message);}
@@ -28,7 +29,7 @@ final class DisplayPolicyRouting {
             source.get("service_actor").equals(state.get("actor")),"가상 표시 기준과 서비스 계정을 확인해 주세요.");
         VocIntake.string(source,"name");
         for(String group:List.of("approvers","rules","change_requests","service_grants"))
-            require(source.has(group) && source.get(group).isJsonArray() && source.getAsJsonArray(group).size()<=100,"표시 기준 원본 항목이 올바르지 않습니다.");
+            require(source.has(group) && source.get(group).isJsonArray() && source.getAsJsonArray(group).size()<=MAX_REGISTRY_ENTRIES,"표시 기준 원본 항목이 올바르지 않습니다.");
         return source;
     }
     private static boolean mayApply(JsonObject src,JsonObject state,JsonObject w) {
@@ -70,13 +71,44 @@ final class DisplayPolicyRouting {
             !"ACCEPTED".equals(str(controls.getAsJsonObject("handover"),"status"))),"중지 또는 인수된 문의는 변경할 수 없습니다.");
         DisplayInvestigation.rights(root.resolve("display-policy.json"),context,"RECORD_DISPLAY_DIAGNOSIS");
     }
-    private static void current(Path root,JsonObject s,JsonObject r) throws Exception {
+    private static boolean evidenceCurrent(Path root,JsonObject s,JsonObject r) throws Exception {
         active(root,s);
-        VocWorkflow.current(root,s,str(r.getAsJsonObject("visibility").getAsJsonObject("verification"),"version"));
-        SyntheticDisplayService.locked(root.resolve("display"),(screen,file)->{
-            require(SyntheticDisplayService.version(screen).equals(str(r.getAsJsonObject("display_response"),"version")),"조회 뒤 목록 설정이 바뀌었습니다. 다시 조사해 주세요.");
-            return null;
+        return SyntheticOrderService.locked(VocWorkflow.backend(root,s),(backend,file)->{
+            require(backend.get("instance_id").equals(s.get("backend_instance")),"조사 대상 주문 원본이 다릅니다.");
+            return SyntheticOrderService.version(backend).equals(str(r.getAsJsonObject("visibility").getAsJsonObject("verification"),"version"))
+                && SyntheticDisplayService.locked(root.resolve("display"),(screen,path)->
+                    SyntheticDisplayService.version(screen).equals(str(r.getAsJsonObject("display_response"),"version")));
         });
+    }
+    private static void current(Path root,JsonObject s,JsonObject r) throws Exception {
+        require(evidenceCurrent(root,s,r),"조사 뒤 주문 또는 목록 설정이 바뀌었습니다. 다시 조사해 주세요.");
+    }
+    private static void refreshEvidence(Path root,JsonObject s) throws Exception {
+        Path run=DisplayInvestigation.run(VocWorkflow.followupInputs(root,s),root.resolve("display"),root.resolve("display-policy.json"));
+        JsonObject checked=VocWorkflow.read(run.resolve("report.json"));
+        DisplayInvestigation.validateRecord(checked);
+        JsonObject observed=checked.getAsJsonObject("visibility").getAsJsonObject("verification");
+        Path proof=run.resolve("policy-refresh-snapshot.json");
+        WorkLifecycle.persist(proof,observed);
+        current(root,s,checked);
+        JsonObject analysis=checked.getAsJsonObject("analysis");
+        s.addProperty("latest_snapshot",proof.toString());
+        s.addProperty("screen_run",run.toString());
+        s.add("screen_report",VocWorkflow.read(run.resolve("manifest.json")).get("record_file").deepCopy());
+        s.add("screen_analysis",analysis.deepCopy());
+        s.remove("display_policy");
+        String next=str(analysis,"next_action");
+        if(ScreenReview.cleared(checked)) {
+            s.addProperty("initial_symptom_status","CLEARED_VERIFIED_IN_SYNTHETIC_QUERY");
+            s.addProperty("status","READY_FOR_CLOSEOUT");
+            s.addProperty("next_action","HUMAN_CLOSEOUT_AND_CRM_REFLECTION");
+            VocWorkflow.event(root,s,"SYMPTOM_CLEAR_NOT_CLOSED");
+        } else if("WAIT_FOR_DISPLAY_PROCESSING".equals(next)) {
+            s.addProperty("status","WAITING_EXTERNAL");
+            s.addProperty("next_action",next);
+            DisplayRecheck.register(s,Instant.now());
+            VocWorkflow.event(root,s,"WAITING_EXTERNAL_PROCESSING");
+        } else VocWorkflow.waitForHuman(root,s,next,str(analysis,"explanation"));
     }
     /** Caller owns the workflow lock. Existing flows without a source use their original screen review. */
     static boolean route(Path root,JsonObject s) throws Exception {
@@ -205,6 +237,7 @@ final class DisplayPolicyRouting {
             finish(root,s,w,"DECLINED","READY_FOR_CLOSEOUT","EXPLAIN_DISPLAY_POLICY");
         } else {
             require(mayApply(src,s,w),"현재 이 점포의 승인 기준 적용 권한이 없습니다.");
+            require(rule!=null || src.getAsJsonArray("rules").size()<MAX_REGISTRY_ENTRIES,"표시 기준 저장 한도에 도달했습니다.");
             if(!w.has("decision")) {
                 w.addProperty("decision",choice);w.addProperty("decided_by",actor);w.addProperty("decided_at",Instant.now().toString());
                 beginApply(root,s,w);
@@ -229,6 +262,10 @@ final class DisplayPolicyRouting {
         if(w==null) return false;
         String status=str(w,"status");
         if("WAITING_APPROVAL".equals(status) || "HELD".equals(status)) {
+            if(!evidenceCurrent(root,s,report(root,s))) {
+                refreshEvidence(root,s);
+                return true;
+            }
             if(w.has("lookup_failed")) return route(root,s);
             Path file=registry(root);
             var src=readSource(file,s);
