@@ -28,8 +28,14 @@ public final class ExecutionSafety {
     record Inputs(Path work,String workId,Path policy,Path origins,Path store,Path runs,String actor) {}
     static JsonObject context(Inputs in) throws Exception {
         JsonObject record=Investigator.read(in.work());WorkLedger.validateRecord(record);JsonObject work=WorkLifecycle.selected(record,in.workId());
+        JsonObject payment=DepartmentWork.find(record,"PAYMENT_ISSUE");
+        VocIntake.require(payment==null || "PAYMENT_COMPARISON_VERIFIED".equals(VocIntake.string(payment,"execution_status")),
+            "같은 문의의 결제 검토 결과가 필요합니다.");
         VocIntake.require(VocIntake.string(work,"execution_status").equals("NEXT_ACTION_RECORDED") && VocIntake.string(work,"acceptance_status").equals("ACCEPTED"),"인수와 다음 행동 판단이 완료된 업무만 준비 가능");
         JsonObject decision=ReviewLedger.last(record,in.workId(),"NEXT_ACTION_RECORDED"),observed=ReviewLedger.last(record,in.workId(),"OBSERVATIONS_RECORDED").getAsJsonObject("data").getAsJsonObject("observations"),policy=WorkLifecycle.startPolicy(WorkLifecycle.startEvent(record,in.workId()));
+        JsonObject intake=record.getAsJsonObject("source_input");
+        VocIntake.require(intake.getAsJsonObject("reporter").get("store_id").equals(policy.get("store_id")),
+            "문의 점포와 현재 조치 정책 대상 불일치");
         JsonObject proposal=NextAction.validate(in.workId(),policy,observed,decision.getAsJsonObject("data").get("proposal").toString());VocIntake.require(VocIntake.string(proposal,"next_action").equals("CHECK_RESEND_SAFETY"),"재전송 안전 확인 대상이 아닌 현재 판단");
         JsonObject result=new JsonObject();result.add("inquiry_id",record.get("inquiry_id").deepCopy());result.addProperty("work_id",in.workId());result.addProperty("work_record",in.work().toAbsolutePath().normalize().toString());result.add("work",work.deepCopy());result.add("decision_event_id",decision.get("event_id").deepCopy());result.add("workflow_policy",policy.deepCopy());
         result.add("target",target(VocIntake.string(policy,"order_id"),VocIntake.string(policy,"store_id")));return result;
@@ -93,7 +99,7 @@ public final class ExecutionSafety {
     static Path run(Inputs in,String actionId) throws Exception {return run(in,actionId,OriginApi::lookup);}
     static Path run(Inputs in,String actionId,HumanReview.SourceRead reader) throws Exception {
         if(actionId!=null) VocIntake.require(actionId.matches("ACT-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),"실행 번호 형식 오류");JsonObject ctx=context(in),t=ctx.getAsJsonObject("target"),policy=rights(in.policy(),t,in.actor(),"PREPARE_RESEND");String fingerprint=Investigator.fingerprint(in.origins());
-        JsonObject prior=SafetyLedger.locked(in.store(),(state,path)->SafetyLedger.existing(state,key(t)));
+        JsonObject prior=SafetyLedger.locked(in.store(),(state,path)->SafetyLedger.preparation(state,ctx));
         if(actionId!=null) {VocIntake.require(prior!=null && VocIntake.string(prior,"action_id").equals(actionId),"해당 대상에 연결된 실행 번호가 아님");for(String name:List.of("inquiry_id","work_id","work_record","decision_event_id")) VocIntake.require(prior.get(name).equals(ctx.get(name)),"다른 업무·이전 판단으로 실행 의도 재사용 금지");}
         Files.createDirectories(in.runs());Path dir=Files.createDirectory(in.runs().toAbsolutePath().resolve("safety-"+UUID.randomUUID()));JsonObject manifest=new JsonObject();manifest.addProperty("state","CHECKING");manifest.addProperty("ai_called",false);manifest.addProperty("automatic_retry",false);manifest.addProperty("external_action_permission","NONE");manifest.addProperty("transmission_status","NOT_SENT");HumanReview.save(dir,"manifest.json",manifest);HumanReview.save(dir,"context.json",ctx);
         if(actionId==null && prior!=null) {HumanReview.save(dir,"result.json",prior);manifest.addProperty("state","EXISTING_INTENT_REFERENCE_ONLY");manifest.addProperty("historical_reference_not_current_clearance",true);manifest.add("action_id",prior.get("action_id").deepCopy());manifest.addProperty("http_results",0);HumanReview.save(dir,"manifest.json",manifest);return dir;}
@@ -106,7 +112,7 @@ public final class ExecutionSafety {
             }
             NextAction.Route route=NextAction.route(ctx.getAsJsonObject("workflow_policy"),observations);guard.check();
             JsonObject result=SafetyLedger.locked(in.store(),(state,path)-> {
-                guard.check();JsonObject concurrent=SafetyLedger.existing(state,key(t));if(actionId==null && concurrent!=null) {manifest.addProperty("historical_reference_not_current_clearance",true);return concurrent;}JsonObject r=new JsonObject();r.addProperty("action_id",actionId==null?"ACT-"+UUID.randomUUID():actionId);r.addProperty("operation_key",key(t));for(String n:List.of("inquiry_id","work_id","work_record","decision_event_id","target")) r.add(n,ctx.get(n).deepCopy());
+                guard.check();JsonObject concurrent=SafetyLedger.preparation(state,ctx);if(actionId==null && concurrent!=null) {manifest.addProperty("historical_reference_not_current_clearance",true);return concurrent;}JsonObject r=new JsonObject();r.addProperty("action_id",actionId==null?"ACT-"+UUID.randomUUID():actionId);r.addProperty("operation_key",key(t));for(String n:List.of("inquiry_id","work_id","work_record","decision_event_id","target")) r.add(n,ctx.get(n).deepCopy());
                 r.addProperty("actor",in.actor());r.addProperty("intent","RESEND_THE_SAME_ORIGINAL_ORDER_ONLY");r.add("policy",rights(in.policy(),t,in.actor(),"PREPARE_RESEND"));r.addProperty("source_version",fingerprint);r.add("observations",observations.deepCopy());r.addProperty("evidence_directory",dir.toString());r.addProperty("checked_at",Instant.now().toString());
                 JsonObject checks=new JsonObject();boolean authority=NextAction.strings(policy.getAsJsonObject("grant"),"permissions").contains("EXECUTE_RESEND");checks.add("CURRENT_ACTION_AUTHORITY",check(authority?"PASS":"UNKNOWN",authority?"SYNTHETIC_POLICY_ONLY_NOT_ENTERPRISE_AUTHENTICATION":"PREPARATION_PERMISSION_ONLY_NO_EXECUTION_AUTHORITY"));
                 checks.add("EXECUTION_POLICY",check(route.action().equals("CHECK_RESEND_SAFETY")?"PASS":"BLOCKED",route.reason()));checks.add("EXTERNAL_CONDITIONAL_EXECUTION",check("UNKNOWN","READ_ONLY_ADAPTER_HAS_NO_CONDITIONAL_EXECUTION"));checks.add("EXTERNAL_IDEMPOTENCY",check("UNKNOWN","READ_ONLY_ADAPTER_HAS_NO_EXTERNAL_IDEMPOTENCY"));

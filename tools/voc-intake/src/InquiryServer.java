@@ -64,7 +64,7 @@ public final class InquiryServer implements AutoCloseable {
                 } else respond(x,200,"application/json",view.toString());
                 return;
             }
-            if(!Set.of("/api/accept","/api/reply","/api/draft").contains(path)) {respond(x,404,"application/json",object("error","제공하지 않는 동작입니다.").toString());return;}
+            if(!Set.of("/api/accept","/api/reply","/api/draft","/api/display-policy-decision").contains(path)) {respond(x,404,"application/json",object("error","제공하지 않는 동작입니다.").toString());return;}
             VocIntake.require(method.equals("POST"),"검토 동작에는 POST만 허용합니다.");
             VocIntake.require(reviewer!=null,"읽기 전용 화면에서는 검토 동작을 받지 않습니다.");
             String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(originHeader) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"현재 화면의 출처·요청 토큰 필요");
@@ -73,8 +73,13 @@ public final class InquiryServer implements AutoCloseable {
             if(path.equals("/api/draft")) {respond(x,200,"application/json",CustomerDraft.save(root,reviewer,payload).toString());return;}
             JsonObject current=InquirySummary.view(root,reviewer);VocIntake.require(!NextAction.bool(current.getAsJsonObject("summary"),"stop_requested"),"현재 문의의 자동 진행이 중지됐습니다.");
             JsonObject receipt;boolean newResponse=false;
-            if(path.equals("/api/accept")) {
-                VocIntake.fields(payload,"request_id","request_version","work_id");JsonObject request=VocWorkflow.reviewRequest(root,VocWorkflow.load(root));VocIntake.require(request.get("request_id").equals(payload.get("request_id")) && request.get("work_id").equals(payload.get("work_id")) && WorkLedger.integer(request,"version")==WorkLedger.integer(payload,"request_version"),"검토 인수의 요청·버전·업무 불일치");receipt=VocWorkflow.acceptReview(root,reviewer);
+            if(path.equals("/api/display-policy-decision")) {
+                VocIntake.fields(payload,"request_id","version","decision");
+                VocIntake.require(WorkLedger.integer(payload,"version")==1,"승인 요청 버전을 확인해 주세요.");
+                JsonObject choice=payload.deepCopy();choice.remove("version");
+                receipt=DisplayPolicyRouting.decide(root,reviewer,choice);
+            } else if(path.equals("/api/accept")) {
+                VocIntake.fields(payload,"request_id","request_version","work_id");JsonObject request=VocWorkflow.reviewRequest(root,VocWorkflow.load(root));VocIntake.require(request.get("request_id").equals(payload.get("request_id")) && request.get("work_id").equals(payload.get("work_id")) && WorkLedger.integer(request,"version")==WorkLedger.integer(payload,"request_version"),"검토 인수의 요청·버전·업무 불일치");receipt=VocWorkflow.acceptReview(root,reviewer,payload.get("request_id"));
             } else {receipt=VocWorkflow.handleReview(root,reviewer,payload,tool,reviewTransport);String state=VocIntake.string(receipt,"receipt_state");newResponse=state.equals("RECORDED_AND_VERIFICATION_ATTEMPTED") || (new JsonPrimitive("PAYMENT_CONSISTENCY_REVIEW_ONLY").equals(receipt.get("handler_kind")) && Set.of("WAITING_REMAINING_CONDITIONS","READ_ONLY_NEXT_ACTION_RECORDED","RECORDED_FOLLOWUP_HELD_NO_RETRY").contains(state));}
             if(reflection!=null && newResponse) reflection.afterResponse();
             JsonObject out=new JsonObject();out.add("receipt",receipt);

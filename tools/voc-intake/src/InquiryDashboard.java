@@ -36,7 +36,7 @@ public final class InquiryDashboard {
         boolean mine=r!=null && reviewer!=null && InquirySummary.text(r,"acceptance_status","").equals("ACCEPTED") && InquirySummary.text(r,"accepted_by","").equals(reviewer)
             && InquirySummary.permitted(root,state,r,reviewer,"ACCEPT_REVIEW");
         f.addProperty("my_review_accepted",mine);f.addProperty("claimable_review",NextAction.bool(a,"accept"));
-        f.addProperty("my_response_required",mine && NextAction.bool(a,"report") && Set.of("OPEN","UNVERIFIED").contains(r==null?"":InquirySummary.text(r,"verification_status","")));
+        f.addProperty("my_response_required",(shown.has("display_policy") && NextAction.bool(shown.getAsJsonObject("display_policy"),"can_decide")) || mine && NextAction.bool(a,"report") && Set.of("OPEN","UNVERIFIED").contains(r==null?"":InquirySummary.text(r,"verification_status","")));
         String at=null;for(JsonElement raw:state.getAsJsonArray("events")) try {String candidate=VocIntake.string(raw.getAsJsonObject(),"at");Instant.parse(candidate);at=candidate;}catch(Exception invalid) {at=null;}
         f.add("last_recorded_event_at",at==null?JsonNull.INSTANCE:new JsonPrimitive(at));
         VocIntake.require(before.equals(VocWorkflow.digest(root.resolve("state.json"))),"집계 중 문의 변경");return new Projection(f,works);

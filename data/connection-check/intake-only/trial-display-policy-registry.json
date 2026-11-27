@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "name": "점포 주문 목록 표시 기준",
+  "service_actor": "ORDER_READ_AGENT",
+  "approvers": [
+    {
+      "actor": "POLICY-TEST-001",
+      "label": "점포 운영 정책 담당",
+      "store_id": "STORE-TEST-001",
+      "order_status": "PAID",
+      "permission": "DECIDE_DISPLAY_POLICY",
+      "active": true
+    }
+  ],
+  "rules": [],
+  "change_requests": [],
+  "service_grants": [
+    {
+      "actor": "ORDER_READ_AGENT",
+      "permission": "APPLY_APPROVED_DISPLAY_RULE",
+      "store_id": "STORE-TEST-001",
+      "order_status": "PAID",
+      "active": true
+    }
+  ]
+}

@@ -39,7 +39,7 @@ public final class InquiryPortalReflectionTest {
     }
     static void portalConnection() throws Exception {
         Fixture f=fixture();String base,detail,other;JsonObject before=VocWorkflow.load(f.flow());Path independent=SalesforceDiscoveryTest.flow(f.discovery(),"500000000000002");Map<String,String> independentBefore=InquiryCatalogTest.hashes(independent);
-        String backend=VocWorkflow.digest(f.flow().resolve("backend/service.json")),display=VocWorkflow.digest(f.flow().resolve("display/display.json"));
+        String backend=VocWorkflow.digest(WorkflowTest.orderBackend(f.flow()).resolve("service.json")),display=VocWorkflow.digest(f.flow().resolve("display/display.json"));
         try(var portal=configured(f)) {
             base=portal.origin();Map<String,String> startup=InquiryCatalogTest.hashes(f.discovery().dir());long audit=Files.size(f.audit());
             detail=open(portal,"500000000000001");other=open(portal,"500000000000002");String token=InquiryPortalTest.token(InquiryPortalTest.request(detail,"GET","/",null,null,null));
@@ -64,7 +64,7 @@ public final class InquiryPortalReflectionTest {
             for(String key:List.of("scope","registry","execution_policy","reviewer","url")) {JsonObject injection=InquiryPortalTest.payload("case_identity","500000000000001");injection.addProperty(key,"injected");ok(InquiryPortalTest.request(base,"POST","/api/open",injection,csrf,base).statusCode()==403,"browser cannot select reflection configuration: "+key);}
         }
         closed(base);closed(detail);closed(other);JsonObject after=VocWorkflow.load(f.flow());for(String key:List.of("workflow_id","inquiry_id","work_id","action_id","ai_calls")) ok(before.get(key).equals(after.get(key)),"original binding/model count preserved: "+key);
-        ok(backend.equals(VocWorkflow.digest(f.flow().resolve("backend/service.json"))) && display.equals(VocWorkflow.digest(f.flow().resolve("display/display.json"))) && ScreenReviewTest.http(f.flow(),"POST")==1,"human result only reads existing sources; no filter change or business POST");
+        ok(backend.equals(VocWorkflow.digest(WorkflowTest.orderBackend(f.flow()).resolve("service.json"))) && display.equals(VocWorkflow.digest(f.flow().resolve("display/display.json"))) && ScreenReviewTest.http(f.flow(),"POST")==1,"human result only reads existing sources; no filter change or business POST");
         observe(f,"same-case");System.out.println("PASS portal-reflection.same-case-response-readback-passive-dedup-isolation-cleanup");
     }
     static void passive() throws Exception {
@@ -79,7 +79,7 @@ public final class InquiryPortalReflectionTest {
         System.out.println("PASS portal-reflection.question-accept-no-crm-or-model");
     }
     static void failure(String mode) throws Exception {
-        Fixture f=fixture();String base,detail;String filter=VocWorkflow.digest(f.flow().resolve("display/display.json")),backend=VocWorkflow.digest(f.flow().resolve("backend/service.json"));
+        Fixture f=fixture();String base,detail;String filter=VocWorkflow.digest(f.flow().resolve("display/display.json")),backend=VocWorkflow.digest(WorkflowTest.orderBackend(f.flow()).resolve("service.json"));
         try(var portal=configured(f)) {
             base=portal.origin();detail=open(portal,"500000000000001");String token=InquiryPortalTest.token(InquiryPortalTest.request(detail,"GET","/",null,null,null));post(detail,token,"/api/accept",InquiryReflectionTest.accept(f.flow()));
             JsonObject sf=Investigator.read(f.sfState());if(mode.equals("query-error"))sf.addProperty("query_error",true);else sf.addProperty("mode",mode);WorkLifecycle.persist(f.sfState(),sf);
@@ -94,7 +94,7 @@ public final class InquiryPortalReflectionTest {
             }
             ok(WorkLedger.integer(VocWorkflow.load(f.flow()),"ai_calls")==4 && ScreenReviewTest.http(f.flow(),"POST")==1,"CRM failure never reruns model/business action");
         }
-        closed(base);closed(detail);ok(filter.equals(VocWorkflow.digest(f.flow().resolve("display/display.json"))) && backend.equals(VocWorkflow.digest(f.flow().resolve("backend/service.json"))),"failure tests never modify sources");observe(f,mode);System.out.println("PASS portal-reflection.failure-"+mode+"-receipt-preserved-no-repost");
+        closed(base);closed(detail);ok(filter.equals(VocWorkflow.digest(f.flow().resolve("display/display.json"))) && backend.equals(VocWorkflow.digest(WorkflowTest.orderBackend(f.flow()).resolve("service.json"))),"failure tests never modify sources");observe(f,mode);System.out.println("PASS portal-reflection.failure-"+mode+"-receipt-preserved-no-repost");
     }
     static void boundary(String mode) throws Exception {
         Fixture f=fixture();String base,detail;

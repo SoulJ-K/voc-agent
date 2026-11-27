@@ -21,6 +21,34 @@ public final class SyntheticOrderService implements AutoCloseable {
     private final String capability=UUID.randomUUID().toString();
     private final JsonArray audit=new JsonArray();
 
+    static JsonElement openShared(Path directory, JsonObject target, Path origins, OrderResend.Step beforeCreate) throws Exception {
+        Files.createDirectories(directory.getParent());
+        Path lockFile = directory.resolveSibling(directory.getFileName() + ".lock");
+        try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS); FileLock lock = WorkLedger.acquire(channel)) {
+            VocIntake.require(lock.isValid(), "주문 원본 생성 잠금 필요");
+            Path seed = directory.resolve("seed.sha256");
+            String digest = Investigator.fingerprint(origins);
+            if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) {
+                VocIntake.require(channel.size()==0, "등록된 공유 주문 원본 누락. 재초기화 금지");
+                beforeCreate.run();
+                initialize(directory, origins);
+                Files.writeString(seed, digest, StandardOpenOption.CREATE_NEW);
+                String instance = VocIntake.string(Investigator.read(directory.resolve("service.json")),"instance_id");
+                java.nio.ByteBuffer value = StandardCharsets.UTF_8.encode(instance);
+                while (value.hasRemaining()) channel.write(value);
+                channel.force(true);
+            }
+            VocIntake.require(Files.isRegularFile(seed, LinkOption.NOFOLLOW_LINKS)
+                && Files.readString(seed).equals(digest), "공유 합성 원본의 초기 자료 불일치");
+            return locked(directory, (state, file) -> {
+                VocIntake.require(target.equals(state.get("target"))
+                    && Files.readString(lockFile).equals(VocIntake.string(state,"instance_id")), "공유 주문·점포·원본 불일치");
+                return state.get("instance_id").deepCopy();
+            });
+        }
+    }
+
     static void initialize(Path directory,Path origins) throws Exception {
         VocIntake.require(!Files.exists(directory,LinkOption.NOFOLLOW_LINKS),"기존 외부 시험 원본 초기화·덮어쓰기 금지");
         JsonObject original=Investigator.read(origins),order=VocIntake.object(original.get("order"));

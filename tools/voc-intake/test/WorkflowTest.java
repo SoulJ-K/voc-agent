@@ -5,6 +5,9 @@ import java.util.*;
 /** 개인정보 없는 합성 분류 fixture를 재사용한다. 모델 호출은 별도 라이브 검증에서만 한다. */
 public final class WorkflowTest {
     static final Path ROOT=Path.of(System.getProperty("voc.root", ".")).toAbsolutePath();
+    static Path orderBackend(Path flow) throws Exception {
+        return VocWorkflow.backend(flow, read(flow.resolve("state.json")));
+    }
     static Path scratch() throws Exception {Path p=Path.of(System.getenv("HERMES_HOME"),"cache","scratch");Files.createDirectories(p);return Files.createTempDirectory(p,"voc-flow-test-");}
     static Path workFixture() throws Exception {
         Path source=ROOT.resolve("tools/voc-intake/test/fixtures/intake-runner-001/live-run-1"),run=scratch();

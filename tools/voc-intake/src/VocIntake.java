@@ -187,7 +187,10 @@ public final class VocIntake {
         require(string(r,"intake_responsible_role").equals(string(input,"intake_responsible_role")), "접수 책임 불일치");
         Set<String> codes = new HashSet<>(), expectedTeams = new HashSet<>(), teams = new HashSet<>();
         for (JsonElement item : array(r,"classifications")) {
-            JsonObject c = object(item); fields(c,"code","reason");
+            JsonObject c = object(item); if(c.has("payment_scope")) {
+                fields(c,"code","reason","payment_scope");
+                require("PAYMENT_ISSUE".equals(string(c,"code")) && "ORDER_PAYMENT_AMOUNT_CURRENCY".equals(string(c,"payment_scope")),"결제 원본 금액·통화 비교 범위 필요");
+            } else fields(c,"code","reason");
             String code=string(c,"code"); string(c,"reason");
             require(ROUTES.containsKey(code) && codes.add(code), "알 수 없거나 중복된 분류");
             expectedTeams.add(ROUTES.get(code));

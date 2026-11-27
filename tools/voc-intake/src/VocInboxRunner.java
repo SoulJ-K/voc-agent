@@ -87,7 +87,7 @@ public final class VocInboxRunner {
         Path flow=scratchPath(Path.of(VocIntake.string(b,"workflow_directory")));guardWorkflow(flow);JsonObject state=VocWorkflow.load(flow);
         // 로컬 저장소/정책 검사 장애는 bad event로 바꾸지 않는다.
         VocIntake.require(VocWorkflow.digest(flow.resolve("input.json")).equals(VocIntake.string(state,"input_digest")) && VocWorkflow.digest(flow.resolve("config.json")).equals(VocIntake.string(state,"config_digest")),"현재 workflow 입력/설정 지문 불일치");
-        JsonObject request=VocWorkflow.reviewRequest(flow,state);VocIntake.require(state.get("workflow_id").equals(b.get("workflow_id")),"신뢰 연결과 현재 workflow 불일치");for(String key:List.of("inquiry_id","work_id","request_id")) VocIntake.require(request.get(key).equals(b.get(key)),"신뢰 연결과 현재 요청 불일치: "+key);ReviewLedger.findItem(request,VocIntake.string(b,"item_id"));
+        JsonObject request=VocWorkflow.requestById(flow,state,b.get("request_id"));VocIntake.require(state.get("workflow_id").equals(b.get("workflow_id")),"신뢰 연결과 현재 workflow 불일치");for(String key:List.of("inquiry_id","work_id","request_id")) VocIntake.require(request.get(key).equals(b.get(key)),"신뢰 연결과 현재 요청 불일치: "+key);ReviewLedger.findItem(request,VocIntake.string(b,"item_id"));
         VocIntake.require(WorkLedger.integer(request,"version")==WorkLedger.integer(b,"request_version"),"신뢰 연결의 요청 버전 변경. 자동 이관 금지");
         String actor=VocIntake.string(b.getAsJsonObject("creator_reviewers"),VocIntake.string(event,"created_by_id"));VocWorkflow.reviewPolicy(flow,state);
         // 정책의 구조·scope는 위에서 검증 완료. 현재 검토자 권한 거부와 검사 자체 장애를 구분한다.
@@ -161,7 +161,7 @@ public final class VocInboxRunner {
             try {
                 JsonObject receipt=switch(VocIntake.string(event,"type")) {
                     case "REPLY" -> VocWorkflow.handleReview(bound.flow(),bound.actor(),event.getAsJsonObject("reply"),Path.of(System.getProperty("voc.tool.home","tools/voc-intake")).toAbsolutePath(),reviewTransport);
-                    case "ACCEPT_REVIEW" -> VocWorkflow.acceptReview(bound.flow(),bound.actor());
+                    case "ACCEPT_REVIEW" -> VocWorkflow.acceptReview(bound.flow(),bound.actor(),event.get("request_id"));
                     case "INQUIRY_REFERENCE" -> VocWorkflow.show(bound.flow());
                     default -> throw new IllegalStateException("검사된 이벤트 종류 변경");
                 };completed=result("APPLIED");completed.add("receipt",receipt);
