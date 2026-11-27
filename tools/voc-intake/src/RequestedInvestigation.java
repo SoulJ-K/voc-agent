@@ -182,6 +182,10 @@ final class RequestedInvestigation {
             state.addProperty("status","READY_FOR_CLOSEOUT");
             state.addProperty("next_action","HUMAN_CLOSEOUT_AND_CRM_REFLECTION");
             result.addProperty("result","점포가 주문을 접수했고 현재 주문 목록에도 표시됩니다.");
+        } else if(DisplayPolicyRouting.route(root,state)) {
+            JsonObject policy=state.getAsJsonObject("display_policy");
+            result.addProperty("result",policy.has("result")?VocIntake.string(policy,"result"):VocIntake.string(policy,"reason"));
+            result.addProperty("preserve_case_task",true);
         } else if(code.equals("PROCESSING_PENDING")) {
             state.addProperty("status","WAITING_EXTERNAL");
             result.addProperty("result","점포 주문 목록에 반영될 차례를 기다리고 있습니다.");
