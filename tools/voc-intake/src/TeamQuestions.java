@@ -40,15 +40,48 @@ final class TeamQuestions {
     boolean related(JsonObject q) {
         return List.of(VocIntake.string(q,"from"),VocIntake.string(q,"target")).contains(account.team());
     }
-    JsonObject projection(Context c,JsonObject journal) {
+    boolean transferAllowed(Context c,boolean accept) throws Exception {
+        JsonObject summary=c.view.getAsJsonObject("summary");
+        if(!"WAITING_HUMAN".equals(VocIntake.string(summary,"status")) || NextAction.bool(summary,"stop_requested")
+            || !summary.has("review_request") || summary.has("payment_work_id") || !"주문팀".equals(c.owner)) return false;
+        JsonObject request=summary.getAsJsonObject("review_request");
+        if(request.has("payment_work_id") || !"PENDING".equals(VocIntake.string(request,"acceptance_status"))) return false;
+        JsonObject transfer=summary.getAsJsonObject("department_transfer");
+        if(accept ? transfer==null || !"PENDING".equals(VocIntake.string(transfer,"status"))
+            || !Instant.now().isBefore(Instant.parse(VocIntake.string(transfer,"due_at"))) : transfer!=null) return false;
+        if(!account.team().equals(accept?"결제팀":"주문팀")) return false;
+        JsonObject policy=VocWorkflow.paymentPolicy(c.entry.flow(),VocWorkflow.load(c.entry.flow()));
+        try {
+            if(accept) ReviewLedger.reviewer(policy,request,account.reviewer(),"ACCEPT_REVIEW");
+            else ReviewLedger.scopedGrant(policy,request,account.reviewer(),"REQUEST_TRANSFER","ORDER_TRANSFER_REQUESTER");
+            return true;
+        } catch(IllegalArgumentException denied) {return false;}
+    }
+    JsonObject transfer(JsonObject p,boolean accept) throws Exception {
+        if(accept) VocIntake.fields(p,"case_identity","request_id");
+        else VocIntake.fields(p,"case_identity","request_id","due_at");
+        String identity=VocIntake.string(p,"case_identity");
+        Context c=context(catalog.select(identity));
+        VocIntake.require(transferAllowed(c,accept),"현재 이관 권한이 필요합니다");
+        catalog.verifyRecheckWindow();
+        DepartmentTransfer.change(c.entry.flow(),accept?"accept":"request",account.reviewer(),VocIntake.string(p,"request_id"),
+            accept?"":VocIntake.string(p,"due_at"),java.time.Clock.systemUTC());
+        return detail(identity);
+    }
+    JsonObject projection(Context c,JsonObject journal) throws Exception {
         boolean owner=c.owner.equals(account.team());JsonArray threads=new JsonArray();
-        for(var item:journal.getAsJsonArray("threads")) if(related(item.getAsJsonObject())) threads.add(item.deepCopy());
-        if(!owner && threads.isEmpty()) return null;
+        for(var item:journal.getAsJsonArray("threads")) if(owner || related(item.getAsJsonObject())) threads.add(item.deepCopy());
+        boolean request=transferAllowed(c,false),accept=transferAllowed(c,true);
+        if(!owner && !accept && threads.isEmpty()) return null;
         var row=c.entry.row();JsonObject out=new JsonObject();
         for(String key:List.of("case_identity","subject","order_id","status")) out.add(key,row.get(key));
         out.addProperty("owner",c.owner);out.addProperty("my_work",owner);out.add("threads",threads);
         out.add("description",c.view.getAsJsonObject("inquiry").get("description"));
         out.add("headline",c.view.get("headline"));
+        out.addProperty("can_request_transfer",request);out.addProperty("can_accept_transfer",accept);
+        var summary=c.view.getAsJsonObject("summary");
+        if(summary.has("department_transfer")) out.add("department_transfer",summary.get("department_transfer"));
+        if(request || accept) out.add("transfer_request_id",summary.getAsJsonObject("review_request").get("request_id"));
         var actions=c.view.getAsJsonObject("actions");
         out.addProperty("can_prepare_report",owner && (NextAction.bool(actions,"accept") || NextAction.bool(actions,"report")));
         return out;
@@ -98,6 +131,7 @@ final class TeamQuestions {
                     match.add("answer",message(body));match.addProperty("status","답변 도착");
                 } else {
                     String target=VocIntake.string(p,"target");
+                    VocIntake.require(c.owner.equals(account.team()) || threads.asList().stream().anyMatch(q->related(q.getAsJsonObject())),"현재 담당 또는 질문 참여 팀만 질문할 수 있습니다");
                     VocIntake.require(TEAMS.containsValue(target) && !target.equals(account.team()) && (c.owner.equals(account.team()) || c.owner.equals(target)),"문의 담당과 협업 중인 팀 범위 필요");
                     if(match!=null) {
                         VocIntake.require(account.reviewer().equals(VocIntake.string(match,"account")) && target.equals(VocIntake.string(match,"target")) && body.equals(VocIntake.string(match,"body")),"다른 질문과 식별자 중복");return match;

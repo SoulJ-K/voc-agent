@@ -40,15 +40,18 @@ public final class ReviewLedger {
             JsonObject actor=VocIntake.object(raw);VocIntake.fields(actor,"actor","role","active","work_ids","order_ids","store_ids","permissions");
             VocIntake.require(actors.add(VocIntake.string(actor,"actor")),"검토자 중복");VocIntake.string(actor,"role");NextAction.bool(actor,"active");
             for(String key:List.of("work_ids","order_ids","store_ids")) NextAction.strings(actor,key);
-            VocIntake.require(Set.of("ACCEPT_REVIEW","RESPOND_REVIEW").containsAll(NextAction.strings(actor,"permissions")),"검토 인수·응답만 허용");
+            VocIntake.require(("ORDER_TRANSFER_REQUESTER".equals(VocIntake.string(actor,"role")) ? Set.of("REQUEST_TRANSFER") : Set.of("ACCEPT_REVIEW","RESPOND_REVIEW")).containsAll(NextAction.strings(actor,"permissions")),"검토 인수·응답만 허용");
         }
     }
     static void service(JsonObject policy,String actor) {service(policy,actor,"CREATE_REVIEW");}
     static void service(JsonObject policy,String actor,String permission) {validatePolicy(policy);VocIntake.require(VocIntake.string(policy,"service_actor").equals(actor) && NextAction.strings(policy,"service_permissions").contains(permission),"검토 연결 실행 계정·현재 작업 권한 불일치");}
     static void reviewer(JsonObject policy,JsonObject request,String actor,String permission) {
+        scopedGrant(policy,request,actor,permission,VocIntake.string(request,"requested_role"));
+    }
+    static void scopedGrant(JsonObject policy,JsonObject request,String actor,String permission,String role) {
         validatePolicy(policy);JsonObject scope=request.getAsJsonObject("workflow_policy");
         for(JsonElement row:policy.getAsJsonArray("reviewers")) {JsonObject grant=row.getAsJsonObject();if(VocIntake.string(grant,"actor").equals(actor)) {
-            VocIntake.require(NextAction.bool(grant,"active") && grant.get("role").equals(request.get("requested_role")) && NextAction.strings(grant,"work_ids").contains(VocIntake.string(request,"work_id")) && (!request.has("payment_work_id") || NextAction.strings(grant,"work_ids").contains(VocIntake.string(request,"payment_work_id"))) && NextAction.strings(grant,"order_ids").contains(VocIntake.string(scope,"order_id")) && NextAction.strings(grant,"store_ids").contains(VocIntake.string(scope,"store_id")) && NextAction.strings(grant,"permissions").contains(permission),"응답자의 현재 역할·업무·주문·점포·권한 불일치");return;
+            VocIntake.require(NextAction.bool(grant,"active") && role.equals(VocIntake.string(grant,"role")) && NextAction.strings(grant,"work_ids").contains(VocIntake.string(request,"work_id")) && (!request.has("payment_work_id") || NextAction.strings(grant,"work_ids").contains(VocIntake.string(request,"payment_work_id"))) && NextAction.strings(grant,"order_ids").contains(VocIntake.string(scope,"order_id")) && NextAction.strings(grant,"store_ids").contains(VocIntake.string(scope,"store_id")) && NextAction.strings(grant,"permissions").contains(permission),"응답자의 현재 역할·업무·주문·점포·권한 불일치");return;
         }}throw new IllegalArgumentException("허용된 검토자 아님");
     }
     static JsonObject active(JsonObject record,String workId,JsonObject data) {

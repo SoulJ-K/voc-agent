@@ -15,6 +15,24 @@
       "order_ids": ["ORDER-TEST-001"],
       "store_ids": ["STORE-TEST-001"],
       "permissions": ["ACCEPT_REVIEW", "RESPOND_REVIEW"]
+    },
+    {
+      "actor": "HUMAN-TEST-001",
+      "role": "ORDER_TRANSFER_REQUESTER",
+      "active": true,
+      "work_ids": ["WORK-619aed5d-1c24-5237-b8da-6f942163f962"],
+      "order_ids": ["ORDER-TEST-001"],
+      "store_ids": ["STORE-TEST-001"],
+      "permissions": ["REQUEST_TRANSFER"]
+    },
+    {
+      "actor": "PAYMENT-TEST-001",
+      "role": "PAYMENT_REVIEWER",
+      "active": true,
+      "work_ids": ["WORK-619aed5d-1c24-5237-b8da-6f942163f962"],
+      "order_ids": ["ORDER-TEST-001"],
+      "store_ids": ["STORE-TEST-001"],
+      "permissions": ["ACCEPT_REVIEW", "RESPOND_REVIEW"]
     }
   ]
 }
