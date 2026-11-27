@@ -49,7 +49,10 @@ final class DepartmentTransfer {
         Instant checked=Instant.parse(VocIntake.string(data,"checked_at"));
         JsonObject t=work.getAsJsonObject("transfer");
         if(type.equals("TRANSFER_DECLINED") || type.equals("TRANSFER_ACCEPTED")) ReviewLedger.reviewer(policy,request,actor,"ACCEPT_REVIEW");
-        else {
+        else if(type.equals("TRANSFER_REQUESTED") && !new JsonPrimitive(actor).equals(work.get("accepted_by"))) {
+            VocIntake.require("ORDER_OPERATIONS".equals(VocIntake.string(work,"assigned_team")),"현재 주문팀 담당 필요");
+            ReviewLedger.scopedGrant(policy,request,actor,"REQUEST_TRANSFER","ORDER_TRANSFER_REQUESTER");
+        } else {
             ReviewLedger.service(policy,actor);
             VocIntake.require(new JsonPrimitive(actor).equals(work.get("accepted_by")),"현재 주문 업무 인수자 필요");
         }
@@ -59,6 +62,7 @@ final class DepartmentTransfer {
             t.add("request_id",request.get("request_id"));
             t.add("decision_event_id",request.get("decision_event_id"));
             t.add("due_at",data.get("due_at"));
+            if(!new JsonPrimitive(actor).equals(work.get("accepted_by"))) t.add("requested_by",data.get("actor"));
             t.addProperty("status","PENDING");
             work.add("transfer",t);
         } else {
@@ -86,7 +90,7 @@ final class DepartmentTransfer {
 
     static JsonObject view(JsonObject work) {
         JsonObject t=work.getAsJsonObject("transfer"),out=new JsonObject();
-        for(String key:new String[]{"status","request_id","decision_event_id","due_at","reason"})
+        for(String key:new String[]{"status","request_id","decision_event_id","due_at","reason","requested_by"})
             if(t.has(key)) out.add(key,t.get(key));
         if(t.has("TRANSFER_OVERDUE")) out.add("checked_at",t.get("TRANSFER_OVERDUE"));
         out.add("owner",work.get("accepted_by"));

@@ -109,12 +109,13 @@ public final class InquiryPortal implements AutoCloseable {
                 }
                 JsonObject view=InquiryDashboard.view(catalog);respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?html(view):view.toString());return;
             }
-            if(!(teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
+            if(!(teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
             VocIntake.require(method.equals("POST"),"열기·조회 요청은 POST 필요");
             String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(origin) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"출처·화면 토큰 필요");
             VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 필요");
             byte[] bytes=x.getRequestBody().readNBytes(16385);VocIntake.require(bytes.length<=16384,"요청 크기 한도");JsonObject payload=VocIntake.parseObject(new String(bytes,StandardCharsets.UTF_8)),result;
             if(path.equals("/api/open")) {VocIntake.fields(payload,"case_identity");result=new JsonObject();result.addProperty("url",open(VocIntake.string(payload,"case_identity")));}
+            else if(path.startsWith("/api/transfer-")) result=teams.transfer(payload,path.equals("/api/transfer-accept"));
             else if(teams!=null) result=teams.write(payload,path.equals("/api/team-answer"));
             else {VocIntake.fields(payload,"order_id");String order=payload.get("order_id").isJsonNull()?null:VocIntake.string(payload,"order_id");result=RelatedInquiryLookup.select(catalog.view().getAsJsonArray("inquiries"),order);}
             respond(x,200,"application/json",result.toString());
