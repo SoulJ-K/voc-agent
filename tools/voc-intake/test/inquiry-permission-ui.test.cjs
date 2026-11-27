@@ -31,6 +31,66 @@ function concealed(a){
   for(const id of ["accept-button","question-button","report-button","receipt-link","settings-link","submit-reply"])assert.equal(a.elements.get(id).disabled,true,id+" stays disabled");
 }
 const tests={
+  async retainedFilterAndApprovedRule(){
+    const a=await app(),v=fixture();
+    for(const [status,label,action] of [
+      ["FILTER_RETAINED","현재 목록 필터 유지","현재 목록 필터"],
+      ["RETAINED","기존 표시 기준 유지","승인된 표시 기준"]
+    ]) {
+      v.display_policy={status,decision:"표시 요청 반려"};
+      const load=a.click("refresh");a.requests.at(-1).resolve(response(v));await load;
+      assert.equal(a.elements.get("policy-state").textContent,label);
+      assert.ok(a.elements.get("needed-task").textContent.includes(action));
+      assert.ok(a.elements.get("progress-rail").textContent.includes(label));
+    }
+  },
+  async displayPolicyDecision(){
+    const a=await app(), v=fixture(), el=id=>a.elements.get(id);
+    const policy=v.display_policy={status:"WAITING_APPROVAL",reason:"승인된 기준 없음",decision:"결제 완료 주문을 목록에 표시",owner:"점포 운영 책임자",source:"점포별 표시 기준",evidence:["접수 내역 있음","목록에서 제외됨"],request_id:"REQ-POLICY",version:1,can_decide:false};
+    const show=async()=>{const load=a.click("refresh");a.requests.at(-1).resolve(response(v));await load;};
+    await show();assert.match(el("policy-title").textContent,/결제 완료/);
+    assert.equal(el("policy-approve").hidden,true);assert.match(el("policy-reason").textContent,/기준 없음/);
+    assert.match(el("policy-owner").textContent,/점포 운영 책임자/);
+    const previous=a.requests.length;await a.click("policy-approve");assert.equal(a.requests.length,previous);
+    policy.can_decide=true;await show();assert.equal(el("policy-approve").hidden,false);
+    const submit=a.click("policy-approve");const sent=a.requests.at(-1);
+    assert.equal(sent.url,"/api/display-policy-decision");
+    assert.deepEqual(JSON.parse(sent.options.body),{request_id:"REQ-POLICY",version:1,decision:"APPROVE"});
+    await a.click("policy-decline");assert.equal(a.requests.at(-1),sent);
+    policy.status="APPLIED";policy.can_decide=false;sent.resolve(response({view:v}));await submit;
+    assert.equal(el("policy-approve").hidden,true);assert.match(el("policy-state").textContent,/적용/);
+    await a.window.fire("pagehide");assert.equal(el("policy-title").textContent,"");assert.equal(el("policy-panel").hidden,true);
+  },
+  async displayPolicyDeclineAndLostResult(){
+    const a=await app(),v=fixture();
+    v.display_policy={status:"WAITING_APPROVAL",decision:"목록의 표시 조건 변경",reason:"기존 기준과 요청이 다릅니다.",source:"가상 점포 기준",request_id:"R",version:2,can_decide:true};
+    const show=async()=>{const read=a.click("refresh");a.requests.at(-1).resolve(response(v));await read;};
+    await show();
+    let submit=a.click("policy-decline"), req=a.requests.at(-1);
+    assert.equal(JSON.parse(req.options.body).decision,"DECLINE");
+    req.reject(new Error("reply lost"));await submit;
+    assert.equal(a.elements.get("policy-panel").hidden,true);
+    assert.match(a.elements.get("feedback").textContent,/새로고침/);
+    const count=a.requests.length;await a.click("policy-decline");assert.equal(a.requests.length,count);
+    await show();submit=a.click("policy-decline");req=a.requests.at(-1);
+    await a.window.fire("pagehide");
+    req.resolve(response({view:v}));await submit;
+    assert.equal(a.elements.get("policy-panel").hidden,true);
+    assert.equal(a.elements.get("policy-owner").textContent,"");
+  },
+  async requestedInvestigation(){
+    const a=await app(), v=fixture();
+    v.summary.reinvestigation={active:true,status:"CHECKED",question:"점포가 이미 주문을 받았나요?",result:"점포에서 접수한 주문입니다.",human_required:false,evidence:[{source:"점포 접수 내역",finding:"접수 확인",observed_at:"2026-11-26T07:00:00Z",result_id:"OBS-123"}]};
+    const show=async()=>{const r=a.click("refresh");a.requests.at(-1).resolve(response(v));await r;};
+    await show();
+    assert.match(a.elements.get("investigation-result").textContent,/접수한 주문/);
+    assert.match(a.elements.get("investigation-evidence").textContent,/OBS-123/);
+    assert.doesNotMatch(a.elements.get("needed-task").textContent,/포함할지/);
+    v.summary.reinvestigation.human_required=true;v.summary.reinvestigation.owner="DISPLAY_REVIEWER";v.summary.reinvestigation.task="결제 완료 주문을 목록에 포함할지 확인해 주세요.";
+    await show();assert.match(a.elements.get("needed-title").textContent,/화면 검토 담당/);assert.match(a.elements.get("needed-task").textContent,/포함할지/);
+    v.summary.reinvestigation.active=false;await show();assert.doesNotMatch(a.elements.get("needed-task").textContent,/포함할지/);
+    await a.window.fire("pagehide");assert.equal(a.elements.get("investigation-evidence").textContent,"");
+  },
   async receiptLabels(){
     for(const [accepted,label] of [[true,"접수 근거"],[false,"미접수 근거"],[null,"접수 기록 없음"]]){
       const a=await app(),v=fixture();v.evidence.receipt.accepted=accepted;
@@ -79,11 +139,54 @@ const tests={
       review_request:{status:"RESUMED",items:["AMOUNT_REVIEW","CURRENCY_REVIEW"].map(item_id=>({item_id,state:"VERIFIED",required:true}))}});
     const render=async()=>{const load=a.click("refresh");a.requests.at(-1).resolve(response(v));await load;};
     await render();
-    assert.match(a.elements.get("needed-title").textContent,/주문 운영 담당/);
-    assert.match(a.elements.get("needed-task").textContent,/중복/);
-    assert.match(a.elements.get("needed-why").textContent,/재전송.*아직|아직.*재전송/);
+    assert.equal(a.elements.get("needed-title").textContent,"중복 접수 자동 확인 단계에서 멈췄습니다");
+    assert.match(a.elements.get("needed-task").textContent,/추가로 입력할 내용은 없습니다/);
+    assert.match(a.elements.get("needed-why").textContent,/점포 접수 내역과 전송 이력/);
+    assert.match(a.elements.get("needed-task").textContent,/재전송.*아직|아직.*재전송/);
     delete v.summary.read_only_followup_status;await render();
     assert.doesNotMatch(a.elements.get("needed-title").textContent,/재전송/);
+  },
+  async paymentComparison(){
+    const a=await app(),v=fixture();
+    const screen=v.summary.human_request;
+    v.summary.review_request={status:"RESUMED",items:[{item_id:"AMOUNT_REVIEW",state:"VERIFIED"}]};
+    v.summary.payment_followup={outcome:"ALREADY_ACCEPTED",observed_at:"2026-11-26T05:35:54Z"};
+    const render=async()=>{const load=a.click("refresh");a.requests.at(-1).resolve(response(v));await load;};
+    await render();
+    assert.match(a.elements.get("comparison-story").textContent,/점포 접수.*다시 보내지/);
+    assert.match(a.elements.get("review-items").textContent,/금액/);
+    assert.match(a.elements.get("needed-title").textContent,/목록 조건/);
+    await a.click("question-button");
+    assert.equal(a.read("pending.request_id"),screen.request_id);
+    assert.match(a.elements.get("reply-items").textContent,/화면 조회 조건/);
+    await a.click("cancel-reply");
+    delete v.summary.human_request;
+    Object.assign(v.summary,{status:"WAITING_EXTERNAL",next_action:"WAIT_FOR_DISPLAY_PROCESSING"});
+    await render();
+    assert.equal(a.elements.get("action-heading").textContent,"처리 상태");
+    assert.equal(a.elements.get("needed-task").textContent,"");
+    Object.assign(v.summary,{status:"HELD",next_action:"VERIFY_PAYMENT_FOLLOWUP_EVIDENCE"});
+    v.summary.payment_followup.outcome="EVIDENCE_CONFLICT";await render();
+    assert.match(a.elements.get("needed-title").textContent,/주문 운영 담당/);
+    assert.match(a.elements.get("needed-why").textContent,/일치하지/);
+    assert.match(a.elements.get("needed-task").textContent,/접수번호/);
+    v.evidence.receipt={accepted:false,visible:false};await render();
+    assert.match(a.elements.get("receipt-story").textContent,/실제 접수 여부는 미확인/);
+    assert.equal(a.elements.get("receipt-link").textContent,"점포 조회 근거");
+    assert.match(a.elements.get("results").textContent,/점포 주문 접수미확인/);
+    v.summary.payment_followup={outcome:"PRIOR_ATTEMPT_UNCONFIRMED",prior_attempt_id:"attempt-42"};await render();
+    assert.match(a.elements.get("receipt-evidence").textContent,/attempt-42/);
+    assert.equal(a.elements.get("receipt-link").textContent,"점포 조회 근거");
+    v.summary.payment_followup={outcome:"CHECKED_NOT_ACCEPTED"};v.summary.action_id="ACT-42";
+    v.evidence.receipt={accepted:true,visible:false};v.timeline=[{stage:"SEND_OBSERVED"}];await render();
+    assert.match(a.elements.get("comparison-story").textContent,/대조 당시.*이후.*전송.*점포 접수/);
+    assert.equal(a.elements.get("receipt-story").textContent,"");
+    v.timeline=[];await render();
+    assert.doesNotMatch(a.elements.get("comparison-story").textContent,/이후 전송/);
+    v.summary.payment_followup.outcome="EVIDENCE_UNAVAILABLE";await render();
+    assert.match(a.elements.get("needed-why").textContent,/읽을 수 없/);
+    await a.window.fire("pagehide",{persisted:true});
+    assert.equal(a.elements.get("comparison-story").textContent,"");
   },
   async humanPayment(){
     const a=await app(),v=fixture();delete v.summary.human_request;
@@ -172,6 +275,14 @@ if(process.argv[3])tests.closeoutHttpPayload=async()=>{
   const restored=a.click('refresh');a.requests[3].resolve(response(v));await restored;await a.window.fire('pagehide',{persisted:true});concealed(a);
   const show=a.window.fire('pageshow',{persisted:true});a.requests[4].resolve(response({},403));await show;concealed(a);
 };
+if(process.argv[3])tests.departmentDetail=async()=>{
+  const v=JSON.parse(fs.readFileSync(process.argv[3],"utf8")),a=await app();
+  const load=a.click("refresh");a.requests[0].resolve(response(v));await load;
+  assert.match(a.elements.get("owners").textContent,/결제 업무 책임: 결제 운영 담당/);
+  assert.match(a.elements.get("results").textContent,/점포 원본에서 접수와 표시를 확인/);
+  assert.match(a.elements.get("needed-title").textContent,/결제.*담당.*신고된 결제 이상/);
+  assert.match(a.elements.get("review-items").textContent,/신고된 결제 이상/);
+};
 if(process.argv[3])tests.humanHttpPayload=async()=>{
   const v=JSON.parse(fs.readFileSync(process.argv[3],'utf8')),a=await app();assert.equal(v.summary.review_request.status,'PARTIALLY_VERIFIED');assert.equal(v.closeout_assessment.customer_draft.status,'REVIEW_REQUIRED');
   const load=a.click('refresh');a.requests[0].resolve(response(v));await load;assert.match(a.elements.get('review-story').textContent,/일부 확인.*미해결/);assert.match(a.elements.get('review-items').textContent,/금액.*일치 확인/);assert.match(a.elements.get('review-items').textContent,/통화/);assert.match(a.elements.get('closeout-story').textContent,/재검토/);
@@ -190,7 +301,7 @@ tests.nonPaymentHandoff=async()=>{
   assert.match(copy({...sent,stop_requested:true}).headline,/중지/);
   assert.match(copy({status:"READY_FOR_CLOSEOUT"},true).title,/문의 접수 담당/);
   assert.doesNotMatch(copy({status:"READY_FOR_CLOSEOUT"}).headline,/해결됐|표시됐/);
-  assert.match(copy({status:"WAITING_EXTERNAL",next_action:"WAIT_FOR_DISPLAY_PROCESSING"}).title,/주문 운영 담당/);
+  assert.equal(copy({status:"WAITING_EXTERNAL",next_action:"WAIT_FOR_DISPLAY_PROCESSING"}).task,"");
   const filter={needed_action:"REQUEST_SCREEN_FILTER_REVIEW",requested_role:"DISPLAY_REVIEWER"};
   const screenStatus=verification_status=>copy({status:"WAITING_HUMAN",human_request:{...filter,verification_status}},false,true);
   assert.match(screenStatus("PENDING").why,/보고/);

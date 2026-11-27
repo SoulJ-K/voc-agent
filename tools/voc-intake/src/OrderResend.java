@@ -65,10 +65,79 @@ public final class OrderResend {
     static void active(JsonObject scope) {
         VocIntake.require(!NextAction.bool(scope,"stopped") && (scope.get("handover").isJsonNull() || !VocIntake.string(scope.getAsJsonObject("handover"),"status").equals("ACCEPTED")),"현재 중지/사람 인수 범위의 자동 송신 금지");
     }
+    /** 문의별 장부는 분리하고, 같은 가상 원본의 송신 경계만 직렬화한다. */
+    static void dispatchOnce(ExecutionSafety.Inputs in, Path backend, JsonObject state, Path file,
+            JsonObject entry, Path dir, JsonObject manifest, SyntheticOrderService api,
+            JsonObject snapshot, Hooks hooks) throws Exception {
+        JsonObject target = entry.getAsJsonObject("target");
+        Path boundary = backend.resolve(".send.lock");
+        Path reservation = backend.resolve("dispatch.json");
+        try (FileChannel channel = FileChannel.open(boundary, StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS); FileLock lock = WorkLedger.acquire(channel)) {
+            VocIntake.require(lock.isValid() && !Files.isSymbolicLink(reservation), "조치 예약 잠금 필요");
+            JsonObject recorded = null;
+            for (JsonElement raw : state.getAsJsonArray("events")) {
+                JsonObject event = raw.getAsJsonObject();
+                if (!VocIntake.string(event,"type").equals("SEND_ATTEMPT_STARTED")) continue;
+                JsonObject prior = event.getAsJsonObject("data").getAsJsonObject("entry");
+                if (entry.get("operation_key").equals(prior.get("operation_key"))) recorded = prior;
+            }
+            if (Files.exists(reservation, LinkOption.NOFOLLOW_LINKS)) {
+                JsonObject claim = Investigator.read(reservation);
+                if (recorded != null) VocIntake.require(recorded.get("attempt_id").equals(claim.get("attempt_id")),
+                    "원래 장부와 공유 송신 경계 불일치");
+                recorded = claim;
+            }
+            if (recorded != null) {
+                hooks.afterIntent().run();
+                policy(in,target);
+                active(SafetyLedger.scope(state,target));
+                for (String key : List.of("target","operation_key","backend_instance","original_order_digest"))
+                    VocIntake.require(entry.get(key).equals(recorded.get(key)), "기존 조치와 원본·의도 충돌");
+                entry.add("shared_attempt_id",recorded.get("attempt_id").deepCopy());
+                entry.addProperty("phase","SHARED_ATTEMPT");
+                entry.addProperty("outcome","SEND_UNCERTAIN");
+                entry.addProperty("next_action","VERIFY_EXTERNAL_RESULT");
+                ResendLedger.append(state,file,"SHARED_ATTEMPT_LINKED",entry);
+                manifest.add("shared_attempt_id",entry.get("shared_attempt_id").deepCopy());
+                manifest.addProperty("transmission_status","EXISTING_ATTEMPT_READ_ONLY");
+                return;
+            }
+            VocIntake.require(NextAction.route(target, SyntheticOrderService.observations(
+                snapshot.getAsJsonObject("origins"),target,VocIntake.string(snapshot,"version")))
+                .action().equals("CHECK_RESEND_SAFETY"), "현재 원본은 재전송 대상이 아닙니다");
+            entry.addProperty("phase","ATTEMPT_RECORDED");
+            entry.addProperty("outcome","SEND_UNCERTAIN");
+            entry.addProperty("next_action","VERIFY_EXTERNAL_RESULT");
+            ResendLedger.append(state,file,"SEND_ATTEMPT_STARTED",entry);
+            manifest.addProperty("transmission_status","SEND_UNCERTAIN");
+            save(dir,"manifest.json",manifest);
+            JsonObject request = SyntheticOrderService.request(target,snapshot);
+            save(dir,"request.json",request);
+            try {
+                hooks.afterIntent().run();
+                VocIntake.require(ExecutionSafety.preparationScope(policy(in,target)).equals(
+                    ExecutionSafety.preparationScope(entry.getAsJsonObject("policy"))), "송신 직전 권한·정책 변경");
+                active(SafetyLedger.scope(state,target));
+                JsonObject claim = new JsonObject();
+                for (String key : List.of("action_id","target","operation_key","backend_instance","original_order_digest","attempt_id"))
+                    claim.add(key,entry.get(key).deepCopy());
+                WorkLifecycle.persist(reservation,claim);
+                var reply = hooks.wire().call(api,"POST",request);
+                save(dir,"send-response.json",reply.body());
+                manifest.addProperty("send_http_status",reply.code());
+            } catch (Exception lost) {
+                manifest.addProperty("send_response_status","MISSING_OR_UNKNOWN");
+                manifest.addProperty("send_response_error",lost.getClass().getSimpleName());
+                save(dir,"manifest.json",manifest);
+            }
+        }
+    }
+
     static Path run(ExecutionSafety.Inputs in,Path backend,String actionId) throws Exception {return run(in,backend,actionId,new Hooks(()->{},SyntheticOrderService::call,()->{}));}
     static Path run(ExecutionSafety.Inputs in,Path backend,String actionId,Hooks hooks) throws Exception {
         VocIntake.require(actionId!=null && actionId.matches("ACT-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),"실행 번호 형식 오류");JsonObject context=ExecutionSafety.context(in),target=context.getAsJsonObject("target");ExecutionSafety.rights(in.policy(),target,in.actor(),"READ_SAFETY");
-        JsonObject prepared=SafetyLedger.locked(in.store(),(state,file)-> {JsonObject p=SafetyLedger.existing(state,ExecutionSafety.key(target));VocIntake.require(p!=null && VocIntake.string(p,"action_id").equals(actionId),"6번 준비 의도와 연결된 실행 번호 필요");for(String k:List.of("work_id","decision_event_id","work_record")) VocIntake.require(p.get(k).equals(context.get(k)),"다른 업무·판단의 의도 재사용 금지");return p;});
+        JsonObject prepared=SafetyLedger.locked(in.store(),(state,file)-> {JsonObject p=SafetyLedger.preparation(state,context);VocIntake.require(p!=null && VocIntake.string(p,"action_id").equals(actionId),"6번 준비 의도와 연결된 실행 번호 필요");for(String k:List.of("work_id","decision_event_id","work_record")) VocIntake.require(p.get(k).equals(context.get(k)),"다른 업무·판단의 의도 재사용 금지");return p;});
         if(SafetyLedger.locked(in.store(),(state,file)->ResendLedger.view(state,actionId))!=null) return verify(in.policy(),in.store(),backend,in.runs(),in.actor(),actionId);
         JsonObject policy=policy(in,target);
         VocIntake.require(!in.work().toAbsolutePath().getParent().toRealPath().equals(in.store().toRealPath()),"업무와 실행 장부의 잠금 폴더 분리 필요");Files.createDirectories(in.runs());Path dir=Files.createDirectory(in.runs().toAbsolutePath().resolve("resend-"+UUID.randomUUID()));
@@ -77,14 +146,20 @@ public final class OrderResend {
             try {
                 JsonObject snapshot=validateSnapshot(hooks.wire().call(api,"GET",null),target,null);save(dir,"before.json",snapshot);String instance=VocIntake.string(snapshot,"instance_id"),orderDigest=ReviewLedger.hash(snapshot.getAsJsonObject("origins").get("order").toString());
                 JsonObject original=ReviewLedger.response(prepared.getAsJsonObject("observations"),"get_order").getAsJsonObject("data");VocIntake.require(original.equals(snapshot.getAsJsonObject("origins").get("order")),"준비 뒤 원본 주문 내용 변경. 새 판단 필요");
-                VocIntake.require(NextAction.route(target,SyntheticOrderService.observations(snapshot.getAsJsonObject("origins"),target,VocIntake.string(snapshot,"version"))).action().equals("CHECK_RESEND_SAFETY"),"이미 접수되었거나 부적격인 현재 원본. 새 송신 금지");
+
                 hooks.beforeBoundary().run();JsonObject result=SafetyLedger.locked(in.store(),(state,file)-> {
                     Path workLock=in.work().toAbsolutePath().getParent().resolve(".store.lock");VocIntake.require(!Files.isSymbolicLink(workLock),"업무 잠금 링크 금지");
                     try(FileChannel channel=FileChannel.open(workLock,StandardOpenOption.CREATE,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);FileLock lock=WorkLedger.acquire(channel)) {
                         VocIntake.require(lock.isValid() && ExecutionSafety.context(in).equals(context),"송신 직전 업무·인수·판단 변경");VocIntake.require(ExecutionSafety.preparationScope(policy(in,target)).equals(ExecutionSafety.preparationScope(policy)),"송신 직전 관련 권한·정책 변경");active(SafetyLedger.scope(state,target));VocIntake.require(ResendLedger.view(state,actionId)==null,"기존 송신/결과불명 이력 재실행 금지");
+                        Path claimFile=backend.resolve("dispatch.json");
+                        if (Files.exists(claimFile,LinkOption.NOFOLLOW_LINKS)) {
+                            VocIntake.require(Files.isRegularFile(claimFile,LinkOption.NOFOLLOW_LINKS)
+                                && !VocIntake.string(Investigator.read(claimFile),"action_id").equals(actionId),
+                                "이 문의의 송신 의도가 장부에서 사라졌습니다. 원래 장부 대조 필요");
+                        }
                         JsonObject e=new JsonObject();e.addProperty("action_id",actionId);e.addProperty("operation_key",ExecutionSafety.key(target));e.addProperty("backend_instance",instance);e.add("work_id",context.get("work_id").deepCopy());e.add("decision_event_id",context.get("decision_event_id").deepCopy());e.addProperty("actor",in.actor());e.add("target",target.deepCopy());e.add("expected_version",snapshot.get("version").deepCopy());e.addProperty("original_order_digest",orderDigest);e.addProperty("attempt_id","ATTEMPT-"+UUID.randomUUID());e.add("policy",policy(in,target));JsonObject checks=new JsonObject();for(String gap:NextAction.SAFETY_GAPS) checks.add(gap,ExecutionSafety.check("PASS",switch(gap) {case "EXTERNAL_CONDITIONAL_EXECUTION","FRESH_STATE_AT_EXECUTION" -> "SERVER_COMPARE_VERSION_AND_ELIGIBILITY_UNDER_SINGLE_COMMIT_LOCK";case "EXTERNAL_IDEMPOTENCY" -> "SERVER_PERSISTENT_CANONICAL_KEY_AND_PAYLOAD_CHECK";case "PRE_SEND_RECORD" -> "INTENT_AND_ATTEMPT_MUST_BE_PERSISTED_BEFORE_POST";default -> "CURRENT_SCOPED_LOCAL_SYNTHETIC_CHECK";}));e.add("checks",checks);e.addProperty("phase","INTENT");e.addProperty("outcome","NOT_SENT");e.add("verification",JsonNull.INSTANCE);e.addProperty("recorded_at",Instant.now().toString());e.addProperty("resolved",false);e.addProperty("customer_response_status","NOT_SENT");e.addProperty("next_action","WAIT_FOR_EXECUTION");
-                        ResendLedger.append(state,file,"SEND_INTENT_RECORDED",e);hooks.afterIntentRecorded().run();e.addProperty("phase","ATTEMPT_RECORDED");e.addProperty("outcome","SEND_UNCERTAIN");e.addProperty("next_action","VERIFY_EXTERNAL_RESULT");ResendLedger.append(state,file,"SEND_ATTEMPT_STARTED",e);manifest.addProperty("transmission_status","SEND_UNCERTAIN");save(dir,"manifest.json",manifest);JsonObject request=SyntheticOrderService.request(target,snapshot);save(dir,"request.json",request);
-                        try {hooks.afterIntent().run();VocIntake.require(ExecutionSafety.preparationScope(policy(in,target)).equals(ExecutionSafety.preparationScope(policy)),"HTTP 송신 직전 현재 실행 권한·정책 변경");active(SafetyLedger.scope(state,target));var sent=hooks.wire().call(api,"POST",request);save(dir,"send-response.json",sent.body());manifest.addProperty("send_http_status",sent.code());} catch(Exception lost) {manifest.addProperty("send_response_status","MISSING_OR_UNKNOWN");manifest.addProperty("send_response_error",lost.getClass().getSimpleName());save(dir,"manifest.json",manifest);}
+                        ResendLedger.append(state,file,"SEND_INTENT_RECORDED",e);hooks.afterIntentRecorded().run();
+                        dispatchOnce(in, backend, state, file, e, dir, manifest, api, snapshot, hooks);
                         JsonObject after;try {ExecutionSafety.rights(in.policy(),target,in.actor(),"READ_SAFETY");after=validateSnapshot(hooks.wire().call(api,"GET",null),target,instance);ExecutionSafety.rights(in.policy(),target,in.actor(),"READ_SAFETY");save(dir,"verification.json",after);}
                         catch(Exception unknown) {manifest.addProperty("record_status","ATTEMPT_RECORDED_RESULT_UNCONFIRMED");manifest.addProperty("verification_error",unknown.getClass().getSimpleName()+": "+unknown.getMessage());e.addProperty("outcome","RESULT_UNKNOWN");e.addProperty("next_action","READ_STATUS_ONLY_NO_RESEND");return e;}
                         observed(e,after);save(dir,"known-result-before-ledger.json",e);try {hooks.afterVerification().run();ResendLedger.append(state,file,"SEND_RESULT_OBSERVED",e);} catch(Exception recordFailure) {manifest.addProperty("record_status","FAILED_RESULT_KNOWN");manifest.addProperty("record_error",recordFailure.getClass().getSimpleName()+": "+recordFailure.getMessage());}return e;

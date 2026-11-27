@@ -103,8 +103,11 @@ public final class HumanReview {
         JsonObject after=WorkLifecycle.change(file,workId,VocIntake.string(WorkLifecycle.startEvent(before,workId),"run_id"),type,data);return ReviewLedger.request(after,workId,VocIntake.string(data,"request_id"));
     }
     static JsonObject create(Path file,String workId,Path policyFile,String actor) throws Exception {
+        return create(file,workId,policyFile,actor,false);
+    }
+    static JsonObject create(Path file,String workId,Path policyFile,String actor,boolean mixed) throws Exception {
         JsonObject record=Investigator.read(file),policy=Investigator.read(policyFile);WorkLedger.validateRecord(record);ReviewLedger.service(policy,actor);
-        JsonObject request=ReviewLedger.build(record,workId,policy),data=new JsonObject();data.add("request",request);
+        JsonObject request=ReviewLedger.build(record,workId,policy,mixed),data=new JsonObject();data.add("request",request);
         JsonObject after=WorkLifecycle.change(file,workId,VocIntake.string(WorkLifecycle.startEvent(record,workId),"run_id"),"HUMAN_REVIEW_CREATED",data);
         return ReviewLedger.request(after,workId,VocIntake.string(request,"request_id"));
     }

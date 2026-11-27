@@ -11,7 +11,7 @@
 ORDER_VISIBILITY: 주문이나 점포 주문 목록의 조회·표시 문제 → ORDER_OPERATIONS
 PAYMENT_ISSUE: 결제 승인·청구·결제 금액 자체의 문제 → PAYMENT_OPERATIONS
 OTHER: 나머지 문의 또는 분류 근거 부족 → VOC_TRIAGE
-복합 문의는 필요한 분류와 팀을 각각 반환합니다. OTHER는 다른 분류와 섞지 않습니다.
+복합 문의는 필요한 분류와 팀을 각각 반환합니다. OTHER는 다른 분류와 섞지 않습니다. 결제 신고 전체가 주문 원본과 결제 원본의 금액·통화 일치 여부인 경우에만 PAYMENT_ISSUE 항목에 "payment_scope":"ORDER_PAYMENT_AMOUNT_CURRENCY"를 추가합니다. 이중 청구, 실제 청구서 차이, 다른 결제 이상이나 불명확한 신고에는 이 필드를 생략합니다.
 
 마크다운 없이 JSON 객체 하나만 반환하세요. 정확히 아래 필드만 사용합니다.
 {

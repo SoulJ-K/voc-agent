@@ -62,12 +62,12 @@ public final class InquiryPortalTest {
             var detailHome=request(detail,"GET","/",null,null,null);String detailToken=token(detailHome);JsonObject displayed=json(request(detail,"GET","/api/view",null,null,null));
             ok(displayed.getAsJsonObject("inquiry").get("source_record_id").getAsString().equals("500000000000001") && displayed.getAsJsonObject("actions").get("question").getAsBoolean(),"기존 원문/사람응답 버튼 연결");
             ok(before.equals(InquiryCatalogTest.hashes(f.dir())),"열기/상세 GET도 업무 파일 무변경");
-            Path flow=SalesforceDiscoveryTest.flow(f,"500000000000001");JsonObject q=ScreenReviewTest.reply(flow,"portal-question-001","QUESTION");navigationSecurity(detail,detailToken,f.dir(),q);JsonObject stateBefore=VocWorkflow.load(flow);String backendBefore=VocWorkflow.digest(flow.resolve("backend/service.json"));
+            Path flow=SalesforceDiscoveryTest.flow(f,"500000000000001");JsonObject q=ScreenReviewTest.reply(flow,"portal-question-001","QUESTION");navigationSecurity(detail,detailToken,f.dir(),q);JsonObject stateBefore=VocWorkflow.load(flow);String backendBefore=VocWorkflow.digest(WorkflowTest.orderBackend(flow).resolve("service.json"));
             var receipt=request(detail,"POST","/api/reply",q,detailToken,detail);ok(receipt.statusCode()==200 && json(receipt).getAsJsonObject("view").has("explanation"),"기존 질문 처리기 응답 연결");
             String hash=VocWorkflow.digest(flow.resolve("screen-review.json"));ok(request(detail,"POST","/api/reply",q,detailToken,detail).statusCode()==200 && hash.equals(VocWorkflow.digest(flow.resolve("screen-review.json"))),"같은 응답 재제출은 기존 중복 경계 적용");
             JsonObject human=json(request(detail,"GET","/api/view",null,null,null)).getAsJsonObject("summary").getAsJsonObject("human_request"),accept=new JsonObject();accept.add("request_id",human.get("request_id"));accept.add("request_version",human.get("version"));accept.add("work_id",human.get("work_id"));
             ok(request(detail,"POST","/api/accept",accept,detailToken,detail).statusCode()==200 && VocWorkflow.show(flow).getAsJsonObject("human_request").get("acceptance_status").getAsString().equals("ACCEPTED"),"기존 검토 인수 경로 그대로 사용");
-            JsonObject stateAfter=VocWorkflow.load(flow);for(String key:List.of("workflow_id","inquiry_id","work_id","action_id","ai_calls")) ok(stateBefore.get(key).equals(stateAfter.get(key)),"질문·중복·인수에서 기존 엔진 식별/AI 횟수 보존: "+key);ok(backendBefore.equals(VocWorkflow.digest(flow.resolve("backend/service.json"))),"질문·인수·중복에서 주문 상태/접수 무변경");
+            JsonObject stateAfter=VocWorkflow.load(flow);for(String key:List.of("workflow_id","inquiry_id","work_id","action_id","ai_calls")) ok(stateBefore.get(key).equals(stateAfter.get(key)),"질문·중복·인수에서 기존 엔진 식별/AI 횟수 보존: "+key);ok(backendBefore.equals(VocWorkflow.digest(WorkflowTest.orderBackend(flow).resolve("service.json"))),"질문·인수·중복에서 주문 상태/접수 무변경");
             JsonObject related=json(request(base,"POST","/api/related",payload("order_id","ORDER-TEST-001"),csrf,base));ok(related.getAsJsonArray("inquiries").size()==2 && !related.get("current_external_verified").getAsBoolean(),"B의 정확 주문 조회를 허용 행에 연결");
             ok(request(base,"POST","/api/related",payload("url","file:///etc/passwd"),csrf,base).statusCode()==403,"관련조회에 경로/URL 금지");
             JsonObject policy=VocInboxRunner.read(flow.resolve("screen-review-policy.json"));policy.getAsJsonArray("service_permissions").remove(new JsonPrimitive("READ_SCREEN_REVIEW"));WorkLifecycle.persist(flow.resolve("screen-review-policy.json"),policy);
@@ -83,11 +83,48 @@ public final class InquiryPortalTest {
             System.out.println("PASS portal.null-reviewer-readonly");
         }
     }
+    static void resumesDisplayObservation() throws Exception {
+        var f=SalesforceDiscoveryTest.fixture();
+        Path config=Path.of(VocIntake.string(f.config().getAsJsonArray("targets").get(0).getAsJsonObject(),"workflow_config"));
+        JsonObject engine=VocWorkflow.read(config);
+        engine.addProperty("screen_fixture","PENDING");
+        WorkLifecycle.persist(config,engine);
+        SalesforceDiscoveryTest.run(f,(settings,since)->SalesforceDiscoveryTest.page(f.first()),scope->SalesforceConnectionTest.model());
+        Path flow=SalesforceDiscoveryTest.flow(f,"500000000000001"),registry=InquiryCatalogTest.registry(f);
+        JsonObject state=VocWorkflow.load(flow);
+        ok(VocIntake.string(state,"status").equals("WAITING_EXTERNAL"),"포털에 반영 대기 문의 수신");
+        try(var running=new InquiryPortal(registry,null,VocWorkflowTest.TOOL)) {
+            running.observePending();
+            ok(state.equals(VocWorkflow.load(flow)),"다음 조회 시각 전에 포털이 조회하지 않음");
+        }
+        state.getAsJsonObject("display_recheck").addProperty("due_at",java.time.Instant.now().minusSeconds(1).toString());
+        VocWorkflow.save(flow,state);
+        try(var restarted=new InquiryPortal(registry,null,VocWorkflowTest.TOOL)) {
+            ok(restarted.server.getAddress().getPort()>0,"포털 재시작");
+            long timeout=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
+            JsonObject current;
+            do {
+                current=VocWorkflow.load(flow);
+                if(WorkLedger.integer(current.getAsJsonObject("display_recheck"),"attempts")==1 &&
+                    "WAITING_EXTERNAL_PROCESSING".equals(VocIntake.string(current,"stage"))) break;
+                Thread.sleep(25);
+            } while(System.nanoTime()<timeout);
+            ok(WorkLedger.integer(current.getAsJsonObject("display_recheck"),"attempts")==1 &&
+                "WAITING_EXTERNAL_PROCESSING".equals(VocIntake.string(current,"stage")),"포털 재시작 시 화면을 열지 않아도 같은 문의를 실제 재조회");
+            Path stop=Path.of(VocIntake.string(f.config(),"stop_file"));
+            Files.createFile(stop);
+            current.getAsJsonObject("display_recheck").addProperty("due_at",java.time.Instant.now().minusSeconds(1).toString());
+            VocWorkflow.save(flow,current);
+            restarted.observePending();
+            ok(current.equals(VocWorkflow.load(flow)),"장부 중지 뒤 재조회 금지");
+        }
+        System.out.println("PASS portal.persisted-display-recheck-on-restart-without-page-get-and-registry-stop");
+    }
     static void demo() throws Exception {
         var f=InquiryCatalogTest.waiting();var settings=new SalesforceDiscoveryRunner.Settings(f.settings(),true);var runner=new SalesforceDiscoveryRunner(settings,(s,t)->SalesforceDiscoveryTest.page(),scope->{throw new AssertionError("화면 시연에서 엔진 재실행 금지");});
-        JsonObject received=f.first().deepCopy();received.addProperty("Id","500000000000003");received.addProperty("Subject",VocIntake.string(f.config(),"namespace")+": 수신 대기");runner.store(received);
-        JsonObject unknown=received.deepCopy();unknown.addProperty("Id","500000000000004");unknown.addProperty("Subject",VocIntake.string(f.config(),"namespace")+": 결과불명");runner.store(unknown);Path job=InquiryCatalogTest.registry(f).resolve("jobs/500000000000004");VocInboxRunner.create(job.resolve("attempt.json"),VocInboxRunner.read(job.resolve("record.json")));
+        JsonObject received=f.first().deepCopy();received.addProperty("Id","500000000000003");received.addProperty("Subject",VocIntake.string(f.config(),"namespace")+": 주문이 접수됐는지 알 수 없어요");received.addProperty("Description","결제 후 주문 접수 안내를 받지 못했습니다. 점포에서 주문을 받았는지 궁금합니다.");runner.store(received);
+        JsonObject unknown=received.deepCopy();unknown.addProperty("Id","500000000000004");unknown.addProperty("Subject",VocIntake.string(f.config(),"namespace")+": 주문을 다시 보내면 두 번 접수되나요?");unknown.addProperty("Description","점포에서 주문이 안 보인다고 해서요. 다시 보내기 전에 먼저 접수된 건이 있는지 확인해 주세요.");runner.store(unknown);Path job=InquiryCatalogTest.registry(f).resolve("jobs/500000000000004");VocInboxRunner.create(job.resolve("attempt.json"),VocInboxRunner.read(job.resolve("record.json")));
         try(var server=(AutoCloseable)portal(InquiryCatalogTest.registry(f),"HUMAN-TEST-001")) {JsonObject out=new JsonObject();out.addProperty("url",origin(server));out.addProperty("registry",InquiryCatalogTest.registry(f).toString());System.out.println(out);System.out.flush();new java.util.concurrent.CountDownLatch(1).await();}
     }
-    public static void main(String[] args) throws Exception {if(args.length==1 && args[0].equals("demo")) {demo();return;}clickAndRespond();readonly();}
+    public static void main(String[] args) throws Exception {if(args.length==1 && args[0].equals("demo")) {demo();return;}resumesDisplayObservation();clickAndRespond();readonly();}
 }
