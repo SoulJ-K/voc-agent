@@ -79,7 +79,10 @@ public final class InquiryServer implements AutoCloseable {
                 JsonObject choice=payload.deepCopy();choice.remove("version");
                 receipt=DisplayPolicyRouting.decide(root,reviewer,choice);
             } else if(path.equals("/api/accept")) {
-                VocIntake.fields(payload,"request_id","request_version","work_id");JsonObject request=VocWorkflow.reviewRequest(root,VocWorkflow.load(root));VocIntake.require(request.get("request_id").equals(payload.get("request_id")) && request.get("work_id").equals(payload.get("work_id")) && WorkLedger.integer(request,"version")==WorkLedger.integer(payload,"request_version"),"검토 인수의 요청·버전·업무 불일치");receipt=VocWorkflow.acceptReview(root,reviewer,payload.get("request_id"));
+                boolean transfer=new JsonPrimitive("DEPARTMENT_TRANSFER").equals(payload.get("scope"));
+                VocIntake.fields(payload,transfer ? new String[]{"request_id","request_version","work_id","scope"} : new String[]{"request_id","request_version","work_id"});
+                JsonObject request=VocWorkflow.reviewRequest(root,VocWorkflow.load(root));VocIntake.require(request.get("request_id").equals(payload.get("request_id")) && request.get("work_id").equals(payload.get("work_id")) && WorkLedger.integer(request,"version")==WorkLedger.integer(payload,"request_version"),"검토 인수의 요청·버전·업무 불일치");receipt=transfer ? DepartmentTransfer.change(root,"accept",reviewer,VocIntake.string(payload,"request_id"),"",java.time.Clock.systemUTC())
+                    : VocWorkflow.acceptReview(root,reviewer,payload.get("request_id"));
             } else {receipt=VocWorkflow.handleReview(root,reviewer,payload,tool,reviewTransport);String state=VocIntake.string(receipt,"receipt_state");newResponse=state.equals("RECORDED_AND_VERIFICATION_ATTEMPTED") || (new JsonPrimitive("PAYMENT_CONSISTENCY_REVIEW_ONLY").equals(receipt.get("handler_kind")) && Set.of("WAITING_REMAINING_CONDITIONS","READ_ONLY_NEXT_ACTION_RECORDED","RECORDED_FOLLOWUP_HELD_NO_RETRY").contains(state));}
             if(reflection!=null && newResponse) reflection.afterResponse();
             JsonObject out=new JsonObject();out.add("receipt",receipt);
