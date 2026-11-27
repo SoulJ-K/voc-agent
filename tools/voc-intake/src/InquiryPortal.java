@@ -11,6 +11,7 @@ import java.util.concurrent.*;
 public final class InquiryPortal implements AutoCloseable {
     private final ScheduledExecutorService displayWorker=Executors.newSingleThreadScheduledExecutor();
     final InquiryCatalog catalog;
+    final StaffLogin.Session staffSession=StaffLogin.openingSession();
     final Path tool;
     final String token=UUID.randomUUID().toString().replace("-","");
     final HttpServer server;
@@ -30,8 +31,12 @@ public final class InquiryPortal implements AutoCloseable {
         catalog=new InquiryCatalog(registry,reviewer);catalog.view();tool=toolDirectory.toAbsolutePath().normalize();VocInboxRunner.noLinks(tool);
         reflections=reflectionSettings==null?Map.of():loadReflections(reflectionSettings,testSf);
         server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),16);
-        server.setExecutor(executor);server.createContext("/",this::handle);server.start();
-        displayWorker.scheduleWithFixedDelay(this::observePending,0,10,TimeUnit.SECONDS);
+        server.setExecutor(executor);server.createContext("/",x->{
+            var session=staffSession;
+            if(session==null) handle(x);else session.dispatch(x,origin(),token,this::handle);
+        });server.start();
+        // Employee sign-in opens a view. Only the host portal owns the background recheck job.
+        if(staffSession==null) displayWorker.scheduleWithFixedDelay(this::observePending,0,10,TimeUnit.SECONDS);
     }
     void observePending() {
         try {
@@ -73,6 +78,8 @@ public final class InquiryPortal implements AutoCloseable {
         VocIntake.require(detail.root.equals(selected.flow()),"기존 상세 연결 변경");detail.view();return detail.origin();
     }
     void respond(HttpExchange x,int status,String type,String text) throws java.io.IOException {
+        var session=staffSession;
+        if(session!=null && type.equals("text/html")) text=session.decorate(text,token);
         byte[] bytes=text.getBytes(StandardCharsets.UTF_8);var h=x.getResponseHeaders();h.set("Content-Type",type+"; charset=utf-8");h.set("Cache-Control","no-store");h.set("X-Content-Type-Options","nosniff");h.set("Referrer-Policy","no-referrer");
         h.set("Content-Security-Policy","default-src 'none'; script-src 'nonce-"+token+"'; style-src 'nonce-"+token+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");x.sendResponseHeaders(status,bytes.length);x.getResponseBody().write(bytes);
     }

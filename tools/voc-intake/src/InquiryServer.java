@@ -30,7 +30,10 @@ public final class InquiryServer implements AutoCloseable {
         reviewTransport=Objects.requireNonNull(transport);
         if(reflection!=null) {VocIntake.require(reviewer!=null,"CRM 응답 연결에는 명시 검토자 필요");reflection.requireFlow(root);}
         InquirySummary.view(root,reviewer);
-        server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),16);server.setExecutor(executor);server.createContext("/",this::handle);server.start();
+        server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),16);server.setExecutor(executor);server.createContext("/",x->{
+            var session=workspace==null?null:workspace.staffSession;
+            if(session==null) handle(x);else session.dispatch(x,origin(),token,this::handle);
+        });server.start();
     }
     JsonObject view() throws Exception {
         var before=InquiryCloseoutAssessment.fingerprint(root);
@@ -43,6 +46,8 @@ public final class InquiryServer implements AutoCloseable {
     String origin() {return "http://127.0.0.1:"+server.getAddress().getPort();}
     static JsonObject object(String key,String value) {JsonObject out=new JsonObject();out.addProperty(key,value);return out;}
     void respond(HttpExchange x,int status,String type,String text) throws java.io.IOException {
+        var session=workspace==null?null:workspace.staffSession;
+        if(session!=null && type.equals("text/html")) text=session.decorate(text,token);
         byte[] bytes=text.getBytes(StandardCharsets.UTF_8);x.getResponseHeaders().set("Content-Type",type+"; charset=utf-8");x.getResponseHeaders().set("Cache-Control","no-store");x.getResponseHeaders().set("X-Content-Type-Options","nosniff");x.getResponseHeaders().set("Referrer-Policy","no-referrer");x.getResponseHeaders().set("Content-Security-Policy","default-src 'none'; script-src 'nonce-"+token+"'; style-src 'nonce-"+token+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");x.sendResponseHeaders(status,bytes.length);x.getResponseBody().write(bytes);
     }
     synchronized void handle(HttpExchange x) throws java.io.IOException {
