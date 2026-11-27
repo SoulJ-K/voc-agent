@@ -413,14 +413,16 @@ function render() {
   if(hasFilter) {
     settingsRows.push(["화면 조사 시각",settings.observed_at ? fmt(settings.observed_at) : null],
       ["당시 주문 상태",settings.order_status],["목록에 포함되는 상태",settings.allowed_statuses?.join(", ")],
-      ["설정 이름",settings.configuration_name],["설정 원본",settings.configuration_location],
-      ["적용한 조건",usage],["오설정 여부",settings.misconfiguration],["설정 버전",settings.configuration_version],
-      ["조회 번호",settings.query_id],["조건을 확인한 코드",method],["코드 위치 정보",debug],
-      ["소스 버전",implementation?.source_version],["코드 위치",settings.code_location]);
+      ["설정 이름",settings.configuration_name],["가상 플랫폼 설정 원본",settings.configuration_location],
+      ["조사 응답 보관 위치",settings.record_location],["조사 당시 실사용 조건",usage],
+      ["오설정 여부",settings.misconfiguration],["설정 버전",settings.configuration_version],
+      ["조회 번호",settings.query_id],["조사 당시 조건 재평가 구현",method],
+      ["실행 클래스 디버그 메타정보 (파일명·행)",debug],["소스 버전",implementation?.source_version],
+      ["구현 코드 위치",settings.code_location]);
   }
-  evidenceRows("settings-evidence",settingsRows.filter(([,value])=>value!=null && value!=="미확인"));
+  evidenceRows("settings-evidence",settingsRows);
   set("receipt-notice","");
-  set("settings-notice",hasFilter ? "표시 조건은 화면을 조사했을 때의 설정입니다." : "");
+  set("settings-notice",hasFilter ? settings.notice || "표시 조건은 화면을 조사했을 때의 설정입니다." : "");
   set("owners",`문의 책임: ${roles[s.inquiry_responsible_role] || s.inquiry_responsible_role} · 업무 책임: ${roles[s.work_responsible_role] || s.work_responsible_role || "아직 미정"}`);
   if(departments) {
     const owner=departments.payment.responsible_role;
