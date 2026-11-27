@@ -28,13 +28,15 @@ public final class WorkLifecycle {
             event.addProperty("at",Instant.now().toString());event.addProperty("work_id",workId);event.addProperty("run_id",runId);event.add("data",data.deepCopy());
             if(type.equals("HUMAN_REPLY_RECEIVED")) {
                 JsonObject answers=new JsonObject();
+                boolean investigation=false;
                 JsonObject request=ReviewLedger.active(record,workId,data);
                 for(JsonElement raw:data.getAsJsonObject("reply").getAsJsonArray("items")) {
                     JsonObject item=raw.getAsJsonObject();
+                    investigation |= "INVESTIGATE".equals(VocIntake.string(item,"kind"));
                     if("QUESTION".equals(VocIntake.string(item,"kind")))
                         answers.addProperty(VocIntake.string(item,"item_id"),InquiryQuestion.payment(request,item));
                 }
-                event.addProperty("review_projection_version",answers.isEmpty()?2:3);
+                event.addProperty("review_projection_version",investigation ? 4 : (answers.isEmpty()?2:3));
                 if(!answers.isEmpty()) event.add("question_answers",answers);
             }
             if(WorkLedger.integer(record,"schema_version")==1) {record.addProperty("schema_version",2);record.add("progress_events",new JsonArray());}

@@ -56,6 +56,26 @@ public final class InquiryHumanResponseIntegrationTest {
             JsonObject v=partial.getAsJsonObject("view");check(v.getAsJsonObject("summary").getAsJsonObject("review_request").get("status").equals(new JsonPrimitive("PARTIALLY_VERIFIED")),"current request partial state");
             check(DraftCloseoutIntegrationTest.state(v,"customer_draft").equals("REVIEW_REQUIRED") && CustomerDraftTest.post(s,edit)==409,"changed verification refuses old draft edit");
             WorkLifecycle.persist(Path.of(System.getenv("TMPDIR")).resolve("human-detail-partial-view.json"),v);
+            JsonObject verified=v.getAsJsonObject("summary").getAsJsonObject("review_request");
+            JsonObject ask=HumanReviewTest.reply(r,"detail-receipt-question","AMOUNT_REVIEW","QUESTION");
+            ask.getAsJsonArray("items").get(0).getAsJsonObject().addProperty("message","점포에서 주문을 접수했나요?");
+            post(s,"/api/reply",ask);
+            JsonObject investigate=HumanReviewTest.reply(r,"detail-receipt-investigation","AMOUNT_REVIEW","INVESTIGATE");
+            investigate.getAsJsonArray("items").get(0).getAsJsonObject().addProperty("message","점포 접수 내역과 주문 전송 이력을 다시 확인해 주세요.");
+            JsonObject held=post(s,"/api/reply",investigate).getAsJsonObject("view").getAsJsonObject("summary");
+            check(held.getAsJsonObject("reinvestigation").get("status").getAsString().equals("HELD"),"추가조사용 AI 미연결이면 요청 보류");
+            JsonObject remaining=held.getAsJsonObject("review_request");
+            check(verified.get("items").equals(remaining.get("items")) && verified.get("status").equals(remaining.get("status")),
+                "점포 접수 추가조사로 이미 검증한 결제 항목 또는 남은 통화 조건 변경 금지");
+            JsonObject legacy=read(work);
+            String wid=VocIntake.string(original,"work_id");
+            JsonObject recorded=ReviewLedger.last(legacy,wid,"HUMAN_REPLY_RECEIVED");
+            check(WorkLedger.integer(recorded,"review_projection_version")==4,"새 추가조사 수신 규칙을 기록");
+            recorded.addProperty("review_projection_version",2);
+            WorkLedger.validateRecord(legacy);
+            JsonObject legacyRequest=ReviewLedger.request(legacy,wid,VocIntake.string(r,"request_id"));
+            check("NEEDS_MORE_INVESTIGATION".equals(VocIntake.string(ReviewLedger.findItem(legacyRequest,"AMOUNT_REVIEW"),"state")),
+                "기존 이력을 읽을 때 과거 기록의 검증 기준을 유지");
             correct(flow,true);JsonObject finalReply=HumanReviewTest.reply(r,"detail-currency","CURRENCY_REVIEW","CORRECTION_REPORTED"),done=post(s,"/api/reply",finalReply),receipt=done.getAsJsonObject("receipt");
             check(calls[0]==3 && VocIntake.string(receipt.getAsJsonObject("manifest"),"state").equals("READ_ONLY_NEXT_ACTION_RECORDED") && VocIntake.string(receipt.getAsJsonObject("request"),"status").equals("RESUMED"),"single HTTP receipt current verification and real readonly resume");
             JsonObject summary=done.getAsJsonObject("view").getAsJsonObject("summary");
