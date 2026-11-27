@@ -1,0 +1,11 @@
+<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>직원 로그인 · VOC 운영실</title>
+<style nonce="@@TOKEN@@">
+*{box-sizing:border-box}body{margin:0;background:#f5f6f4;color:#202c29;font:16px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}header{background:#132e29;color:white;padding:20px clamp(20px,5vw,80px);font-size:21px;font-weight:700}header b{background:#a4e6ce;color:#173d32;border-radius:8px;padding:3px 9px;margin-right:10px}main{margin:clamp(48px,13vh,150px) auto;padding:32px;width:min(92%,420px);background:white;border:1px solid #d4dfd8;border-radius:12px}h1{font-size:30px;margin:0}p{color:#475953}label{display:block;font-weight:600;margin:14px 0 5px}input,button{width:100%;padding:12px;font:inherit;border:1px solid #82988d;border-radius:6px}button{background:#205641;color:white;margin-top:22px;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #008672;outline-offset:2px}#error{color:#902d21}
+</style></head><body><header><b>≋</b> VOC 운영실</header><main><h1>직원 로그인</h1><p>가상 직원 계정으로 팀 작업함을 엽니다.</p><form id="login"><label for="account">직원 아이디</label><input id="account" autocomplete="username" required><label for="password">비밀번호</label><input id="password" type="password" autocomplete="current-password" required><button>로그인</button><p id="error" role="alert"></p></form></main>
+<script nonce="@@TOKEN@@">
+const form=document.getElementById('login');
+form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('button');button.disabled=true;
+ try{const response=await fetch('/staff/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:form.account.value,password:form.password.value})});
+ if(!response.ok)throw Error('계정과 비밀번호를 확인해 주세요.');form.reset();location.replace((await response.json()).url);}
+ catch(error){document.getElementById('error').textContent=error.message;}finally{button.disabled=false;}};
+</script></body></html>
