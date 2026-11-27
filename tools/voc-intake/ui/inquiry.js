@@ -498,6 +498,11 @@ function openForm(kind) {
     set("form-title","추가조사 요청");set("form-help","다시 확인할 내용을 적어 주세요. 이 문의의 주문·결제·점포 기록에서 확인합니다.");
     set("submit-reply","추가조사 시작");
   }
+  if(kind==="CORRECTION_REPORTED" && location.hash.startsWith("#team-answer/")) {
+    const id=location.hash.substring("#team-answer/".length);
+    const answer=view.team_threads?.find(thread=>thread.id===id)?.answer;
+    if(answer) $("message").value=answer.body;
+  }
   set("message-label",kind==="QUESTION"?"내 질문":kind==="INVESTIGATE"?"다시 확인할 내용":"설명");
   if(kind==="QUESTION"){
     set("form-title","문의 기록에 질문하기");set("form-help","이 문의에서 확인한 내용으로 답합니다.");
