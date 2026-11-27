@@ -116,7 +116,8 @@ public final class DisplayPolicyRoutingTest {
         ok(noWrite.equals(VocWorkflow.read(serviceFile)) && !NextAction.bool(VocWorkflow.show(deniedService).getAsJsonObject("last_verified_facts"),"visible"),"조회 권한만으로 기준·목록 변경 금지");
         var stale=fixture("MISSING",false);
         ScreenReviewTest.humanFix(stale);
-        try {DisplayPolicyRouting.decide(stale,"POLICY-TEST-001",decision(stale,"APPROVE"));throw new AssertionError("조회 뒤 변경된 근거의 승인 차단");}catch(IllegalArgumentException expected) {}
+        var refreshed=DisplayPolicyRouting.decide(stale,"POLICY-TEST-001",decision(stale,"APPROVE"));
+        ok("EVIDENCE_REFRESHED".equals(VocIntake.string(refreshed,"receipt_state")) && !refreshed.has("decision"),"낡은 승인 대신 최신 근거 반환");
         ok(VocWorkflow.read(stale.getParent().resolve("registry.json")).getAsJsonArray("rules").isEmpty(),"낡은 근거에서 기준 원본 변경 없음");
         System.out.println("PASS policy-routing.lookup-approval-independent-read-decline-reuse-replay-revocation");
     }
