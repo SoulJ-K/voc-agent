@@ -11,6 +11,7 @@ import java.util.concurrent.*;
 public final class InquiryPortal implements AutoCloseable {
     private final ScheduledExecutorService displayWorker=Executors.newSingleThreadScheduledExecutor();
     final InquiryCatalog catalog;
+    final TeamQuestions teams;
     final Path tool;
     final String token=UUID.randomUUID().toString().replace("-","");
     final HttpServer server;
@@ -26,8 +27,16 @@ public final class InquiryPortal implements AutoCloseable {
     }
     /** Trusted host seam; synthetic tests inject explicitly, browser cannot select it. */
     InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf,VocIntake.Transport transport) throws Exception {
+        this(registry,reviewer,toolDirectory,reflectionSettings,testSf,transport,null);
+    }
+    static InquiryPortal forTeam(Path registry,String account,Path tool) throws Exception {
+        var actor=Objects.requireNonNull(TeamQuestions.ACCOUNTS.get(account));
+        return new InquiryPortal(registry,actor.reviewer(),tool,null,null,InquiryServer.NO_MODEL,account);
+    }
+    private InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf,VocIntake.Transport transport,String account) throws Exception {
         reviewTransport=Objects.requireNonNull(transport);
         catalog=new InquiryCatalog(registry,reviewer);catalog.view();tool=toolDirectory.toAbsolutePath().normalize();VocInboxRunner.noLinks(tool);
+        teams=account==null?null:new TeamQuestions(catalog,account);
         reflections=reflectionSettings==null?Map.of():loadReflections(reflectionSettings,testSf);
         server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),16);
         server.setExecutor(executor);server.createContext("/",this::handle);server.start();
@@ -68,6 +77,7 @@ public final class InquiryPortal implements AutoCloseable {
     }
     String origin() {return "http://127.0.0.1:"+server.getAddress().getPort();}
     synchronized String open(String identity) throws Exception {
+        if(teams!=null) VocIntake.require(NextAction.bool(teams.detail(identity),"my_work"),"원 담당 팀만 처리 가능");
         InquiryCatalog.Entry selected=catalog.select(identity);InquiryServer detail=opened.get(identity);
         if(detail==null) {detail=new InquiryServer(selected.flow(),catalog.reviewer,tool,reflections.get(identity),this,reviewTransport);opened.put(identity,detail);}
         VocIntake.require(detail.root.equals(selected.flow()),"기존 상세 연결 변경");detail.view();return detail.origin();
@@ -86,14 +96,19 @@ public final class InquiryPortal implements AutoCloseable {
             VocIntake.require(site==null || (!site.equals("cross-site") && (!site.equals("same-site") || documentNavigation)),"다른 사이트 차단");
             VocIntake.require(x.getRequestURI().getRawQuery()==null,"URL 옵션 금지");String method=x.getRequestMethod(),path=x.getRequestURI().getRawPath();
             if(method.equals("GET") && Set.of("/","/api/view").contains(path)) {
+                if(teams!=null) {
+                    boolean html=path.equals("/");
+                    respond(x,200,html?"text/html":"application/json",html?Files.readString(tool.resolve("ui/team-workspace.html")).replace("@@TOKEN@@",token):teams.list().toString());return;
+                }
                 JsonObject view=InquiryDashboard.view(catalog);respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?html(view):view.toString());return;
             }
-            if(!Set.of("/api/open","/api/related").contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
+            if(!(teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
             VocIntake.require(method.equals("POST"),"열기·조회 요청은 POST 필요");
             String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(origin) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"출처·화면 토큰 필요");
             VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 필요");
             byte[] bytes=x.getRequestBody().readNBytes(16385);VocIntake.require(bytes.length<=16384,"요청 크기 한도");JsonObject payload=VocIntake.parseObject(new String(bytes,StandardCharsets.UTF_8)),result;
             if(path.equals("/api/open")) {VocIntake.fields(payload,"case_identity");result=new JsonObject();result.addProperty("url",open(VocIntake.string(payload,"case_identity")));}
+            else if(teams!=null) result=teams.write(payload,path.equals("/api/team-answer"));
             else {VocIntake.fields(payload,"order_id");String order=payload.get("order_id").isJsonNull()?null:VocIntake.string(payload,"order_id");result=RelatedInquiryLookup.select(catalog.view().getAsJsonArray("inquiries"),order);}
             respond(x,200,"application/json",result.toString());
         } catch(Exception inaccessible) {respond(x,403,"application/json","{\"error\":\"조회·열기를 확인하지 못했습니다. 현재 권한과 보존된 기록을 확인하세요. 업무는 다시 실행하지 않았습니다.\"}");}
@@ -103,12 +118,14 @@ public final class InquiryPortal implements AutoCloseable {
     @Override public synchronized void close() {displayWorker.shutdownNow();for(InquiryServer detail:opened.values())detail.close();opened.clear();server.stop(0);executor.shutdownNow();}
     public static void main(String[] args) {
         try {
-            Set<String> allowed=Set.of("--registry","--reviewer","--reflection-settings","--review-ai-policy");Map<String,String> options=new HashMap<>();
+            Set<String> allowed=Set.of("--registry","--reviewer","--reflection-settings","--review-ai-policy","--team-account");Map<String,String> options=new HashMap<>();
             for(int i=0;i<args.length;i+=2) {VocIntake.require(i+1<args.length && allowed.contains(args[i]) && !options.containsKey(args[i]),"작업함 옵션 오류");options.put(args[i],args[i+1]);}
             VocIntake.require(options.containsKey("--registry"),"신뢰된 수신 장부 필요");
             Path tool=Path.of(System.getProperty("voc.tool.home","tools/voc-intake"));
-            try(var portal=new InquiryPortal(Path.of(options.get("--registry")),options.get("--reviewer"),tool,options.containsKey("--reflection-settings")?Path.of(options.get("--reflection-settings")):null,null,InquiryReviewAi.selected(options))) {
-                JsonObject out=new JsonObject();out.addProperty("url",portal.origin());out.addProperty("review_ai_enabled",options.containsKey("--review-ai-policy"));out.addProperty("mode",options.containsKey("--reviewer")?"HOST_SELECTED_SYNTHETIC_REVIEWER":"READ_ONLY");System.out.println(out);System.out.flush();Runtime.getRuntime().addShutdownHook(new Thread(portal::close));new CountDownLatch(1).await();
+            boolean team=options.containsKey("--team-account");
+            VocIntake.require(!team || options.size()==2,"팀 계정 모드는 단일 로컬 장부만 사용합니다");
+            try(var portal=team?forTeam(Path.of(options.get("--registry")),options.get("--team-account"),tool):new InquiryPortal(Path.of(options.get("--registry")),options.get("--reviewer"),tool,options.containsKey("--reflection-settings")?Path.of(options.get("--reflection-settings")):null,null,InquiryReviewAi.selected(options))) {
+                JsonObject out=new JsonObject();out.addProperty("url",portal.origin());out.addProperty("review_ai_enabled",options.containsKey("--review-ai-policy"));out.addProperty("mode",team?"HOST_SELECTED_TEAM_ACCOUNT":options.containsKey("--reviewer")?"HOST_SELECTED_SYNTHETIC_REVIEWER":"READ_ONLY");System.out.println(out);System.out.flush();Runtime.getRuntime().addShutdownHook(new Thread(portal::close));new CountDownLatch(1).await();
             }
         }catch(Exception unavailable) {System.err.println("문의 작업함을 열지 못했습니다. 신뢰된 장부·현재 읽기 권한을 확인하세요.");System.exit(1);}
     }
