@@ -25,7 +25,51 @@ public final class DisplayPolicyPortalTest {
     static int todo(InquiryPortal portal) throws Exception {
         return WorkLedger.integer(get(portal.origin()).getAsJsonObject("personal"),"response_required_count");
     }
+    static void staleApproval(boolean visible) throws Exception {
+        var f=received();
+        Path flow=SalesforceDiscoveryTest.flow(f,CASE);
+        try(var portal=new InquiryPortal(InquiryCatalogTest.registry(f),OWNER,VocWorkflowTest.TOOL)) {
+            String url=portal.open(CASE);
+            var old=get(url).getAsJsonObject("display_policy");
+            var decision=new JsonObject();
+            decision.add("request_id",old.get("request_id"));
+            decision.add("version",old.get("version"));
+            decision.addProperty("decision","APPROVE");
+            long sends=ScreenReviewTest.http(flow,"POST");
+            String registry=VocWorkflow.digest(f.dir().resolve("display-policy.json"));
+            var originalRun=VocWorkflow.load(flow).get("screen_run");
+            if(visible) ScreenReviewTest.humanFix(flow);
+            else SyntheticDisplayService.locked(flow.resolve("display"),(screen,file)->{
+                screen.getAsJsonObject("result").addProperty("evaluated_at",java.time.Instant.now().toString());
+                WorkLifecycle.persist(file,screen);
+                return null;
+            });
+            var token=InquiryPortalTest.token(InquiryPortalTest.request(url,"GET","/",null,null,null));
+            var response=InquiryPortalTest.request(url,"POST","/api/display-policy-decision",decision,token,url);
+            WorkflowTest.require(response.statusCode()==200,"승인 제출 자리에서 변경된 근거 재확인: visible="+visible);
+            var data=InquiryPortalTest.json(response);
+            WorkflowTest.require("EVIDENCE_REFRESHED".equals(VocIntake.string(data.getAsJsonObject("receipt"),"receipt_state")),"이전 결정 미적용 안내");
+            var view=data.getAsJsonObject("view");
+            WorkflowTest.require(registry.equals(VocWorkflow.digest(f.dir().resolve("display-policy.json")))
+                && sends==ScreenReviewTest.http(flow,"POST") && !originalRun.equals(VocWorkflow.load(flow).get("screen_run")),"새 조회만 수행");
+            if(visible) {
+                WorkflowTest.require(!view.has("display_policy") && todo(portal)==0
+                    && "READY_FOR_CLOSEOUT".equals(VocIntake.string(view.getAsJsonObject("summary"),"status"))
+                    && NextAction.bool(view.getAsJsonObject("summary").getAsJsonObject("last_verified_facts"),"visible"),"접수·표시 확인 후 승인 종료");
+            } else {
+                var renewed=view.getAsJsonObject("display_policy");
+                WorkflowTest.require("WAITING_APPROVAL".equals(VocIntake.string(renewed,"status")) && todo(portal)==1
+                    && !old.get("request_id").equals(renewed.get("request_id"))
+                    && !old.get("observed_at").equals(renewed.get("observed_at")),"새 요청과 조회 시각 표시");
+                WorkflowTest.require(post(url,decision)==403,"기존 요청 재제출 차단");
+                decision.add("request_id",renewed.get("request_id"));
+                WorkflowTest.require(post(url,decision)==200 && todo(portal)==0,"새 근거로 별도 승인 가능");
+            }
+        }
+    }
     public static void main(String[] args) throws Exception {
+        if(args.length==1 && args[0].startsWith("stale-")) {staleApproval(args[0].equals("stale-visible"));return;}
+        if(args.length==0) {staleApproval(true);staleApproval(false);}
         var f=received();Path registry=InquiryCatalogTest.registry(f),flow=SalesforceDiscoveryTest.flow(f,CASE);
         try(var policy=new InquiryPortal(registry,OWNER,VocWorkflowTest.TOOL);
             var reviewer=new InquiryPortal(registry,"HUMAN-TEST-001",VocWorkflowTest.TOOL)) {

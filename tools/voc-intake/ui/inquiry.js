@@ -218,6 +218,9 @@ function renderPolicy(policy) {
   set("policy-title",policy?.decision || status || "");
   set("policy-reason",policy?.reason || "");
   set("policy-source",policy?.source || "");
+  const reference=policy?.status==="WAITING_APPROVAL" && policy.request_id
+    ? [policy.observed_at && "조회 "+fmt(policy.observed_at),"요청 번호 "+policy.request_id].filter(Boolean).join(" · ") : "";
+  set("policy-request-reference",reference);
   const evidence=$("policy-evidence");
   evidence.replaceChildren();
   const observations=Array.isArray(policy?.evidence) ? policy.evidence : [policy?.evidence];
@@ -253,7 +256,14 @@ async function decidePolicy(decision) {
     if(ticket!==generation) return;
     if(!data.view) throw new Error();
     view=data.view;render();
-    $("policy-panel").focus();
+    if(data.receipt?.receipt_state==="EVIDENCE_REFRESHED") {
+      if(view.display_policy?.status==="WAITING_APPROVAL") {
+        set("policy-message","조회 결과가 바뀌었습니다. 새 근거를 확인한 뒤 다시 결정해 주세요.");
+      } else if(confirmed(view)) {
+        feedback("점포 목록에서 주문을 확인해 승인 요청을 닫았습니다.");
+      }
+    }
+    $(view.display_policy ? "policy-panel" : "case-action").focus();
   } catch(error) {
     if(ticket!==generation) return;
     conceal();
