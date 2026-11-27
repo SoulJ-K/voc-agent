@@ -35,9 +35,17 @@ public final class InquiryServer implements AutoCloseable {
             if(session==null) handle(x);else session.dispatch(x,origin(),token,this::handle);
         });server.start();
     }
+    JsonObject teamCase() throws Exception {
+        if(workspace==null || workspace.teams==null) return null;
+        String id=VocIntake.string(Investigator.read(root.resolve("input.json")),"source_record_id");
+        JsonObject row=workspace.teams.detail(SalesforceAdapter.identity(id,"500"));
+        VocIntake.require(NextAction.bool(row,"my_work"),"현재 담당 팀 권한이 필요합니다");return row;
+    }
     JsonObject view() throws Exception {
+        var teamCase=teamCase();
         var before=InquiryCloseoutAssessment.fingerprint(root);
         JsonObject view=InquirySummary.view(root,reviewer);CustomerDraft.attach(root,reviewer,view);
+        if(teamCase!=null) view.add("team_threads",teamCase.get("threads"));
         JsonObject assessment=InquiryCloseoutAssessment.assess(root,VocIntake.string(view.getAsJsonObject("inquiry"),"workflow_id"),()->{},null,reviewer);
         if(reflection!=null) assessment.add("crm_reflection",reflection.assessment());
         view.add("closeout_assessment",assessment);view.add("crm_reflection",reflection==null?InquiryReflection.disconnected():InquiryReflection.display(assessment.getAsJsonObject("crm_reflection")));
@@ -75,6 +83,7 @@ public final class InquiryServer implements AutoCloseable {
             String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(originHeader) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"현재 화면의 출처·요청 토큰 필요");
             VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 요청만 받습니다.");
             byte[] bytes=x.getRequestBody().readNBytes(16385);VocIntake.require(bytes.length<=16384,"응답 본문 한도 초과");JsonObject payload=VocIntake.parseObject(new String(bytes,StandardCharsets.UTF_8));
+            teamCase();
             if(path.equals("/api/draft")) {respond(x,200,"application/json",CustomerDraft.save(root,reviewer,payload).toString());return;}
             JsonObject current=InquirySummary.view(root,reviewer);VocIntake.require(!NextAction.bool(current.getAsJsonObject("summary"),"stop_requested"),"현재 문의의 자동 진행이 중지됐습니다.");
             JsonObject receipt;boolean newResponse=false;
