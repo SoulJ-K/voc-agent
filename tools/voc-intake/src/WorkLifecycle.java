@@ -71,6 +71,7 @@ public final class WorkLifecycle {
         if(!type.equals("ACCEPT_AND_START")) {
             JsonObject start=startEvent(record,VocIntake.string(event,"work_id"));
             VocIntake.require(start.get("run_id").equals(event.get("run_id")),"해당 업무를 인수한 실행이 아님");
+            if(DepartmentTransfer.TYPES.containsValue(type)) {DepartmentTransfer.apply(record,work,type,data);return;}
             if(ReviewLedger.EVENTS.contains(type)) {ReviewLedger.apply(record,event);return;}
             if(type.equals("OBSERVATIONS_RECORDED")) {
                 VocIntake.require(VocIntake.string(work,"execution_status").equals("INVESTIGATING"),"조사 중인 업무만 조회 근거를 기록");
@@ -116,7 +117,7 @@ public final class WorkLifecycle {
         VocIntake.require(policy.get("synthetic").isJsonPrimitive() && policy.getAsJsonPrimitive("synthetic").isBoolean() && policy.get("synthetic").getAsBoolean(),"합성 시험 정책만 허용");
         VocIntake.require(policy.get("automatic_acceptance").isJsonPrimitive() && policy.getAsJsonPrimitive("automatic_acceptance").isBoolean() && policy.get("automatic_acceptance").getAsBoolean(),"시험 조회 담당의 인수 허용 필요");
         JsonObject work=selected(record,workId);
-        VocIntake.require(VocIntake.string(policy,"actor").equals("ORDER_READ_AGENT") && VocIntake.string(policy,"team").equals("ORDER_OPERATIONS") && policy.get("team").equals(work.get("assigned_team")),"시험 인수 계정·담당 영역 불일치");
+        VocIntake.require(VocIntake.string(policy,"actor").equals("ORDER_READ_AGENT") && VocIntake.string(policy,"team").equals("ORDER_OPERATIONS") && (work.has("transfer") ? policy.get("team").equals(startPolicy(startEvent(record,workId)).get("team")) : policy.get("team").equals(work.get("assigned_team"))),"시험 인수 계정·담당 영역 불일치");
         VocIntake.require(VocIntake.string(policy,"classification").equals("ORDER_VISIBILITY") && policy.get("classification").equals(work.get("classification_code")),"담당 업무 적합성 불일치");
         VocIntake.require(policy.get("order_id").equals(record.getAsJsonObject("source_input").get("reported_order_id")),"정책 대상 주문 불일치");
         for(String key:List.of("order_id","store_id")) VocIntake.require(VocIntake.string(policy,key).matches("[A-Za-z0-9_-]{1,100}"),"시험 대상 식별자 형식 오류");
@@ -124,6 +125,7 @@ public final class WorkLifecycle {
         VocIntake.require(values.equals(Set.of("READ_ORIGINS","PROPOSE_NEXT_ACTION")) && VocIntake.string(policy,"external_action_permission").equals("NONE"),"조회·판단 제안 권한만 허용");
     }
     static void resetWork(JsonObject work,String owner) {
+        if(work.remove("transfer")!=null) work.addProperty("assigned_team",VocIntake.ROUTES.get(VocIntake.string(work,"classification_code")));
         work.addProperty("assignment_status","ASSIGNED_PENDING_ACCEPTANCE");work.addProperty("acceptance_status","PENDING");
         for(String key:List.of("accepted_by","accepted_at")) work.add(key,JsonNull.INSTANCE);
         work.addProperty("responsible_role",owner);work.addProperty("execution_status","NOT_STARTED");
