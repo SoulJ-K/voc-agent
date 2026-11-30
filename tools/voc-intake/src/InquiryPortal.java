@@ -14,6 +14,10 @@ public final class InquiryPortal implements AutoCloseable {
     final StaffLogin.Session staffSession=StaffLogin.openingSession();
     final TeamQuestions teams;
     final Path tool;
+    private final ResolutionWorkflow resolution;
+    private final ResolutionWorkflow.Actor resolutionActor;
+    private final boolean guestPortal;
+    private final Set<String> guestSessions=new HashSet<>();
     final String token=UUID.randomUUID().toString().replace("-","");
     final HttpServer server;
     final ExecutorService executor=Executors.newFixedThreadPool(4);
@@ -34,10 +38,25 @@ public final class InquiryPortal implements AutoCloseable {
         var actor=Objects.requireNonNull(TeamQuestions.ACCOUNTS.get(account));
         return new InquiryPortal(registry,actor.reviewer(),tool,null,null,InquiryServer.NO_MODEL,account);
     }
+    static InquiryPortal forResolution(Path directory,String account,Path tool) throws Exception {
+        return forResolution(directory,account,tool,null);
+    }
+    static InquiryPortal forResolution(Path directory,String account,Path tool,ResolutionAgent.Adapter fixedTest) throws Exception {
+        return new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,account,new ResolutionWorkflow(directory,fixedTest));
+    }
     private InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf,VocIntake.Transport transport,String account) throws Exception {
+        this(registry,reviewer,toolDirectory,reflectionSettings,testSf,transport,account,null);
+    }
+    private InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf,VocIntake.Transport transport,String account,ResolutionWorkflow resolution) throws Exception {
         reviewTransport=Objects.requireNonNull(transport);
-        catalog=new InquiryCatalog(registry,reviewer);catalog.view();tool=toolDirectory.toAbsolutePath().normalize();VocInboxRunner.noLinks(tool);
-        teams=account==null?null:new TeamQuestions(catalog,account);
+        this.resolution=resolution;
+        guestPortal=resolution!=null && "guest".equals(account);
+        VocIntake.require(resolution==null || !account.startsWith("guest:"),"익명 세션은 브라우저에서만 발급합니다");
+        resolutionActor=resolution==null||guestPortal?null:resolution.actor(account);
+        catalog=resolution==null?new InquiryCatalog(registry,reviewer):null;
+        if(catalog!=null) catalog.view();
+        tool=toolDirectory.toAbsolutePath().normalize();VocInboxRunner.noLinks(tool);
+        teams=account==null || resolution!=null?null:new TeamQuestions(catalog,account);
         reflections=reflectionSettings==null?Map.of():loadReflections(reflectionSettings,testSf);
         server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),16);
         server.setExecutor(executor);server.createContext("/",x->{
@@ -45,7 +64,7 @@ public final class InquiryPortal implements AutoCloseable {
             if(session==null) handle(x);else session.dispatch(x,origin(),token,this::handle);
         });server.start();
         // Employee sign-in opens a view. Only the host portal owns the background recheck job.
-        if(staffSession==null) displayWorker.scheduleWithFixedDelay(this::observePending,0,10,TimeUnit.SECONDS);
+        if(staffSession==null && catalog!=null) displayWorker.scheduleWithFixedDelay(this::observePending,0,10,TimeUnit.SECONDS);
     }
     void observePending() {
         try {
@@ -93,6 +112,21 @@ public final class InquiryPortal implements AutoCloseable {
         byte[] bytes=text.getBytes(StandardCharsets.UTF_8);var h=x.getResponseHeaders();h.set("Content-Type",type+"; charset=utf-8");h.set("Cache-Control","no-store");h.set("X-Content-Type-Options","nosniff");h.set("Referrer-Policy","no-referrer");
         h.set("Content-Security-Policy","default-src 'none'; script-src 'nonce-"+token+"'; style-src 'nonce-"+token+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");x.sendResponseHeaders(status,bytes.length);x.getResponseBody().write(bytes);
     }
+    private ResolutionWorkflow.Actor requestActor(HttpExchange exchange) throws Exception {
+        if (!guestPortal) return resolutionActor;
+        String name="voc_guest_"+server.getAddress().getPort();
+        String cookie=exchange.getRequestHeaders().getFirst("Cookie");
+        if (cookie!=null) for (String entry:cookie.split(";")) {
+            String[] pair=entry.strip().split("=",2);
+            if(pair.length==2 && pair[0].equals(name) && guestSessions.contains(pair[1]))
+                return resolution.actor("guest:"+pair[1]);
+        }
+        VocIntake.require(exchange.getRequestMethod().equals("GET") && guestSessions.size()<256,"비로그인 브라우저 세션을 먼저 열어 주세요");
+        String key=UUID.randomUUID().toString().replace("-","");
+        guestSessions.add(key);
+        exchange.getResponseHeaders().add("Set-Cookie",name+"="+key+"; Path=/; HttpOnly; SameSite=Strict");
+        return resolution.actor("guest:"+key);
+    }
     synchronized void handle(HttpExchange x) throws java.io.IOException {
         try {
             String host=x.getRequestHeaders().getFirst("Host"),origin=x.getRequestHeaders().getFirst("Origin"),site=x.getRequestHeaders().getFirst("Sec-Fetch-Site");
@@ -103,37 +137,54 @@ public final class InquiryPortal implements AutoCloseable {
             VocIntake.require(site==null || (!site.equals("cross-site") && (!site.equals("same-site") || documentNavigation)),"다른 사이트 차단");
             VocIntake.require(x.getRequestURI().getRawQuery()==null,"URL 옵션 금지");String method=x.getRequestMethod(),path=x.getRequestURI().getRawPath();
             if(method.equals("GET") && Set.of("/","/api/view").contains(path)) {
-                if(teams!=null) {
+                if(teams!=null || resolution!=null) {
                     boolean html=path.equals("/");
-                    respond(x,200,html?"text/html":"application/json",html?Files.readString(tool.resolve("ui/team-workspace.html")).replace("@@TOKEN@@",token):teams.list().toString());return;
+                    if(html&&guestPortal) requestActor(x);
+                    respond(x,200,html?"text/html":"application/json",html?Files.readString(tool.resolve("ui/team-workspace.html")).replace("@@TOKEN@@",token)
+                        :(resolution!=null?resolution.list(requestActor(x)):teams.list()).toString());return;
                 }
                 JsonObject view=InquiryDashboard.view(catalog);respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?html(view):view.toString());return;
             }
-            if(!(teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
+            if(!(resolution!=null?Set.of("/api/resolution-sf-list","/api/resolution-sf-import","/api/resolution-submit","/api/resolution-answer","/api/resolution-finish","/api/resolution-recheck","/api/resolution-draft","/api/resolution-team-report","/api/resolution-product-report"):teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
             VocIntake.require(method.equals("POST"),"열기·조회 요청은 POST 필요");
             String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(origin) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"출처·화면 토큰 필요");
             VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 필요");
             byte[] bytes=x.getRequestBody().readNBytes(16385);VocIntake.require(bytes.length<=16384,"요청 크기 한도");JsonObject payload=VocIntake.parseObject(new String(bytes,StandardCharsets.UTF_8)),result;
-            if(path.equals("/api/open")) {VocIntake.fields(payload,"case_identity");result=new JsonObject();result.addProperty("url",open(VocIntake.string(payload,"case_identity")));}
+            if(resolution!=null) result=switch(path) {
+                case "/api/resolution-sf-list", "/api/resolution-sf-import" -> resolution.salesforce(requestActor(x),payload,path.endsWith("-import"));
+                case "/api/resolution-submit" -> resolution.submit(requestActor(x),payload);
+                case "/api/resolution-answer" -> resolution.answer(requestActor(x),payload);
+                case "/api/resolution-finish" -> resolution.finish(requestActor(x),payload);
+                case "/api/resolution-recheck" -> resolution.recheck(requestActor(x),payload);
+                case "/api/resolution-draft" -> resolution.saveDraft(requestActor(x),payload);
+                case "/api/resolution-team-report" -> resolution.teamReport(requestActor(x),payload);
+                case "/api/resolution-product-report" -> resolution.productReport(requestActor(x),payload);
+                default -> throw new IllegalArgumentException("제공하지 않는 동작입니다.");
+            };
+            else if(path.equals("/api/open")) {VocIntake.fields(payload,"case_identity");result=new JsonObject();result.addProperty("url",open(VocIntake.string(payload,"case_identity")));}
             else if(path.startsWith("/api/transfer-")) result=teams.transfer(payload,path.equals("/api/transfer-accept"));
             else if(teams!=null) result=teams.write(payload,path.equals("/api/team-answer"));
             else {VocIntake.fields(payload,"order_id");String order=payload.get("order_id").isJsonNull()?null:VocIntake.string(payload,"order_id");result=RelatedInquiryLookup.select(catalog.view().getAsJsonArray("inquiries"),order);}
             respond(x,200,"application/json",result.toString());
+        } catch(CustomerDraft.Conflict conflict) {
+            respond(x,409,"application/json","{\"error\":\"초안 버전 또는 확인 근거가 변경되었습니다.\"}");
         } catch(Exception inaccessible) {respond(x,403,"application/json","{\"error\":\"조회·열기를 확인하지 못했습니다. 현재 권한과 보존된 기록을 확인하세요. 업무는 다시 실행하지 않았습니다.\"}");}
         finally {x.close();}
     }
     String html(JsonObject view) throws Exception {return InquiryWorkspace.html(view,token,tool);}
-    @Override public synchronized void close() {displayWorker.shutdownNow();for(InquiryServer detail:opened.values())detail.close();opened.clear();server.stop(0);executor.shutdownNow();}
+    @Override public synchronized void close() {if(resolution!=null) resolution.close();displayWorker.shutdownNow();for(InquiryServer detail:opened.values())detail.close();opened.clear();server.stop(0);executor.shutdownNow();}
     public static void main(String[] args) {
         try {
-            Set<String> allowed=Set.of("--registry","--reviewer","--reflection-settings","--review-ai-policy","--team-account");Map<String,String> options=new HashMap<>();
+            Set<String> allowed=Set.of("--registry","--reviewer","--reflection-settings","--review-ai-policy","--team-account","--synthetic-resolution");Map<String,String> options=new HashMap<>();
             for(int i=0;i<args.length;i+=2) {VocIntake.require(i+1<args.length && allowed.contains(args[i]) && !options.containsKey(args[i]),"작업함 옵션 오류");options.put(args[i],args[i+1]);}
-            VocIntake.require(options.containsKey("--registry"),"신뢰된 수신 장부 필요");
+            boolean synthetic=options.containsKey("--synthetic-resolution");
+            VocIntake.require(synthetic ? options.keySet().equals(Set.of("--synthetic-resolution","--team-account"))
+                : options.containsKey("--registry"),"신뢰된 수신 장부 또는 가상 문의 범위 필요");
             Path tool=Path.of(System.getProperty("voc.tool.home","tools/voc-intake"));
             boolean team=options.containsKey("--team-account");
             VocIntake.require(!team || options.size()==2,"팀 계정 모드는 단일 로컬 장부만 사용합니다");
-            try(var portal=team?forTeam(Path.of(options.get("--registry")),options.get("--team-account"),tool):new InquiryPortal(Path.of(options.get("--registry")),options.get("--reviewer"),tool,options.containsKey("--reflection-settings")?Path.of(options.get("--reflection-settings")):null,null,InquiryReviewAi.selected(options))) {
-                JsonObject out=new JsonObject();out.addProperty("url",portal.origin());out.addProperty("review_ai_enabled",options.containsKey("--review-ai-policy"));out.addProperty("mode",team?"HOST_SELECTED_TEAM_ACCOUNT":options.containsKey("--reviewer")?"HOST_SELECTED_SYNTHETIC_REVIEWER":"READ_ONLY");System.out.println(out);System.out.flush();Runtime.getRuntime().addShutdownHook(new Thread(portal::close));new CountDownLatch(1).await();
+            try(var portal=synthetic?forResolution(Path.of(options.get("--synthetic-resolution")),options.get("--team-account"),tool):team?forTeam(Path.of(options.get("--registry")),options.get("--team-account"),tool):new InquiryPortal(Path.of(options.get("--registry")),options.get("--reviewer"),tool,options.containsKey("--reflection-settings")?Path.of(options.get("--reflection-settings")):null,null,InquiryReviewAi.selected(options))) {
+                JsonObject out=new JsonObject();out.addProperty("url",portal.origin());out.addProperty("review_ai_enabled",options.containsKey("--review-ai-policy"));out.addProperty("mode",synthetic?"HOST_SELECTED_SYNTHETIC_RESOLUTION":team?"HOST_SELECTED_TEAM_ACCOUNT":options.containsKey("--reviewer")?"HOST_SELECTED_SYNTHETIC_REVIEWER":"READ_ONLY");System.out.println(out);System.out.flush();Runtime.getRuntime().addShutdownHook(new Thread(portal::close));new CountDownLatch(1).await();
             }
         }catch(Exception unavailable) {System.err.println("문의 작업함을 열지 못했습니다. 신뢰된 장부·현재 읽기 권한을 확인하세요.");System.exit(1);}
     }

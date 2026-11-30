@@ -133,32 +133,47 @@ final class CustomerDraft {
                 view.addProperty("customer_guidance_draft",compose(view));
             return;
         }
-        JsonObject i=view.getAsJsonObject("inquiry"),d=new JsonObject();JsonArray rows;
-        try{rows=history(root,i);}catch(LedgerUnavailable invalid){view.addProperty("customer_draft_error","LEDGER_UNAVAILABLE");return;}
-        String current=basis(view),suggestion=compose(view);
+        try {
+            view.add("customer_draft",projection(root,view.getAsJsonObject("inquiry"),basis(view),compose(view),
+                !is(view.getAsJsonObject("summary"),"stop_requested",true)));
+        } catch(LedgerUnavailable invalid) {
+            view.addProperty("customer_draft_error","LEDGER_UNAVAILABLE");
+        }
+    }
+
+    static JsonObject projection(Path root,JsonObject i,String current,String suggestion,boolean editable) throws Exception {
+        JsonObject d=new JsonObject();
+        JsonArray rows=history(root,i);
         JsonObject last=rows.isEmpty()?null:rows.get(rows.size()-1).getAsJsonObject();boolean stale=last!=null && !VocIntake.string(last,"basis").equals(current);
         d.add("workflow_id",i.get("workflow_id"));d.addProperty("version",rows.size());d.addProperty("basis",current);d.addProperty("suggestion",suggestion);d.addProperty("stale",stale);
-        d.addProperty("text",last==null || stale?suggestion:VocIntake.string(last,"text"));d.add("history",rows);d.addProperty("editable",!is(view.getAsJsonObject("summary"),"stop_requested",true));view.add("customer_draft",d);
+        d.addProperty("text",last==null || stale?suggestion:VocIntake.string(last,"text"));d.add("history",rows);d.addProperty("editable",editable);return d;
     }
     static JsonObject save(Path directory,String actor,JsonObject payload) throws Exception {
-        VocIntake.fields(payload,"workflow_id","version","basis","text","save_id");String text=VocIntake.string(payload,"text"),id=VocIntake.string(payload,"save_id"),expected=VocIntake.string(payload,"basis");int version=WorkLedger.integer(payload,"version");
-        VocIntake.require(!text.isBlank() && text.length()<=2000 && id.matches("[A-Za-z0-9_-]{1,100}") && expected.matches("[0-9a-f]{64}") && version>=0,"초안 요청 형식 오류");
         return locked(directory,(root,state)->{
-            JsonObject view=InquirySummary.view(root,actor),i=view.getAsJsonObject("inquiry");VocIntake.require(allowed(root,actor,view) && i.get("workflow_id").equals(payload.get("workflow_id")),"현재 문의·검토 권한 필요");VocWorkflow.active(root,state);
-            JsonArray rows=history(root,i);JsonObject ack=new JsonObject();
-            for(JsonElement raw:rows){JsonObject row=raw.getAsJsonObject();if(!id.equals(VocIntake.string(row,"save_id")))continue;
-                if(WorkLedger.integer(row,"version")!=version+1 || !actor.equals(VocIntake.string(row,"actor")) || !text.equals(VocIntake.string(row,"text")) || !expected.equals(VocIntake.string(row,"basis")))throw new Conflict();
-                ack.add("saved_version",row.get("version"));return ack;
-            }
-            if(rows.size()!=version || !expected.equals(basis(view)))throw new Conflict();VocIntake.require(version<100,"초안 버전 한도");
-            JsonObject row=new JsonObject();row.addProperty("version",version+1);row.addProperty("basis",expected);row.addProperty("suggestion",compose(view));row.addProperty("text",text);row.addProperty("actor",actor);row.addProperty("at",java.time.Instant.now().toString());row.addProperty("save_id",id);rows.add(row);
-            JsonObject log=new JsonObject();log.addProperty("schema_version",1);log.add("scope",scope(i));log.add("versions",rows);log.addProperty("checksum",ReviewLedger.hash(log.toString()));
-            Path dir=root.resolve(DIRECTORY);
-            if(version==0) publishFirstVersion(dir,log);
-            else WorkLifecycle.persist(dir.resolve(FILE),log);
-            ack.addProperty("saved_version",version+1);
-            return ack;
+            JsonObject view=InquirySummary.view(root,actor),i=view.getAsJsonObject("inquiry");
+            VocIntake.require(allowed(root,actor,view),"현재 문의·검토 권한 필요");
+            VocWorkflow.active(root,state);
+            return saveVersion(root,actor,payload,i,basis(view),compose(view));
         });
+    }
+
+    // Callers must hold their workflow lock and verify the current actor before saving.
+    static JsonObject saveVersion(Path root,String actor,JsonObject payload,JsonObject i,String current,String suggestion) throws Exception {
+        VocIntake.fields(payload,"workflow_id","version","basis","text","save_id");String text=VocIntake.string(payload,"text"),id=VocIntake.string(payload,"save_id"),expected=VocIntake.string(payload,"basis");int version=WorkLedger.integer(payload,"version");
+        VocIntake.require(!text.isBlank() && text.length()<=2000 && id.matches("[A-Za-z0-9_-]{1,100}") && expected.matches("[0-9a-f]{64}") && version>=0 && i.get("workflow_id").equals(payload.get("workflow_id")),"초안 요청 형식 오류");
+        JsonArray rows=history(root,i);JsonObject ack=new JsonObject();
+        for(JsonElement raw:rows){JsonObject row=raw.getAsJsonObject();if(!id.equals(VocIntake.string(row,"save_id")))continue;
+            if(WorkLedger.integer(row,"version")!=version+1 || !actor.equals(VocIntake.string(row,"actor")) || !text.equals(VocIntake.string(row,"text")) || !expected.equals(VocIntake.string(row,"basis")))throw new Conflict();
+            ack.add("saved_version",row.get("version"));return ack;
+        }
+        if(rows.size()!=version || !expected.equals(current))throw new Conflict();VocIntake.require(version<100,"초안 버전 한도");
+        JsonObject row=new JsonObject();row.addProperty("version",version+1);row.addProperty("basis",expected);row.addProperty("suggestion",suggestion);row.addProperty("text",text);row.addProperty("actor",actor);row.addProperty("at",java.time.Instant.now().toString());row.addProperty("save_id",id);rows.add(row);
+        JsonObject log=new JsonObject();log.addProperty("schema_version",1);log.add("scope",scope(i));log.add("versions",rows);log.addProperty("checksum",ReviewLedger.hash(log.toString()));
+        Path dir=root.resolve(DIRECTORY);
+        if(version==0) publishFirstVersion(dir,log);
+        else WorkLifecycle.persist(dir.resolve(FILE),log);
+        ack.addProperty("saved_version",version+1);
+        return ack;
     }
     private static void publishFirstVersion(Path directory,JsonObject log) throws Exception {
         // The published directory is evidence of prior history. Only expose it with its first complete record.
