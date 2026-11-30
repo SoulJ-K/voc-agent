@@ -551,7 +551,27 @@ public final class ResolutionPortalTest {
         }
     }
 
+    private static void codexTranscript() {
+        var message = obj("type", "item.completed");
+        message.add("item", obj("type", "agent_message", "text", "{}"));
+        String reply = message.toString();
+        String end = obj("type", "turn.completed").toString();
+        message.add("item", obj("type", "command_execution"));
+        String tool = message.toString();
+        check(ResolutionAgent.codexAnswer(String.join("\n", reply, end)).equals("{}"), "완료된 Codex 답변");
+        for (String invalid : java.util.List.of(reply, String.join("\n", reply, reply, end),
+                String.join("\n", tool, reply, end), String.join("\n", reply, end, end))) {
+            try {
+                ResolutionAgent.codexAnswer(invalid);
+            } catch (IllegalArgumentException expected) {
+                continue;
+            }
+            throw new AssertionError("잘못된 Codex 실행 기록 수락");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        codexTranscript();
         Path root = fixture();
         boolean live = args.length == 1 && args[0].equals("preview");
         var model = live ? null : fixed();
