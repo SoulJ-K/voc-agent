@@ -45,7 +45,7 @@
   <div class="policy-byline"><span id="policy-state"></span><span id="policy-owner"></span></div>
   <h2 id="policy-title"></h2>
   <p id="policy-reason"></p>
-  <details id="policy-proof"><summary>확인한 기준과 근거</summary><p id="policy-source"></p><ul id="policy-evidence"></ul></details>
+  <details id="policy-proof"><summary>확인한 기준과 근거</summary><p id="policy-source"></p><ul id="policy-evidence"></ul><p id="policy-request-reference" class="small"></p></details>
   <div id="policy-controls" class="decision-options">
     <button id="policy-decline" type="button" hidden><strong>이번 요청만 반려</strong><small id="decline-scope"></small></button>
     <button id="policy-exclude" type="button" hidden><strong>앞으로도 목록에서 제외</strong><small>이 점포의 결제 완료 주문에 제외 기준을 저장합니다.</small></button>
@@ -58,7 +58,7 @@
   <ul id="investigation-evidence"></ul><p id="investigation-next" hidden></p>
 </section>
 
-<section id="case-action" class="card action-card" aria-labelledby="action-heading"><h2 id="action-heading" class="eyebrow">지금 필요한 일</h2><h3 id="needed-title"></h3><p id="needed-why"></p><p id="needed-task"></p><section id="guidance-draft" hidden aria-labelledby="guidance-draft-title"><h4 id="guidance-draft-title">고객에게 보낼 초안</h4><p id="guidance-draft-text"></p></section><div id="action-buttons" class="actions"><button id="accept-button" type="button" hidden>검토 맡기</button><button id="report-button" type="button" hidden>처리 결과 보고</button><button id="question-button" class="secondary" type="button" hidden>질문하기</button><button id="judgement-button" class="secondary" type="button" hidden>판단 메모</button><button id="investigate-button" class="secondary" type="button" hidden>추가조사 요청</button></div><p id="read-only-note" class="muted small"></p>
+<section id="case-action" tabindex="-1" class="card action-card" aria-labelledby="action-heading"><h2 id="action-heading" class="eyebrow">지금 필요한 일</h2><h3 id="needed-title"></h3><p id="needed-why"></p><p id="needed-task"></p><section id="guidance-draft" hidden aria-labelledby="guidance-draft-title"><h4 id="guidance-draft-title">고객에게 보낼 초안</h4><p id="guidance-draft-text"></p></section><div id="action-buttons" class="actions"><button id="accept-button" type="button" hidden>검토 맡기</button><button id="report-button" type="button" hidden>처리 결과 보고</button><button id="question-button" class="secondary" type="button" hidden>질문하기</button><button id="judgement-button" class="secondary" type="button" hidden>판단 메모</button><button id="investigate-button" class="secondary" type="button" hidden>추가조사 요청</button></div><p id="read-only-note" class="muted small"></p>
 <form id="reply-form" hidden><h3 id="form-title" tabindex="-1"></h3><p id="form-help" class="small"></p><fieldset id="reply-selection"><legend>이번 응답에 포함할 항목</legend><div id="reply-items"></div></fieldset><div id="message-field"><label for="message" id="message-label">설명</label><textarea id="message" maxlength="2000" rows="4"></textarea></div><div class="actions"><button id="submit-reply" type="submit">제출</button><button id="cancel-reply" class="secondary" type="button">취소</button></div></form>
 <section id="explanation-panel" class="answer" aria-label="질문에 대한 답변" tabindex="-1" hidden><h3 id="answer-question"></h3><p id="explanation-text"></p><small id="answer-source"></small></section>
 <p id="feedback" class="feedback" role="status" aria-live="polite"></p></section>

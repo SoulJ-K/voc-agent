@@ -139,6 +139,7 @@ final class DisplayPolicyRouting {
             w.addProperty("registry_version",ReviewLedger.hash(src.toString()));
             w.addProperty("version",1);
             w.addProperty("request_id","DISPLAY-POLICY-"+UUID.randomUUID());
+            w.add("observed_at",r.getAsJsonObject("display_response").get("observed_at").deepCopy());
             w.add("evidence_ids",r.getAsJsonObject("analysis").get("evidence_ids").deepCopy());
             List<String> shown=new ArrayList<>();
             for(JsonElement raw:data.getAsJsonObject("query").getAsJsonArray("statuses"))
@@ -200,14 +201,25 @@ final class DisplayPolicyRouting {
             return owner!=null && actor.equals(str(owner,"actor")) && mayApply(src,s,w);
         } catch(Exception unavailable) {return false;}
     }
+    private static final class StaleApproval extends Exception {
+        private static final long serialVersionUID=1L;
+    }
     static JsonObject decide(Path root,String actor,JsonObject payload) throws Exception {
         VocIntake.fields(payload,"request_id","decision");
         String choice=str(payload,"decision");
         require(actor!=null && Set.of("APPROVE","DECLINE","SAVE_EXCLUSION").contains(choice),"허용된 승인 응답이 필요합니다.");
         return lock(root.resolve(".workflow.lock"),()->{
             JsonObject s=VocWorkflow.load(root),w=s.getAsJsonObject("display_policy");Path file=registry(root);
-            require(w!=null && w.get("request_id").equals(payload.get("request_id")) && new JsonPrimitive(actor).equals(w.get("assignee")),"승인 요청 또는 담당자가 다릅니다.");
-            return lock(file.resolveSibling(file.getFileName()+".lock"),()->decision(root,s,w,file,actor,choice));
+            require(w!=null && payload.get("request_id").equals(w.get("request_id")) && new JsonPrimitive(actor).equals(w.get("assignee")),"승인 요청 또는 담당자가 다릅니다.");
+            try {
+                return lock(file.resolveSibling(file.getFileName()+".lock"),()->decision(root,s,w,file,actor,choice));
+            } catch(StaleApproval changed) {
+                // Re-routing can acquire the registry lock again. Keep the workflow lock throughout.
+                refreshEvidence(root,s);
+                JsonObject receipt=new JsonObject();
+                receipt.addProperty("receipt_state","EVIDENCE_REFRESHED");
+                return receipt;
+            }
         });
     }
     private static JsonObject decision(Path root,JsonObject s,JsonObject w,Path file,String actor,String choice) throws Exception {
@@ -229,8 +241,12 @@ final class DisplayPolicyRouting {
         if(recorded) require(visibility.equals(str(rule,"visibility")) && actor.equals(str(rule,"approved_by")) &&
             w.has("decision") && choice.equals(str(w,"decision")),"보존된 결정과 현재 기준이 다릅니다.");
         if(!recorded) {
-            require(str(w,"registry_version").equals(ReviewLedger.hash(src.toString())),"승인 요청 이후 표시 기준 또는 담당자가 바뀌었습니다. 원본을 다시 확인해 주세요.");
-            current(root,s,r);
+            boolean sameRegistry=str(w,"registry_version").equals(ReviewLedger.hash(src.toString()));
+            boolean sameEvidence=evidenceCurrent(root,s,r);
+            if(!sameRegistry || !sameEvidence) {
+                if("WAITING_APPROVAL".equals(str(w,"status")) && !w.has("decision")) throw new StaleApproval();
+                throw new IllegalArgumentException("기록된 결정 이후 표시 기준 또는 조사 근거가 바뀌었습니다.");
+            }
         }
         if(choice.equals("DECLINE")) {
             w.addProperty("decision",choice);w.addProperty("decided_by",actor);w.addProperty("decided_at",Instant.now().toString());

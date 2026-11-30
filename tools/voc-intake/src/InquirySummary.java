@@ -124,7 +124,7 @@ public final class InquirySummary {
             default -> "HELD";
         };
         policy.addProperty("status",status);
-        for(String key:List.of("reason","source","evidence","request_id","version")) if(stored.has(key)) policy.add(key,stored.get(key).deepCopy());
+        for(String key:List.of("reason","source","evidence","observed_at","request_id","version")) if(stored.has(key)) policy.add(key,stored.get(key).deepCopy());
         policy.addProperty("owner",text(stored,"assignee_label",""));
         String outcome=VocIntake.string(stored,"status");
         String title=switch(outcome) {
