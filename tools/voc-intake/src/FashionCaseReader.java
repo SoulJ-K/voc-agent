@@ -25,31 +25,35 @@ final class FashionCaseReader {
         if (detail) VocIntake.require(selected.matches("500[A-Za-z0-9]{15}"), "Case 식별자 오류");
         String fields = "Id,Subject,CaseNumber" + (detail ? ",Description,Origin,Product__c,Order_Number__c,ContactId,AccountId,AssetId" : "");
         String filter = detail ? "Id = '" + selected + "'" : "(Subject LIKE '[FASHION-VOC-%' OR Subject LIKE '[FASHION-DEMO-%')";
+        var result = readQuery("SELECT "+fields+" FROM Case WHERE "+filter+" ORDER BY Subject LIMIT 2000");
+        var rows = new JsonArray();
+        var seen = new HashSet<String>();
+        for (var entry : result) {
+            var row = entry.getAsJsonObject();
+            String name = row.get("Subject").getAsString();
+            if (!allowed.containsKey(name)) continue;
+            VocIntake.require(seen.add(name),"동일한 패션 문의 제목이 여러 건입니다");
+            if (detail) VocIntake.require(allowed.get(name).equals(row.get("Description").getAsString()),
+                "승인된 가상 원문과 현재 Case가 다릅니다");
+            row.remove("attributes");
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    static JsonArray readQuery(String soql) throws Exception {
         Path output = Files.createTempFile("voc-case-read-", ".json");
         try {
             var proc = new ProcessBuilder("sf","data","query","-o","voc","--json","-q",
-                "SELECT "+fields+" FROM Case WHERE "+filter+" ORDER BY Subject LIMIT 2000")
+                soql)
                 .redirectOutput(output.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
             if (!proc.waitFor(30,TimeUnit.SECONDS)) {
                 proc.destroyForcibly();
                 throw new IllegalStateException("Salesforce 조회 시간 초과");
             }
             VocIntake.require(proc.exitValue()==0,"Salesforce voc 조회 실패");
-            var result = JsonParser.parseString(Files.readString(output)).getAsJsonObject()
+            return JsonParser.parseString(Files.readString(output)).getAsJsonObject()
                 .getAsJsonObject("result").getAsJsonArray("records");
-            var rows = new JsonArray();
-            var seen = new HashSet<String>();
-            for (var entry : result) {
-                var row = entry.getAsJsonObject();
-                String name = row.get("Subject").getAsString();
-                if (!allowed.containsKey(name)) continue;
-                VocIntake.require(seen.add(name),"동일한 패션 문의 제목이 여러 건입니다");
-                if (detail) VocIntake.require(allowed.get(name).equals(row.get("Description").getAsString()),
-                    "승인된 가상 원문과 현재 Case가 다릅니다");
-                row.remove("attributes");
-                rows.add(row);
-            }
-            return rows;
         } finally { Files.deleteIfExists(output); }
     }
 }

@@ -8,7 +8,7 @@ import java.util.concurrent.*;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 /** Shared case workflow for the synthetic fashion sources. All writes stay under its scratch scope. */
-final class ResolutionWorkflow {
+final class ResolutionWorkflow implements AutoCloseable {
     private final Path root;
     private final ResolutionSources sources;
     private final ResolutionAgent.Adapter adapter;
@@ -29,7 +29,7 @@ final class ResolutionWorkflow {
         adapter = fixedTest == null ? ResolutionAgent.live(root) : fixedTest;
     }
 
-    void close() { worker.shutdownNow(); }
+    @Override public void close() { worker.shutdownNow(); }
 
     record Actor(String key, String team, String author, String customer, String store) {
         boolean isCustomer() { return customer != null; }
@@ -163,8 +163,18 @@ final class ResolutionWorkflow {
         String sourceId = value(payload,"id");
         var found = FashionCaseReader.query(sourceId);
         VocIntake.require(found.size()==1,"승인된 패션 문의를 찾지 못했습니다");
-        var original = found.get(0).getAsJsonObject();
-        String id = UUID.nameUUIDFromBytes(("voc:Case:"+sourceId).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        return ingestSalesforce(actor,found.get(0).getAsJsonObject(),false);
+    }
+
+    static String crmIdentity(String sourceId) {
+        VocIntake.require(sourceId.matches("500[A-Za-z0-9]{15}"),"Case 식별자 오류");
+        return UUID.nameUUIDFromBytes(("voc:Case:"+sourceId).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    }
+
+    JsonObject ingestSalesforce(Actor actor, JsonObject original, boolean auto) throws Exception {
+        VocIntake.require(actor.key().equals("crm-intake"),"고객운영 문의함 권한 필요");
+        String sourceId=value(original,"Id");
+        String id = crmIdentity(sourceId);
         return change(actor, () -> {
             if (Files.exists(file(id))) return project(read(id),actor);
             Files.createDirectories(file(id).getParent());
@@ -176,6 +186,10 @@ final class ResolutionWorkflow {
             row.add("origin_context",origin);
             row.addProperty("crm_subject",value(original,"Subject"));
             row.add("history",new JsonArray());
+            if(auto) {
+                row.addProperty("auto_intake",true);
+                event(row,"AUTO_RECEIVED","Salesforce 새 문의를 자동으로 접수했습니다.");
+            }
             event(row,"CRM_READ","Salesforce 시험 조직 voc에서 문의 원문과 연결 필드를 조회했습니다.");
             enqueue(row,actor);
             return project(row,actor);
@@ -787,6 +801,7 @@ final class ResolutionWorkflow {
             "description", value(row, "body"), "status", status, "owner", value(row, "owner"),
             "headline", value(row, "headline"));
         result.addProperty("resolution", true);
+        if(row.has("auto_intake")) result.addProperty("auto_intake",true);
         if (row.has("crm_subject")) {
             result.add("subject",row.get("crm_subject"));
             if (row.has("question")) result.add("customer_question",row.get("question"));
@@ -863,6 +878,10 @@ final class ResolutionWorkflow {
             (actor.key().equals(row.getAsJsonObject("operation").has("actor") ? value(row.getAsJsonObject("operation"), "actor") : "") ||
                 value(row.getAsJsonObject("operation"), "kind").equals("CARRIER_TRACE") && actor.team().equals(value(row, "owner"))));
         return result;
+    }
+
+    SalesforceAutoIntake autoIntake(Actor actor) {
+        return new SalesforceAutoIntake(root,this,actor,FashionCaseReader::readQuery,System.getenv("VOC_AUTO_TRIAL_TAG"));
     }
 
     JsonObject list(Actor actor) throws Exception {

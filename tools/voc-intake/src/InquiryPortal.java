@@ -15,6 +15,7 @@ public final class InquiryPortal implements AutoCloseable {
     final TeamQuestions teams;
     final Path tool;
     private final ResolutionWorkflow resolution;
+    private SalesforceAutoIntake autoIntake;
     private final ResolutionWorkflow.Actor resolutionActor;
     private final boolean guestPortal;
     private final Set<String> guestSessions=new HashSet<>();
@@ -52,7 +53,7 @@ public final class InquiryPortal implements AutoCloseable {
         this.resolution=resolution;
         guestPortal=resolution!=null && "guest".equals(account);
         VocIntake.require(resolution==null || !account.startsWith("guest:"),"익명 세션은 브라우저에서만 발급합니다");
-        resolutionActor=resolution==null||guestPortal?null:resolution.actor(account);
+        resolutionActor=resolution==null||guestPortal?null:resolution.actor("crm-auto-intake".equals(account)?"crm-intake":account);
         catalog=resolution==null?new InquiryCatalog(registry,reviewer):null;
         if(catalog!=null) catalog.view();
         tool=toolDirectory.toAbsolutePath().normalize();VocInboxRunner.noLinks(tool);
@@ -63,6 +64,10 @@ public final class InquiryPortal implements AutoCloseable {
             var session=staffSession;
             if(session==null) handle(x);else session.dispatch(x,origin(),token,this::handle);
         });server.start();
+        if ("crm-auto-intake".equals(account) && resolution != null) {
+            autoIntake = resolution.autoIntake(resolutionActor);
+            displayWorker.scheduleWithFixedDelay(autoIntake::tick,0,20,TimeUnit.SECONDS);
+        }
         // Employee sign-in opens a view. Only the host portal owns the background recheck job.
         if(staffSession==null && catalog!=null) displayWorker.scheduleWithFixedDelay(this::observePending,0,10,TimeUnit.SECONDS);
     }
@@ -127,6 +132,11 @@ public final class InquiryPortal implements AutoCloseable {
         exchange.getResponseHeaders().add("Set-Cookie",name+"="+key+"; Path=/; HttpOnly; SameSite=Strict");
         return resolution.actor("guest:"+key);
     }
+    private JsonObject resolutionView(HttpExchange exchange) throws Exception {
+        var view=resolution.list(requestActor(exchange));
+        if(autoIntake!=null) view.add("auto_intake",autoIntake.view());
+        return view;
+    }
     synchronized void handle(HttpExchange x) throws java.io.IOException {
         try {
             String host=x.getRequestHeaders().getFirst("Host"),origin=x.getRequestHeaders().getFirst("Origin"),site=x.getRequestHeaders().getFirst("Sec-Fetch-Site");
@@ -141,7 +151,7 @@ public final class InquiryPortal implements AutoCloseable {
                     boolean html=path.equals("/");
                     if(html&&guestPortal) requestActor(x);
                     respond(x,200,html?"text/html":"application/json",html?Files.readString(tool.resolve("ui/team-workspace.html")).replace("@@TOKEN@@",token)
-                        :(resolution!=null?resolution.list(requestActor(x)):teams.list()).toString());return;
+                        :(resolution!=null?resolutionView(x):teams.list()).toString());return;
                 }
                 JsonObject view=InquiryDashboard.view(catalog);respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?html(view):view.toString());return;
             }
