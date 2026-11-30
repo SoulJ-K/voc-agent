@@ -73,7 +73,7 @@ public final class SalesforceConnectionTest {
             ok(new SalesforceConnection(f.root(),f.scope()).receive(f.input(),f.config(),VocWorkflowTest.TOOL,(a,b,t)->{throw new AssertionError("장부 재연결에 새 엔진 호출 금지");}).equals(flow),"고정 장부 재연결에서도 같은 참조");
             String state=VocWorkflow.digest(flow.resolve("state.json"));ok(receive(f).equals(flow),"댓글로 수정시각 바뀌어도 같은 workflow 반환");reflect(f,true);
             ok(crm.posts==1 && state.equals(VocWorkflow.digest(flow.resolve("state.json"))),"중복 반영에 엔진/주문 재실행 없음");
-            ok(read(flow.resolve("backend/service.json")).getAsJsonArray("receipts").size()==1,"원본 주문 접수증 하나");
+            ok(read(WorkflowTest.orderBackend(flow).resolve("service.json")).getAsJsonArray("receipts").size()==1,"원본 주문 접수증 하나");
             ok(!NextAction.bool(InquirySummary.view(flow,null).getAsJsonObject("summary"),"resolved"),"기존 요약 사용, 해결/발송/CRM 구분");
             JsonObject evidence=new JsonObject();evidence.addProperty("scope","SYNTHETIC_SALESFORCE_SHAPED_LOOPBACK_NOT_REAL_ORG");
             evidence.addProperty("crm_gets",crm.gets);evidence.addProperty("crm_posts",crm.posts);evidence.add("comments",VocIntake.JSON.toJsonTree(crm.comments));

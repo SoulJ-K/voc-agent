@@ -100,7 +100,7 @@ public final class SalesforceAdapterTest {
         a.preview();ok(before.equals(VocWorkflow.digest(flow.resolve("state.json"))),"반영은 엔진 상태 무변경");
         Path again=a.receive(f.input(),f.config(),VocWorkflowTest.TOOL,(c,d,t)->{throw new AssertionError("중복 엔진 금지");});ok(flow.equals(again),"중복 수신 같은 참조");
         ok(NextAction.bool(a.show(),"reflection_matches_current_result"),"현재 버전 일치");
-        ok(Investigator.read(flow.resolve("backend/service.json")).getAsJsonArray("receipts").size()==1,"로컬 주문 1회");
+        ok(Investigator.read(WorkflowTest.orderBackend(flow).resolve("service.json")).getAsJsonArray("receipts").size()==1,"로컬 주문 1회");
         JsonObject state=Investigator.read(flow.resolve("state.json"));state.addProperty("next_action","MANUAL_FOLLOWUP_REQUIRED");WorkLifecycle.persist(flow.resolve("state.json"),state);
         ok(!NextAction.bool(a.show(),"reflection_matches_current_result"),"과거 반영을 현재 성공으로 재사용 금지");a.preview();ok(NextAction.bool(a.show(),"reflection_matches_current_result"),"새 결과 별도 미리보기");
         JsonObject evidence=new JsonObject();evidence.addProperty("scope","SYNTHETIC_READER_LOCAL_ENGINE_NO_ACTUAL_SALESFORCE");evidence.addProperty("new_live_ai_calls",0);evidence.add("view",a.show());WorkLifecycle.persist(f.dir().resolve("adapter-evidence.json"),evidence);
@@ -182,10 +182,10 @@ public final class SalesforceAdapterTest {
     static void concurrencyAndIdentity() throws Exception {
         var f=VocWorkflowTest.fixture();var r=new Reader();Path registry=f.dir().resolve("registry");var a=new SalesforceAdapter(registry,scope(true),r);
         Path flow;try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {var one=pool.submit(()->a.receive(f.input(),f.config(),VocWorkflowTest.TOOL,SalesforceConnectionTest.model()));var two=pool.submit(()->a.receive(f.input(),f.config(),VocWorkflowTest.TOOL,SalesforceConnectionTest.model()));flow=one.get();ok(flow.equals(two.get()),"동시 수신 같은 flow");}
-        ok(Investigator.read(flow.resolve("backend/service.json")).getAsJsonArray("receipts").size()==1,"동시 수신 로컬 주문 한 건");pass("concurrent-receive-one-start");
+        ok(Investigator.read(WorkflowTest.orderBackend(flow).resolve("service.json")).getAsJsonArray("receipts").size()==1,"동시 수신 로컬 주문 한 건");pass("concurrent-receive-one-start");
         var alias=new SalesforceAdapter.Scope("00D000000000001",CASE+"AAA",true,"합성 제목","합성 주문 미표시 문의","ORDER-TEST-001");
         WorkflowTest.rejected(()->new SalesforceAdapter(registry,alias,r).receive(f.input(),f.config(),VocWorkflowTest.TOOL,(c,d,t)->{throw new AssertionError("alias 중복 start 금지");}));
-        try(var entries=Files.list(registry)) {ok(entries.count()==1,"원문표기 변경도 canonical 장부 하나");}JsonObject b=SalesforceConnection.read(flow.getParent().resolve("binding.json"));
+        try(var entries=Files.list(registry)) {ok(entries.filter(path->path.getFileName().toString().startsWith("salesforce-readonly-")).count()==1,"원문표기 변경도 canonical 장부 하나");}JsonObject b=SalesforceConnection.read(flow.getParent().resolve("binding.json"));
         ok(VocIntake.string(b.getAsJsonObject("scope"),"org_id").equals(ORG) && VocIntake.string(b.getAsJsonObject("scope"),"org_identity").equals("00D000000000001"),"원문과 canonical 분리 보존");pass("literal-and-canonical-preserved-no-alias-duplicate");
         Path broken=f.dir().resolve("interrupted");var interrupted=new SalesforceAdapter(broken,scope(true),new Reader());Path held=interrupted.receive(f.input(),f.config(),VocWorkflowTest.TOOL,(c,d,t)->{throw new java.io.IOException("synthetic model interrupted");});String state=VocWorkflow.digest(held.resolve("state.json"));
         ok(interrupted.receive(f.input(),f.config(),VocWorkflowTest.TOOL,(c,d,t)->{throw new AssertionError("중단된 start 반복 금지");}).equals(held) && state.equals(VocWorkflow.digest(held.resolve("state.json"))),"중단 후 같은 실행과 근거 보존");pass("interrupted-model-no-automatic-retry");
@@ -393,7 +393,7 @@ public final class SalesforceAdapterTest {
         var adapter=new SalesforceAdapter(f.dir().resolve("engine-registry"),f.scope(),r);Path flow=adapter.receive(wf.input(),wf.config(),VocWorkflowTest.TOOL,SalesforceConnectionTest.model());
         WorkLifecycle.persist(f.preview(),adapter.preview());String state=VocWorkflow.digest(flow.resolve("state.json"));Child first=transportRun(f,"writer-test");
         ok(first.exit()==0 && VocIntake.string(VocIntake.parseObject(first.output()),"status").equals("VERIFIED"),"기존 엔진 실제 preview를 같은 serializer/독립 readback으로 연결");
-        ok(state.equals(VocWorkflow.digest(flow.resolve("state.json"))) && Investigator.read(flow.resolve("backend/service.json")).getAsJsonArray("receipts").size()==1,"쓰기/복구는 엔진/주문 재실행 없음");
+        ok(state.equals(VocWorkflow.digest(flow.resolve("state.json"))) && Investigator.read(WorkflowTest.orderBackend(flow).resolve("service.json")).getAsJsonArray("receipts").size()==1,"쓰기/복구는 엔진/주문 재실행 없음");
         Path record=f.dir().resolve("writer-ledger").resolve(f.scope().key()).resolve("reflection.json");JsonObject saved=SalesforceConnection.read(record);saved.addProperty("attempted",false);saved.addProperty("status","DRY_RUN");WorkLifecycle.persist(record,saved);
         Child blocked=transportRun(f,"writer-test");ok(blocked.exit()!=0 && WorkLedger.integer(SalesforceConnection.read(f.state()),"posts")==1,"reflection 되감기도 독립 시도 장벽으로 POST차단");pass("write-transport-existing-engine-preview-and-durable-barrier");
         var orphan=transportFixture();JsonObject fixture=SalesforceConnection.read(orphan.state()),preview=SalesforceConnection.read(orphan.preview());JsonObject row=commentRow(VocIntake.string(preview.getAsJsonObject("payload"),"CommentBody"));fixture.getAsJsonArray("comments").add(row);WorkLifecycle.persist(orphan.state(),fixture);

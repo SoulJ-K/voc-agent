@@ -104,6 +104,28 @@ public final class RecoveryTest {
         else {restart(c,"verify","ORDER_READ_AGENT",false);restart(c,"run","ORDER_READ_AGENT",false);ok(ResendLedger.view(read(c.store().resolve("state.json")),c.actionId())==null,"오래된 백업으로 성공 기록을 지어내지 않음. 수동 대조 필요");}
         ok(Files.readString(c.backend().resolve("service.json")).equals(external),"백업 복원이 외부 주문 재실행으로 이어지면 안 됨");System.out.println("PASS recovery."+(retainIntent?"backup-intent-reconciles-without-invented-attempt":"backup-too-old-held-without-resend"));
     }
+    static void otherInquiryAfterCrash() throws Exception {
+        Case first=fixture("original-process"), second=fixture("peer-process");
+        killAt(first,"AFTER_POST");
+        JsonObject binding=read(second.dir().resolve("case.json"));
+        binding.addProperty("backend",first.backend().toString());
+        save(second.dir().resolve("case.json"),binding);
+        // 새 JVM에는 두 번째 문의의 준비 기록만 있다. 원래 프로세스는 접수 직후 강제 종료됐다.
+        JsonObject output=restart(second,"run","ORDER_READ_AGENT",true);
+        var cli=VocIntake.parseObject(VocIntake.string(output,"stdout"));
+        Path path=Path.of(VocIntake.string(cli,"result_directory"));
+        JsonObject peer=read(path.resolve("result.json"));
+        JsonObject original=ResendLedger.view(read(first.store().resolve("state.json")),first.actionId());
+        ok(peer.get("shared_attempt_id").equals(original.get("attempt_id"))
+            && peer.get("work_id").getAsString().equals(second.workId())
+            && !peer.get("work_id").equals(original.get("work_id")), "다른 문의의 독립 업무와 원래 송신 연결");
+        ok(VocIntake.string(peer,"outcome").equals("ACCEPTED_VERIFIED"),"재시작된 다른 문의에서 실제 접수 확인");
+        JsonArray events=read(path.resolve("api-audit.json")).getAsJsonArray("events");
+        ok(events.size()==2 && events.asList().stream().allMatch(e->VocIntake.string(e.getAsJsonObject(),"method").equals("GET")),
+            "새 프로세스도 기존 접수 재송신 금지");
+        readOnly(restart(second,"run","ORDER_READ_AGENT",true),"ACCEPTED_VERIFIED");
+        System.out.println("PASS recovery.other-inquiry-after-killed-sender-read-only");
+    }
     static void damage(String type) throws Exception {
         Case c=fixture("damage-"+type);killAt(c,"AFTER_POST");Path journal=c.store().resolve("state.json");
         if(type.equals("truncated")) Files.writeString(journal,"{\"schema_version\":1,");
@@ -122,6 +144,6 @@ public final class RecoveryTest {
         if(args.length>0 && args[0].equals("intent-crash")) {crashCase("INTENT_ONLY",false);return;}
         if(args.length>0 && args[0].equals("intent-only")) {intentPrefix();return;}
         crashCase("INTENT_ONLY",false);crashCase("BEFORE_POST",false);crashCase("AFTER_POST",true);crashCase("AFTER_VERIFICATION",true);crashCase("AFTER_RESULT",true);crashCase("AFTER_UNKNOWN",true);crashCase("AFTER_RECORD_FAILURE",true);intentPrefix();
-        beforeBoundary("stop");beforeBoundary("revoke");beforeBoundary("handover");afterStop(false);afterStop(true);backup(true);backup(false);damage("truncated");damage("missing");damage("instance");archive();
+        beforeBoundary("stop");beforeBoundary("revoke");beforeBoundary("handover");afterStop(false);afterStop(true);backup(true);backup(false);otherInquiryAfterCrash();damage("truncated");damage("missing");damage("instance");archive();
     }
 }

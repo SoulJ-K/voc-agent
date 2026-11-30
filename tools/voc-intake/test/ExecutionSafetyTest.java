@@ -41,8 +41,9 @@ public final class ExecutionSafetyTest {
         ok(VocIntake.string(read(again.resolve("manifest.json")),"state").equals("EXISTING_INTENT_REFERENCE_ONLY") && !Files.exists(again.resolve("api-audit.json")),"중복 전달은 새 조회/실행을 시작하지 않음");
         ok(Files.readString(f.store().resolve("state.json")).equals(ledger),"중복은 실행 이력을 덧붙이지 않음");System.out.println("PASS safety.duplicate-intent-no-new-query-or-write");
         Fixture other=fixture();ExecutionSafety.Inputs shared=new ExecutionSafety.Inputs(other.work(),other.id(),other.policy(),other.origins(),f.store(),other.runs(),"ORDER_READ_AGENT");Path sharedRun=ExecutionSafety.run(shared,null);
-        ok(read(sharedRun.resolve("result.json")).get("action_id").equals(result.get("action_id")) && !other.id().equals(f.id()),"서로 다른 문의여도 동일 외부 작업은 기존 의도 참조");
-        ok(VocIntake.string(read(sharedRun.resolve("context.json")),"work_id").equals(other.id()) && VocIntake.string(read(sharedRun.resolve("result.json")),"work_id").equals(f.id()),"문의 번호는 합치지 않고 요청 업무와 최초 실행 업무를 구분");System.out.println("PASS safety.same-target-across-inquiries-shares-intent-not-inquiry");
+        ok(!read(sharedRun.resolve("result.json")).get("action_id").equals(result.get("action_id")) && !other.id().equals(f.id()),"서로 다른 문의여도 동일 외부 작업의 문의별 준비 근거 보존");
+        ok(VocIntake.string(read(sharedRun.resolve("context.json")),"work_id").equals(other.id()) && VocIntake.string(read(sharedRun.resolve("result.json")),"work_id").equals(other.id()),"문의 번호는 합치지 않고 요청 업무와 최초 실행 업무를 구분");System.out.println("PASS safety.same-target-across-inquiries-retains-local-intents");
+        WorkflowTest.rejected(()->SafetyLedger.existing(read(f.store().resolve("state.json")),ExecutionSafety.key(ExecutionSafety.target("ORDER-TEST-001","STORE-TEST-001"))));
         Fixture parallel=fixture();var start=new java.util.concurrent.CountDownLatch(1);Set<String> ids=new HashSet<>();
         try(var pool=java.util.concurrent.Executors.newFixedThreadPool(8)) {
             List<java.util.concurrent.Future<Path>> jobs=new ArrayList<>();for(int i=0;i<8;i++) jobs.add(pool.submit(()->{start.await();return ExecutionSafety.run(parallel.inputs(),null);}));start.countDown();

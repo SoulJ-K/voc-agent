@@ -39,7 +39,7 @@ public final class InquiryLiveAiTest {
             JsonObject result=InquiryHumanResponseIntegrationTest.post(server,"/api/reply",report);
             ok(calls[0]==3 && VocIntake.string(result.getAsJsonObject("receipt"),"receipt_state").equals("READ_ONLY_NEXT_ACTION_RECORDED"),"approved host connection resumes real product path once");
             InquiryHumanResponseIntegrationTest.post(server,"/api/reply",report);InquiryHumanResponseIntegrationTest.get(server);
-            ok(calls[0]==3 && ScreenReviewTest.http(flow,"POST")==0,"duplicate and GET never retry or send orders");
+            ok(calls[0]==3 && ScreenReviewTest.http(flow,"POST")==1,"duplicate and GET preserve the single authorized send");
         }
         System.out.println("PASS live-ai.host-bound-payment-readonly-resume-and-no-repeat");
     }
@@ -104,7 +104,8 @@ public final class InquiryLiveAiTest {
             JsonObject out=InquiryPortalReflectionTest.post(detail,token,"/api/reply",InquiryHumanResponseIntegrationTest.allReport(r,"fixture-final"));
             ok(InquiryReflectionTest.crm(out).equals("VERIFIED") && VocIntake.string(out.getAsJsonObject("receipt"),"receipt_state").equals("READ_ONLY_NEXT_ACTION_RECORDED"),"fresh full-journey fixture connects same Case fake CRM and bounded AI seam");
             ok(before.equals(InquiryCatalogTest.hashes(other)),"independent prepared inquiry unchanged");
-            ok(ScreenReviewTest.http(flow,"POST")==0,"prepared payment journey has no order sends");
+            ok(ScreenReviewTest.http(flow,"POST")==1 && Investigator.read(WorkflowTest.orderBackend(flow).resolve("service.json")).getAsJsonArray("receipts").size()==1,
+                    "prepared synthetic order is received exactly once after payment verification");
         }
         System.out.println("PASS live-ai.fresh-journey-fixture-unaccepted-fixed-fake-crm-isolation");
     }

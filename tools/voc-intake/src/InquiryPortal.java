@@ -9,6 +9,7 @@ import java.util.concurrent.*;
 
 /** Small loopback entrance to existing single-inquiry screens. No new work/reply engine. */
 public final class InquiryPortal implements AutoCloseable {
+    private final ScheduledExecutorService displayWorker=Executors.newSingleThreadScheduledExecutor();
     final InquiryCatalog catalog;
     final Path tool;
     final String token=UUID.randomUUID().toString().replace("-","");
@@ -30,6 +31,20 @@ public final class InquiryPortal implements AutoCloseable {
         reflections=reflectionSettings==null?Map.of():loadReflections(reflectionSettings,testSf);
         server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),16);
         server.setExecutor(executor);server.createContext("/",this::handle);server.start();
+        displayWorker.scheduleWithFixedDelay(this::observePending,0,10,TimeUnit.SECONDS);
+    }
+    void observePending() {
+        try {
+            catalog.verifyRecheckWindow();
+            for(var entry:catalog.snapshot().entries()) {
+                if(!new JsonPrimitive("WAITING_EXTERNAL").equals(entry.row().get("status"))) continue;
+                try {DisplayRecheck.check(entry.flow(),java.time.Instant.now(),()->{
+                    VocIntake.require(!displayWorker.isShutdown(),"작업함이 종료되었습니다");
+                    catalog.verifyRecheckWindow();
+                });}
+                catch(Exception unavailable) {System.err.println("점포 목록 재확인을 진행하지 못했습니다. 해당 문의의 실행 권한과 기록을 확인해 주세요.");}
+            }
+        } catch(Exception inactive) { /* Revoked/closed registry is never used to start a recheck. */ }
     }
     private Map<String,InquiryReflection> loadReflections(Path file,Path testSf) throws Exception {
         VocIntake.require(catalog.reviewer!=null,"CRM 연결에는 호스트가 고정한 검토자 필요");
@@ -85,7 +100,7 @@ public final class InquiryPortal implements AutoCloseable {
         finally {x.close();}
     }
     String html(JsonObject view) throws Exception {return InquiryWorkspace.html(view,token,tool);}
-    @Override public synchronized void close() {for(InquiryServer detail:opened.values())detail.close();opened.clear();server.stop(0);executor.shutdownNow();}
+    @Override public synchronized void close() {displayWorker.shutdownNow();for(InquiryServer detail:opened.values())detail.close();opened.clear();server.stop(0);executor.shutdownNow();}
     public static void main(String[] args) {
         try {
             Set<String> allowed=Set.of("--registry","--reviewer","--reflection-settings","--review-ai-policy");Map<String,String> options=new HashMap<>();

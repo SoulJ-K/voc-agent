@@ -65,7 +65,7 @@ public final class CustomerDraftTest {
     static void categories() throws Exception {
         // Project validated view shapes, not a simulated human correction or a live resolution.
         JsonObject v=InquirySummary.view(ScreenReviewTest.fixture(),ACTOR),r=v.getAsJsonObject("evidence").getAsJsonObject("receipt"),s=v.getAsJsonObject("summary");s.addProperty("status","READY_FOR_CLOSEOUT");r.addProperty("visible",true);
-        String ready=CustomerDraft.compose(v);check(ready.contains("표시됐습니다") && ready.contains("끝난 것은 아닙니다"),"symptom vs overall status");System.out.println("SYMPTOM (projection only) "+ready);
+        String ready=CustomerDraft.compose(v);check(ready.contains("표시됐습니다") && !ready.contains("문의가 해결") && ready.contains("\n\n"),"symptom vs overall status");System.out.println("SYMPTOM (projection only) "+ready);
         r.add("accepted",JsonNull.INSTANCE);r.add("visible",JsonNull.INSTANCE);s.addProperty("status","RESULT_UNKNOWN");String unknown=CustomerDraft.compose(v);check(unknown.contains("확인하지 못했") && !unknown.contains("접수를 확인했습니다"),"unknown never claims success");System.out.println("UNKNOWN (projection only) "+unknown);
         System.out.println("PASS customer-draft.symptom-not-closeout-and-unknown-projection");
     }

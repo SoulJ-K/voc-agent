@@ -107,7 +107,7 @@ public final class SalesforceConnection {
             binding.add("engine_input",input.deepCopy());binding.addProperty("config_digest",VocWorkflow.digest(config));binding.addProperty("workflow_directory","workflow");
             binding.addProperty("start_status","START_INTENT_NO_AUTOMATIC_RETRY");binding.addProperty("received_at",Instant.now().toString());
             save(entry,"engine-input.json",input);save(entry,"binding.json",binding); // 엔진보다 먼저 영속 수신 의도 확보.
-            VocWorkflow.start(entry.resolve("engine-input.json"),config,flow,tool,syntheticModel);
+            VocWorkflow.start(entry.resolve("engine-input.json"),config,flow,tool,new VocWorkflow.Hooks(syntheticModel,SyntheticOrderService::call,()->{}),"salesforce-contract-"+scope.orgId());
             binding.addProperty("start_status","START_RETURNED");save(entry,"binding.json",binding);return flow;
         });
     }

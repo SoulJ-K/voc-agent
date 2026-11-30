@@ -4,6 +4,15 @@ import java.util.*;
 
 /** 기존 문의 기록을 읽는 표시용 투영. 조회·AI·외부 조치를 실행하지 않는다. */
 public final class InquirySummary {
+    static String displaySubject(String subject,String description) {
+        String title=subject.replaceFirst("^VOC-SYNTHETIC-[0-9a-f]{32}:\\s*","");
+        if(title.equals(subject)) return subject;
+        if(title.isBlank() || Set.of("first","second","수신 대기","결과불명").contains(title)) {
+            if(description.equals("합성 주문 미표시 문의")) return "점포 주문 목록에 주문이 보이지 않아요";
+            return "주문 관련 문의";
+        }
+        return title;
+    }
     static final Map<String,String> LABELS=Map.ofEntries(
         Map.entry("CLASSIFIED","문의 분류 완료"),Map.entry("ASSIGNED","담당 업무 연결"),
         Map.entry("DECIDED","원본 조사와 다음 행동 확인"),Map.entry("SEND_OBSERVED","같은 원본 주문의 접수 확인"),
@@ -71,6 +80,13 @@ public final class InquirySummary {
             receipt.addProperty("record_location",root.relativize(file)+"#/receipt");
             if(!snapshot.get("receipt").isJsonNull()) for(String key:List.of("receipt_id","order_id","store_id","accepted_at")) receipt.add(key,snapshot.getAsJsonObject("receipt").get(key).deepCopy());
         } catch(Exception invalid) {receipt.addProperty("notice","접수 근거 미확인: 저장 자료의 범위·접수증 연결을 확인하지 못했습니다. 현재 재조회가 아닙니다.");}
+        if((state.has("payment_work_id") || state.has("payment_followup")) && state.get("action_id").isJsonNull() && state.has("latest_snapshot")) {
+            Path snapshot=savedFile(root,state,"latest_snapshot");
+            Path audit=snapshot.resolveSibling("api-audit.json");
+            SalesforceConnection.safe(audit);
+            receipt=InquiryCloseoutAssessment.verifiedReceipt(root,state,receipt,Set.of(root.relativize(audit).toString()));
+            if(!receipt.get("accepted").isJsonNull()) receipt.addProperty("notice","같은 문의의 독립 조회 기록에서 확인한 점포 접수·표시 상태입니다.");
+        }
         if(state.has("screen_report")) try {
             Path file=savedFile(root,state,"screen_report");JsonObject report=read(file);DisplayInvestigation.validateRecord(report);
             JsonObject context=report.getAsJsonObject("context");for(String key:List.of("work_id","inquiry_id")) VocIntake.require(context.get(key).equals(state.get(key)),"다른 문의의 설정 근거 금지");
@@ -97,25 +113,62 @@ public final class InquirySummary {
         } catch(Exception invalid) {settings.addProperty("notice","설정 근거 미확인: 같은 문의의 검증된 화면 조사 기록을 확인하지 못했습니다. 수정 승인·현재 재조회가 아닙니다.");}
         result.add("receipt",receipt);result.add("settings",settings);return result;
     }
+    static JsonObject displayPolicy(Path root,JsonObject state,String reviewer) throws Exception {
+        JsonObject stored=state.getAsJsonObject("display_policy"),policy=new JsonObject();
+        String status=switch(VocIntake.string(stored,"status")) {
+            case "VERIFIED" -> "APPLIED";
+            case "DECLINED" -> stored.has("existing_rule") ? "RETAINED" : "FILTER_RETAINED";
+            case "POLICY_CONFIRMED" -> "RETAINED";
+            case "EXCLUSION_SAVED" -> "EXCLUSION_SAVED";
+            case "WAITING_APPROVAL" -> "WAITING_APPROVAL";
+            default -> "HELD";
+        };
+        policy.addProperty("status",status);
+        for(String key:List.of("reason","source","evidence","observed_at","request_id","version")) if(stored.has(key)) policy.add(key,stored.get(key).deepCopy());
+        policy.addProperty("owner",text(stored,"assignee_label",""));
+        String outcome=VocIntake.string(stored,"status");
+        String title=switch(outcome) {
+            case "VERIFIED" -> "점포 목록에서 주문을 확인했습니다";
+            case "POLICY_CONFIRMED" -> "기존 기준에 따라 목록에서 제외됩니다";
+            case "DECLINED" -> "승인 담당자가 표시 요청을 반려했습니다";
+            case "WAITING_APPROVAL" -> "결제 완료 주문을 어떻게 표시할까요?";
+            case "EXCLUSION_SAVED" -> "결제 완료 주문을 목록에서 제외하도록 저장했습니다";
+            default -> "표시 기준 처리 상태 확인";
+        };
+        policy.addProperty("decision",title);
+        if(outcome.equals("WAITING_APPROVAL")) policy.addProperty("can_save_exclusion",!stored.has("existing_rule"));
+        if(outcome.equals("EXCLUSION_SAVED")) policy.addProperty("reason","이 점포의 다음 결제 완료 주문에도 적용됩니다.");
+        if(outcome.equals("VERIFIED")) policy.addProperty("reason",stored.has("decided_by")
+            ? "승인된 기준을 적용한 뒤 이 주문의 접수와 표시를 다시 확인했습니다."
+            : "이미 승인된 기준을 적용한 뒤 이 주문의 접수와 표시를 다시 확인했습니다.");
+        if(outcome.equals("VERIFIED")) policy.addProperty("evidence","적용 전에는 결제 완료 주문이 목록에서 빠져 있었습니다. 적용 후 같은 주문의 접수 기록과 목록 표시를 모두 확인했습니다.");
+        if(outcome.equals("DECLINED")) policy.addProperty("reason",status.equals("FILTER_RETAINED")
+            ? "승인된 표시 기준이 없어 새 기준을 요청했지만 반려됐습니다. 점포 목록의 필터는 바뀌지 않았습니다."
+            : "표시 기준 변경 요청이 반려됐습니다. 결제 완료 주문을 목록에서 제외하는 기존 기준이 계속 적용됩니다.");
+        policy.addProperty("can_decide",reviewer!=null && status.equals("WAITING_APPROVAL") && !Files.exists(root.resolve("stop.json")) && DisplayPolicyRouting.canDecide(root,state,reviewer));
+        return policy;
+    }
     static JsonObject view(Path directory,String reviewer) throws Exception {
         Path root=directory.toAbsolutePath().normalize();JsonObject state=VocWorkflow.load(root);String before=VocWorkflow.digest(root.resolve("state.json"));
         JsonObject input=VocIntake.validateInput(VocIntake.readSmall(root.resolve("input.json"),131072));VocIntake.require(VocWorkflow.digest(root.resolve("input.json")).equals(VocIntake.string(state,"input_digest")),"접수 원문 변경: 화면 표시 보류");
         JsonObject summary=VocWorkflow.show(root),view=new JsonObject(),inquiry=new JsonObject();
         for(String key:List.of("subject","description","source_system","source_record_id")) inquiry.add(key,input.get(key).deepCopy());
+        inquiry.addProperty("subject",displaySubject(VocIntake.string(input,"subject"),VocIntake.string(input,"description")));
         for(String key:List.of("workflow_id","inquiry_id","work_id","action_id")) inquiry.add(key,state.get(key).deepCopy());inquiry.add("target",state.get("target").deepCopy());
         JsonObject evidence=evidence(root,state),receipt=evidence.getAsJsonObject("receipt");
         if(summary.has("last_verified_facts")) {JsonObject facts=summary.getAsJsonObject("last_verified_facts");for(String key:List.of("accepted","visible","payment_status","observed_at")) facts.add(key,receipt.get(key).deepCopy());}
+        if(state.has("display_policy")) view.add("display_policy",displayPolicy(root,state,reviewer));
         view.add("inquiry",inquiry);view.add("summary",summary);view.add("evidence",evidence);view.addProperty("headline",headline(summary));view.addProperty("observation_notice","마지막 조회 당시의 저장된 기록입니다. 이 화면을 열어 외부 상태를 새로 조회한 것은 아닙니다.");
         JsonArray timeline=new JsonArray();for(JsonElement raw:state.getAsJsonArray("events")) {JsonObject e=raw.getAsJsonObject();String stage=VocIntake.string(e,"stage");if(LABELS.containsKey(stage)) {JsonObject row=new JsonObject();row.addProperty("label",LABELS.get(stage));row.add("at",e.get("at").deepCopy());row.addProperty("stage",stage);timeline.add(row);}}view.add("timeline",timeline);
-        JsonObject request=ScreenReview.connected(root) || state.has("review_request")?VocWorkflow.reviewRequest(root,state):null,actions=new JsonObject();boolean waiting=VocIntake.string(summary,"status").equals("WAITING_HUMAN") && !NextAction.bool(summary,"stop_requested");
+        JsonObject request=ScreenReview.connected(root) || state.has("review_request")?VocWorkflow.reviewRequest(root,state):null,actions=new JsonObject();boolean waiting=!state.has("display_policy") && VocIntake.string(summary,"status").equals("WAITING_HUMAN") && !NextAction.bool(summary,"stop_requested");
         if(request!=null) {VocWorkflow.reviewPolicy(root,state);if(Set.of("WITHDRAWN","RESUMED").contains(text(request,"status","")))waiting=false;}
         boolean accepted=request!=null && text(request,"acceptance_status","").equals("ACCEPTED"),mine=accepted && reviewer!=null && text(request,"accepted_by","").equals(reviewer);
         actions.addProperty("accept",waiting && !accepted && permitted(root,state,request,reviewer,"ACCEPT_REVIEW"));actions.addProperty("question",waiting && permitted(root,state,request,reviewer,"RESPOND_REVIEW"));actions.addProperty("report",waiting && mine && permitted(root,state,request,reviewer,"RESPOND_REVIEW"));view.add("actions",actions);
         boolean heldNotes=request!=null && !ScreenReview.connected(root) && text(summary,"status","").equals("HELD") && text(summary,"next_action","").equals("CHECK_HELD_HUMAN_REVIEW_EVIDENCE_NO_RETRY") && !NextAction.bool(summary,"stop_requested") && !Set.of("WITHDRAWN","RESUMED").contains(text(request,"status",""));
         boolean respond=(waiting || heldNotes) && permitted(root,state,request,reviewer,"RESPOND_REVIEW");actions.addProperty("question",respond);actions.addProperty("judgement",respond && mine);actions.addProperty("investigate",respond && mine);
         view.addProperty("reviewer",reviewer==null?"읽기 전용":reviewer);view.addProperty("view_revision",ReviewLedger.hash(state.toString()+summary.toString()));
-        if(ScreenReview.connected(root)) for(JsonElement raw:read(ScreenReview.journal(root)).getAsJsonArray("events")) {JsonObject e=raw.getAsJsonObject();if(VocIntake.string(e,"type").equals("REPLY_RECEIVED")) {JsonObject data=e.getAsJsonObject("data");if(VocIntake.string(data.getAsJsonObject("reply").getAsJsonArray("items").get(0).getAsJsonObject(),"kind").equals("QUESTION")) {Path p=ScreenReview.evidence(root,VocIntake.string(data,"evidence_directory")).resolve("explanation.json");if(Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)) view.add("explanation",read(p));}}}
-        if(summary.has("review_request"))for(JsonElement raw:summary.getAsJsonObject("review_request").getAsJsonArray("replies")){JsonArray answers=raw.getAsJsonObject().getAsJsonArray("explanations");if(answers!=null && !answers.isEmpty()){JsonObject answer=new JsonObject();List<String> texts=new ArrayList<>();for(JsonElement item:answers)texts.add(VocIntake.string(item.getAsJsonObject(),"explanation"));answer.addProperty("explanation",String.join("\n",texts));view.add("explanation",answer);}}
+        if(ScreenReview.connected(root)) for(JsonElement raw:read(ScreenReview.journal(root)).getAsJsonArray("events")) {JsonObject e=raw.getAsJsonObject();if(VocIntake.string(e,"type").equals("REPLY_RECEIVED")) {JsonObject data=e.getAsJsonObject("data");if(VocIntake.string(data.getAsJsonObject("reply").getAsJsonArray("items").get(0).getAsJsonObject(),"kind").equals("QUESTION")) {Path p=ScreenReview.evidence(root,VocIntake.string(data,"evidence_directory")).resolve("explanation.json");if(Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)) {JsonObject answer=read(p);answer.add("reply_id",data.getAsJsonObject("reply").get("reply_id").deepCopy());view.add("explanation",answer);}}}}
+        if(!ScreenReview.connected(root) && summary.has("review_request"))for(JsonElement raw:summary.getAsJsonObject("review_request").getAsJsonArray("replies")){JsonArray answers=raw.getAsJsonObject().getAsJsonArray("explanations");if(answers!=null && !answers.isEmpty()){JsonObject answer=new JsonObject();Set<String> texts=new LinkedHashSet<>();answer.add("reply_id",raw.getAsJsonObject().get("reply_id").deepCopy());answer.add("question",raw.getAsJsonObject().getAsJsonArray("items").get(0).getAsJsonObject().get("message").deepCopy());answer.addProperty("source","이 문의의 주문·결제 검토 기록");for(JsonElement item:answers)texts.add(VocIntake.string(item.getAsJsonObject(),"explanation"));answer.addProperty("explanation",String.join("\n",texts));view.add("explanation",answer);}}
         VocIntake.require(before.equals(VocWorkflow.digest(root.resolve("state.json"))),"읽는 중 문의 진행 변경: 저장된 기록을 다시 읽어 주세요.");return view;
     }
 }
