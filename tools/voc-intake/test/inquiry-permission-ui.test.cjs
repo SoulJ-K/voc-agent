@@ -20,7 +20,7 @@ async function app(live=true){
   const elements=new Map();for(const m of fs.readFileSync(path.join(tool,"ui/inquiry.html"),"utf8").matchAll(/<(\w+)[^>]*\bid="([^"]+)"/g))elements.set(m[2],new Element(m[2],m[1]));
   elements.get("view-data").textContent=JSON.stringify(fixture());
   const window=new Element(),requests=[];let initial=true;
-  const context=vm.createContext({LIVE:live,document:{getElementById:id=>elements.get(id),createElement:tag=>new Element("",tag),querySelector:()=>new Element(),querySelectorAll:selector=>selector==="button"?[...elements.values()].filter(e=>e.tagName==="BUTTON"):[]},window,crypto:{randomUUID:()=>"synthetic-unique-id"},fetch:(url,options={})=>{if(initial)return Promise.resolve(response());return new Promise((resolve,reject)=>requests.push({url,options,resolve,reject}));},console,Date});
+  const context=vm.createContext({LIVE:live,location:{hash:""},document:{getElementById:id=>elements.get(id),createElement:tag=>new Element("",tag),querySelector:()=>new Element(),querySelectorAll:selector=>selector==="button"?[...elements.values()].filter(e=>e.tagName==="BUTTON"):[]},window,crypto:{randomUUID:()=>"synthetic-unique-id"},fetch:(url,options={})=>{if(initial)return Promise.resolve(response());return new Promise((resolve,reject)=>requests.push({url,options,resolve,reject}));},console,Date});
   vm.runInContext(source,context);const initialState={description:elements.get("description").textContent,viewData:elements.get("view-data").textContent};await tick();initial=false;
   return {initialState,elements,context,window,requests,read:x=>vm.runInContext(x,context),click:id=>elements.get(id).fire("click")};
 }

@@ -15,7 +15,14 @@ public final class InquiryLiveAiFixture {
         if(kind.equals("payment")) {
             JsonObject target=d.config().getAsJsonArray("targets").get(0).getAsJsonObject();Path config=Path.of(VocIntake.string(target,"workflow_config"));JsonObject c=read(config);
             JsonObject origins=read(VocWorkflow.resolve(config,VocIntake.string(c,"origins")));origins.getAsJsonObject("payment").addProperty("amount",19000);origins.getAsJsonObject("payment").addProperty("currency","USD");Path source=d.dir().resolve("payment-origins.json");WorkLifecycle.persist(source,origins);c.addProperty("origins",source.toString());
-            JsonObject rights=read(VocWorkflow.resolve(config,VocIntake.string(c,"review_policy")));rights.getAsJsonArray("reviewers").get(0).getAsJsonObject().addProperty("actor",ACTOR);Path policy=d.dir().resolve("payment-review-template.json");WorkLifecycle.persist(policy,rights);c.addProperty("review_policy",policy.toString());WorkLifecycle.persist(config,c);
+            JsonObject rights=read(VocWorkflow.resolve(config,VocIntake.string(c,"review_policy")));
+            // This single-reviewer fixture exercises the payment role, including after the team directory grows.
+            JsonObject grant=rights.getAsJsonArray("reviewers").asList().stream().map(JsonElement::getAsJsonObject)
+                .filter(row->"PAYMENT_REVIEWER".equals(VocIntake.string(row,"role")))
+                .findFirst().orElseThrow().deepCopy();
+            grant.addProperty("actor",ACTOR);
+            JsonArray reviewers=new JsonArray();reviewers.add(grant);rights.add("reviewers",reviewers);
+            Path policy=d.dir().resolve("payment-review-template.json");WorkLifecycle.persist(policy,rights);c.addProperty("review_policy",policy.toString());WorkLifecycle.persist(config,c);
         }
         SalesforceDiscoveryTest.run(d,(s,t)->SalesforceDiscoveryTest.page(d.first(),SalesforceDiscoveryTest.second(d)),scope->SalesforceConnectionTest.model());
         Path flow=SalesforceDiscoveryTest.flow(d,"500000000000001"),independent=SalesforceDiscoveryTest.flow(d,"500000000000002"),registry=flow.getParent().getParent();

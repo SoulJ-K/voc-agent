@@ -1,0 +1,168 @@
+import com.google.gson.JsonObject;
+import com.sun.net.httpserver.*;
+import java.io.IOException;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Synthetic, loopback-only sign-in. Each login owns its workspace and every detail it opens. */
+final class StaffLogin implements AutoCloseable {
+    interface WorkspaceFactory { InquiryPortal open(String authenticatedAccount) throws Exception; }
+
+    static final class Credentials {
+        private final Map<String,byte[]> hashes=new HashMap<>();
+        Credentials(Map<String,String> pins) {
+            pins.forEach((account,pin)->{
+                if(pin==null || pin.length()<12) throw new IllegalArgumentException("가상 계정 전용 인증값이 필요합니다.");
+                hashes.put(account,digest(pin));
+            });
+        }
+        private static byte[] digest(String value) {
+            try{return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));}
+            catch(java.security.NoSuchAlgorithmException e){throw new IllegalStateException(e);}
+        }
+        boolean matches(String account,String pin) {
+            byte[] expected=hashes.get(account);
+            return expected!=null && MessageDigest.isEqual(expected,digest(pin));
+        }
+    }
+
+    // Only the synchronous, host-owned factory may bind a new portal. No worker inherits this scope.
+    private static final ThreadLocal<Session> OPENING=new ThreadLocal<>();
+    static Session openingSession(){return OPENING.get();}
+
+    final class Session {
+        final String id=UUID.randomUUID().toString();
+        final Instant expires=Instant.now().plus(Duration.ofHours(1));
+        Instant revokedAt;
+        InquiryPortal workspace;
+        synchronized boolean active(HttpExchange x) {
+            return revokedAt==null && Instant.now().isBefore(expires) && id.equals(cookie(x));
+        }
+        synchronized void revoke(){if(revokedAt==null)revokedAt=Instant.now();}
+        synchronized boolean disposable(){
+            Instant end=revokedAt==null?expires:revokedAt;
+            return Instant.now().isAfter(end.plusSeconds(120));
+        }
+
+        synchronized void dispatch(HttpExchange x,String local,String nonce,HttpHandler handler) throws IOException {
+            if(!active(x)) {
+                if("GET".equals(x.getRequestMethod()) && "/".equals(x.getRequestURI().toString())) redirect(x,origin());
+                else send(x,401,"text/plain","다시 로그인해 주세요.");
+                return;
+            }
+            String path=x.getRequestURI().toString();
+            if(path.equals("/staff/status") || path.equals("/staff/logout")) {
+                boolean logout=path.endsWith("logout");
+                if(!local.substring(7).equals(x.getRequestHeaders().getFirst("Host")) ||
+                    !(logout?"POST":"GET").equals(x.getRequestMethod()) ||
+                    (logout && !(local.equals(x.getRequestHeaders().getFirst("Origin")) &&
+                        nonce.equals(x.getRequestHeaders().getFirst("X-VOC-Token"))))) {
+                    send(x,403,"text/plain","요청을 확인해 주세요.");return;
+                }
+                if(logout){revoke();setCookie(x,"",0);}
+                send(x,200,"text/plain","확인");return;
+            }
+            handler.handle(x);
+        }
+
+        String decorate(String html,String nonce) {
+            String controls="<section id=staff-controls><button type=button id=staff-out>로그아웃</button></section>";
+            String script="""
+                <style nonce="NONCE">#staff-controls{position:fixed;right:18px;bottom:16px;z-index:30}#staff-out{font:inherit;color:white;background:#173d32;border:1px solid #63847a;border-radius:8px;padding:8px 16px;cursor:pointer}</style>
+                <script nonce="NONCE">
+                (()=>{const root=document.documentElement,home='HUB';
+                  let version=0;
+                  const hide=()=>{version++;root.hidden=true;};
+                  async function check(){
+                    const v=++version;root.hidden=true;
+                    try{const r=await fetch('/staff/status',{cache:'no-store'});if(v!==version)return;
+                      if(!r.ok){location.replace(home);return;}root.hidden=false;
+                    }catch{if(v===version)location.replace(home);}
+                  }
+                  document.getElementById('staff-out').onclick=async()=>{
+                    hide();try{const r=await fetch('/staff/logout',{method:'POST',headers:{'X-VOC-Token':'NONCE'}});
+                      if(r.ok){location.replace(home);return;}
+                    }catch{}await check();
+                  };
+                  addEventListener('pagehide',hide);addEventListener('pageshow',check);
+                  document.addEventListener('visibilitychange',()=>document.hidden?hide():check());
+                  setInterval(async()=>{if(document.hidden)return;try{if(!(await fetch('/staff/status',{cache:'no-store'})).ok){hide();location.replace(home);}}catch{hide();location.replace(home);}},2500);
+                })();</script>
+                """.replace("NONCE",nonce).replace("HUB",origin()+"/");
+            return html.replace("</html>",controls+script+"</html>");
+        }
+    }
+
+    final HttpServer server;
+    final String cookieName="voc_staff_"+UUID.randomUUID().toString().replace("-","");
+    final Credentials accounts;
+    final WorkspaceFactory factory;
+    final Path ui;
+    final Map<String,Session> sessions=new HashMap<>();
+    final ScheduledExecutorService cleaner=Executors.newSingleThreadScheduledExecutor();
+    StaffLogin(Credentials accounts,Path ui,WorkspaceFactory factory) throws IOException {
+        this.accounts=accounts;this.factory=factory;this.ui=ui;
+        server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),16);
+        server.createContext("/",this::handle);server.start();
+        cleaner.scheduleWithFixedDelay(this::clean,1,1,TimeUnit.MINUTES);
+    }
+    String origin(){return "http://127.0.0.1:"+server.getAddress().getPort();}
+    private String cookie(HttpExchange x){
+        for(String header:x.getRequestHeaders().getOrDefault("Cookie",List.of()))
+            for(String pair:header.split(";")) if(pair.strip().startsWith(cookieName+"=")) return pair.strip().substring(cookieName.length()+1);
+        return "";
+    }
+    private void setCookie(HttpExchange x,String value,int seconds){
+        x.getResponseHeaders().add("Set-Cookie",cookieName+"="+value+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+seconds);
+    }
+    static void send(HttpExchange x,int status,String type,String body) throws IOException {
+        x.getResponseHeaders().set("Cache-Control","no-store");
+        x.getResponseHeaders().set("Content-Type",type+"; charset=utf-8");
+        x.getResponseHeaders().set("Referrer-Policy","no-referrer");
+        x.getResponseHeaders().set("X-Content-Type-Options","nosniff");
+        byte[] data=body.getBytes(StandardCharsets.UTF_8);
+        try{x.sendResponseHeaders(status,data.length);x.getResponseBody().write(data);}finally{x.close();}
+    }
+    static void redirect(HttpExchange x,String url) throws IOException {
+        x.getResponseHeaders().set("Location",url);x.getResponseHeaders().set("Cache-Control","no-store");
+        try{x.sendResponseHeaders(303,-1);}finally{x.close();}
+    }
+    private synchronized void handle(HttpExchange x) throws IOException {
+        try {
+            VocIntake.require(origin().substring(7).equals(x.getRequestHeaders().getFirst("Host")),"호스트 오류");
+            String path=x.getRequestURI().toString();
+            if(path.equals("/") && "GET".equals(x.getRequestMethod())){
+                var current=sessions.get(cookie(x));
+                if(current!=null && current.active(x)){redirect(x,current.workspace.origin()+"/");return;}
+                String nonce=UUID.randomUUID().toString();
+                x.getResponseHeaders().set("Content-Security-Policy","default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
+                send(x,200,"text/html",Files.readString(ui.resolve("staff-login.html")).replace("@@TOKEN@@",nonce));return;
+            }
+            VocIntake.require(path.equals("/staff/login") && "POST".equals(x.getRequestMethod()) &&
+                origin().equals(x.getRequestHeaders().getFirst("Origin")) &&
+                "application/json".equals(x.getRequestHeaders().getFirst("Content-Type")),"로그인 요청 오류");
+            byte[] body=x.getRequestBody().readNBytes(2049);VocIntake.require(body.length<=2048,"본문 한도");
+            JsonObject fields=VocIntake.parseObject(new String(body,StandardCharsets.UTF_8));VocIntake.fields(fields,"account","password");
+            String account=VocIntake.string(fields,"account");
+            if(!accounts.matches(account,VocIntake.string(fields,"password"))){send(x,401,"text/plain","계정과 비밀번호를 확인해 주세요.");return;}
+            var old=sessions.get(cookie(x));if(old!=null)old.revoke();
+            clean();VocIntake.require(sessions.size()<32,"동시 로그인 한도");
+            Session session=new Session();OPENING.set(session);
+            try{session.workspace=factory.open(account);}finally{OPENING.remove();}
+            sessions.put(session.id,session);setCookie(x,session.id,3600);
+            send(x,200,"application/json",InquiryServer.object("url",session.workspace.origin()+"/").toString());
+        } catch(Exception failure){send(x,403,"text/plain","현재 로그인 요청을 처리할 수 없습니다.");}
+    }
+    private synchronized void clean(){
+        sessions.values().removeIf(s->{if(!s.disposable())return false;s.workspace.close();return true;});
+    }
+    @Override public synchronized void close(){
+        cleaner.shutdownNow();server.stop(0);
+        for(var session:sessions.values()){session.revoke();session.workspace.close();}sessions.clear();
+    }
+}

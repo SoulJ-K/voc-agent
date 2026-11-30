@@ -40,15 +40,18 @@ public final class ReviewLedger {
             JsonObject actor=VocIntake.object(raw);VocIntake.fields(actor,"actor","role","active","work_ids","order_ids","store_ids","permissions");
             VocIntake.require(actors.add(VocIntake.string(actor,"actor")),"검토자 중복");VocIntake.string(actor,"role");NextAction.bool(actor,"active");
             for(String key:List.of("work_ids","order_ids","store_ids")) NextAction.strings(actor,key);
-            VocIntake.require(Set.of("ACCEPT_REVIEW","RESPOND_REVIEW").containsAll(NextAction.strings(actor,"permissions")),"검토 인수·응답만 허용");
+            VocIntake.require(("ORDER_TRANSFER_REQUESTER".equals(VocIntake.string(actor,"role")) ? Set.of("REQUEST_TRANSFER") : Set.of("ACCEPT_REVIEW","RESPOND_REVIEW")).containsAll(NextAction.strings(actor,"permissions")),"검토 인수·응답만 허용");
         }
     }
     static void service(JsonObject policy,String actor) {service(policy,actor,"CREATE_REVIEW");}
     static void service(JsonObject policy,String actor,String permission) {validatePolicy(policy);VocIntake.require(VocIntake.string(policy,"service_actor").equals(actor) && NextAction.strings(policy,"service_permissions").contains(permission),"검토 연결 실행 계정·현재 작업 권한 불일치");}
     static void reviewer(JsonObject policy,JsonObject request,String actor,String permission) {
+        scopedGrant(policy,request,actor,permission,VocIntake.string(request,"requested_role"));
+    }
+    static void scopedGrant(JsonObject policy,JsonObject request,String actor,String permission,String role) {
         validatePolicy(policy);JsonObject scope=request.getAsJsonObject("workflow_policy");
         for(JsonElement row:policy.getAsJsonArray("reviewers")) {JsonObject grant=row.getAsJsonObject();if(VocIntake.string(grant,"actor").equals(actor)) {
-            VocIntake.require(NextAction.bool(grant,"active") && grant.get("role").equals(request.get("requested_role")) && NextAction.strings(grant,"work_ids").contains(VocIntake.string(request,"work_id")) && (!request.has("payment_work_id") || NextAction.strings(grant,"work_ids").contains(VocIntake.string(request,"payment_work_id"))) && NextAction.strings(grant,"order_ids").contains(VocIntake.string(scope,"order_id")) && NextAction.strings(grant,"store_ids").contains(VocIntake.string(scope,"store_id")) && NextAction.strings(grant,"permissions").contains(permission),"응답자의 현재 역할·업무·주문·점포·권한 불일치");return;
+            VocIntake.require(NextAction.bool(grant,"active") && role.equals(VocIntake.string(grant,"role")) && NextAction.strings(grant,"work_ids").contains(VocIntake.string(request,"work_id")) && (!request.has("payment_work_id") || NextAction.strings(grant,"work_ids").contains(VocIntake.string(request,"payment_work_id"))) && NextAction.strings(grant,"order_ids").contains(VocIntake.string(scope,"order_id")) && NextAction.strings(grant,"store_ids").contains(VocIntake.string(scope,"store_id")) && NextAction.strings(grant,"permissions").contains(permission),"응답자의 현재 역할·업무·주문·점포·권한 불일치");return;
         }}throw new IllegalArgumentException("허용된 검토자 아님");
     }
     static JsonObject active(JsonObject record,String workId,JsonObject data) {
@@ -139,8 +142,9 @@ public final class ReviewLedger {
         JsonArray requests=new JsonArray();for(JsonElement row:VocIntake.array(record,"progress_events")) {JsonObject e=row.getAsJsonObject();if(!VocIntake.string(e,"work_id").equals(workId)) continue;if(VocIntake.string(e,"type").equals("HUMAN_REVIEW_CREATED")) {
             JsonObject request=e.getAsJsonObject("data").getAsJsonObject("request").deepCopy();request.add("created_at",e.get("at").deepCopy());request.addProperty("status","OPEN");request.addProperty("delivery_status","LOCAL_QUEUE_VISIBLE");request.addProperty("external_notification_status","NOT_SENT");request.addProperty("acceptance_status","PENDING");request.add("accepted_by",JsonNull.INSTANCE);request.add("replies",new JsonArray());
             for(JsonElement item:request.getAsJsonArray("items")) item.getAsJsonObject().addProperty("state","OPEN");requests.add(request);
-        } else if(VocIntake.string(e,"type").equals("HUMAN_REVIEW_ACCEPTED")) {
+        } else if(Set.of("HUMAN_REVIEW_ACCEPTED","TRANSFER_ACCEPTED").contains(VocIntake.string(e,"type"))) {
             JsonObject data=e.getAsJsonObject("data"),request=find(requests,VocIntake.string(data,"request_id"));request.addProperty("acceptance_status","ACCEPTED");request.add("accepted_by",data.get("actor").deepCopy());request.add("accepted_at",e.get("at").deepCopy());
+            if("TRANSFER_ACCEPTED".equals(VocIntake.string(e,"type"))) request.addProperty("followup_owner","PAYMENT_OPERATIONS");
         } else if(VocIntake.string(e,"type").equals("HUMAN_REPLY_RECEIVED")) {
             JsonObject data=e.getAsJsonObject("data"),request=find(requests,VocIntake.string(data,"request_id")),reply=data.getAsJsonObject("reply").deepCopy();reply.add("actor",data.get("actor").deepCopy());reply.add("received_at",e.get("at").deepCopy());reply.add("review_policy_version",data.getAsJsonObject("review_policy").get("version").deepCopy());JsonArray answers=new JsonArray();
             for(JsonElement raw:reply.getAsJsonArray("items")) {JsonObject item=raw.getAsJsonObject();if(VocIntake.string(item,"kind").equals("QUESTION")) {
@@ -215,6 +219,8 @@ public final class ReviewLedger {
         if(VocIntake.string(event,"type").equals("HUMAN_REVIEW_ACCEPTED")) {
             VocIntake.fields(data,"request_id","version","actor","review_policy");JsonObject request=active(record,workId,data);reviewer(data.getAsJsonObject("review_policy"),request,VocIntake.string(data,"actor"),"ACCEPT_REVIEW");
             VocIntake.require(VocIntake.string(request,"acceptance_status").equals("PENDING"),"이미 인수된 검토 범위를 다른 응답자가 인수하지 않음");
+            JsonObject transfer=WorkLifecycle.selected(record,workId).getAsJsonObject("transfer");
+            VocIntake.require(transfer==null || !"PENDING".equals(VocIntake.string(transfer,"status")),"별도의 업무 이관 수락 필요");
             if(request.has("payment_work_id")) {
                 JsonObject peer=WorkLifecycle.selected(record,VocIntake.string(request,"payment_work_id"));
                 peer.addProperty("assignment_status","ASSIGNED");peer.addProperty("acceptance_status","ACCEPTED");
