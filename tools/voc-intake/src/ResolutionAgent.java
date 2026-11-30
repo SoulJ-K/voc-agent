@@ -7,7 +7,8 @@ import java.util.regex.Pattern;
 /** A model chooses a server operation. It receives no credentials, arbitrary tool access, or customer identifier. */
 final class ResolutionAgent {
     static final int MAX_TURNS = 6;
-    static final String LIVE = "HERMES_OPENAI_CODEX";
+    static final String LIVE = "CODEX_EXEC_CHATGPT";
+    static final String MODEL = "gpt-6.1-sol";
     static final String FIXED = "FIXED_TEST_RESPONSE";
     private static final Pattern CARD_LIKE = Pattern.compile("(?<![0-9])[0-9](?:[ -]?[0-9]){12,18}(?![0-9])");
 
@@ -80,21 +81,59 @@ final class ResolutionAgent {
             Path run = Files.createTempDirectory(modelRoot, "turn-");
             Path prompt = run.resolve("request.txt");
             VocIntake.writeNew(prompt, PROMPT + "\n" + input);
-            var command = List.of("hermes", "chat", "--safe-mode", "--provider", "openai-codex",
-                "--model", "gpt-6.1-sol-900k", "--toolsets", "", "--query-file", prompt.toString(),
-                "--format", "stream-json", "--source", "tool", "--max-turns", "2");
-            var result = VocIntake.callHermes(command, run, Duration.ofSeconds(60));
-            var receipt = ResolutionWorkflow.json("provider", "openai-codex", "model", "gpt-6.1-sol-900k",
+            var command = new ArrayList<>(List.of("codex", "--no-daemon", "-a", "never", "exec",
+                "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check",
+                "-s", "read-only", "-m", MODEL, "-c", "forced_login_method=\"chatgpt\"",
+                "-c", "web_search=\"disabled\"", "-c", "project_doc_max_bytes=0"));
+            for (String feature : List.of("shell_tool", "unified_exec", "apps", "plugins", "hooks",
+                    "multi_agent", "memories", "image_generation", "view_image")) {
+                command.add("--disable");
+                command.add(feature);
+            }
+            command.addAll(List.of("--json", "-"));
+            var process = new ProcessBuilder(command).directory(run.toFile());
+            process.environment().clear();
+            for (String key : List.of("PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG", "LC_ALL")) {
+                if (System.getenv(key) != null) process.environment().put(key, System.getenv(key));
+            }
+            process.redirectInput(prompt.toFile());
+            var result = VocIntake.waitForModel(process, run, Duration.ofSeconds(90));
+            var receipt = ResolutionWorkflow.json("provider", "openai", "model", MODEL, "transport", LIVE,
                 "at", java.time.Instant.now().toString(), "input_fingerprint", VocInboxRunner.digest(input));
             receipt.addProperty("timed_out", result.timedOut());
             receipt.addProperty("exit_code", result.exitCode());
             WorkLifecycle.persist(run.resolve("call-receipt.json"), receipt);
-            VocIntake.require(!result.timedOut() && result.exitCode() == 0, "모델 호출 종료를 확인하지 못했습니다");
-            var event = QueryProbe.resultEvent(VocIntake.readSmall(run.resolve("stdout.jsonl"), VocIntake.MODEL_OUTPUT_LIMIT));
-            String answer = VocIntake.string(event, "text").strip();
+            VocIntake.require(!result.timedOut() && result.exitCode() == 0, "Codex 모델 호출 종료를 확인하지 못했습니다");
+            String answer = codexAnswer(VocIntake.readSmall(run.resolve("stdout.jsonl"), VocIntake.MODEL_OUTPUT_LIMIT));
             if (answer.startsWith("```json\n") && answer.endsWith("```")) answer = answer.substring(8, answer.length() - 3).strip();
             return VocIntake.parseObject(answer);
         });
+    }
+
+    static String codexAnswer(String events) {
+        String answer = null;
+        boolean completed = false;
+        for (String line : events.lines().filter(s -> !s.isBlank()).toList()) {
+            var event = VocIntake.parseObject(line);
+            String type = VocIntake.string(event, "type");
+            VocIntake.require(!completed, "완료 뒤에 추가 이벤트가 있습니다");
+            switch (type) {
+                case "thread.started", "turn.started" -> { }
+                case "item.started", "item.completed" -> {
+                    var item = event.getAsJsonObject("item");
+                    String kind = VocIntake.string(item, "type");
+                    VocIntake.require(Set.of("reasoning", "agent_message").contains(kind), "모델 자체 도구 사용은 허용되지 않습니다");
+                    if (kind.equals("agent_message") && type.equals("item.completed")) {
+                        VocIntake.require(answer == null, "복수의 모델 답변");
+                        answer = VocIntake.string(item, "text").strip();
+                    }
+                }
+                case "turn.completed" -> completed = true;
+                default -> throw new IllegalArgumentException("예상하지 못한 Codex 실행 이벤트");
+            }
+        }
+        VocIntake.require(completed && answer != null && !answer.isBlank(), "Codex 최종 답변 누락");
+        return answer;
     }
 
     static final String PROMPT = """

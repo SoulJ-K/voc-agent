@@ -56,7 +56,10 @@ public final class VocIntake {
         ProcessBuilder p=new ProcessBuilder(command).directory(directory.toFile());p.environment().clear();p.environment().putAll(childEnvironment(parent));return p;
     }
     static CallResult callHermes(List<String> command, Path directory, Duration timeout) throws Exception {
-        Process process=isolatedModelProcess(command,directory,System.getenv())
+        return waitForModel(isolatedModelProcess(command,directory,System.getenv()),directory,timeout);
+    }
+    static CallResult waitForModel(ProcessBuilder builder, Path directory, Duration timeout) throws Exception {
+        Process process=builder
             .redirectOutput(directory.resolve("stdout.jsonl").toFile())
             .redirectError(directory.resolve("stderr.txt").toFile()).start();
         try {
