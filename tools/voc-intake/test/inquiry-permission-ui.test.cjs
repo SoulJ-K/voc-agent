@@ -61,6 +61,28 @@ const tests={
     assert.equal(el("policy-approve").hidden,true);assert.match(el("policy-state").textContent,/적용/);
     await a.window.fire("pagehide");assert.equal(el("policy-title").textContent,"");assert.equal(el("policy-panel").hidden,true);
   },
+  async displayPolicyRefreshedEvidence(){
+    const a=await app(),v=fixture(),el=id=>a.elements.get(id);
+    v.display_policy={status:"WAITING_APPROVAL",request_id:"OLD",version:1,can_decide:true,evidence:"기존 조회"};
+    const load=a.click("refresh");a.requests.at(-1).resolve(response(v));await load;
+    const submit=a.click("policy-approve"), first=a.requests.at(-1);
+    assert.equal(JSON.parse(first.options.body).request_id,"OLD");
+    v.display_policy={...v.display_policy,request_id:"NEW",evidence:"최신 목록 조회",observed_at:"2026-11-27T09:00:00Z"};
+    const receipt={receipt_state:"EVIDENCE_REFRESHED"};
+    first.resolve(response({view:v,receipt}));await submit;
+    assert.match(el("policy-request-reference").textContent,/조회 .*요청 번호 NEW/);
+    assert.equal(el("policy-evidence").textContent,"최신 목록 조회");
+    assert.match(el("policy-message").textContent,/새 근거/);
+    assert.equal(el("policy-proof").open,true);
+    const again=a.click("policy-approve"), second=a.requests.at(-1);
+    assert.equal(JSON.parse(second.options.body).request_id,"NEW");
+    delete v.display_policy;
+    v.summary.status="READY_FOR_CLOSEOUT";v.summary.last_verified_facts.visible=true;
+    second.resolve(response({view:v,receipt}));await again;
+    assert.equal(el("policy-panel").hidden,true);
+    assert.equal(el("case-action").hidden,false);
+    assert.match(el("feedback").textContent,/승인 요청을 닫았습니다/);
+  },
   async displayPolicyDeclineAndLostResult(){
     const a=await app(),v=fixture();
     v.display_policy={status:"WAITING_APPROVAL",decision:"목록의 표시 조건 변경",reason:"기존 기준과 요청이 다릅니다.",source:"가상 점포 기준",request_id:"R",version:2,can_decide:true};
