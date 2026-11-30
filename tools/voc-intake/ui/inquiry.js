@@ -281,6 +281,18 @@ function render() {
   set("subject",i.subject); set("target",`주문 ${i.target.order_id} · 점포 ${i.target.store_id}`);
   const filterWaiting = s.status === "WAITING_HUMAN" && r?.needed_action === "REQUEST_SCREEN_FILTER_REVIEW" && !s.stop_requested;
   let handoff=payment && !s.human_request && !s.payment_followup && !s.stop_requested && s.status!=="STOPPED" ? paymentHandoff(s,payment) : nonPaymentHandoff(view,ready,filterWaiting);
+  const transfer=s.department_transfer;
+  if(transfer && payment?.request_id===transfer.request_id && s.status==="WAITING_HUMAN" && !s.stop_requested && !s.payment_followup) {
+    const states={
+      PENDING:["결제팀 이관 요청 · 수락 대기","결제팀 수락 여부를 확인해 주세요."],
+      ACCEPTED:["결제팀 이관 수락 · 문의 열림","주문 금액과 결제 승인 금액을 대조하고 차이의 이유를 기록해 주세요."],
+      DECLINED:["결제팀 이관 거절 · 문의 열림","거절 사유에 필요한 근거를 보완하고 담당을 다시 협의해 주세요."],
+      OVERDUE:["결제팀 미응답 · 문의 열림","문의 접수 담당에게 조정을 요청하고 결제팀의 대체 담당을 확인해 주세요."]
+    };
+    const [headline,task]=states[transfer.status];
+    const why=transfer.reason ? "거절 사유 · "+transfer.reason : "수락 확인 기한 · "+fmt(transfer.due_at);
+    handoff={headline,title:roles[s.work_responsible_role]+" · "+transfer.owner,why:transfer.checked_at ? why+" · 미응답 확인 "+fmt(transfer.checked_at) : why,task};
+  }
   const check=s.reinvestigation;
   renderInvestigation(check);
   if(check?.active && !s.stop_requested && s.status!=="STOPPED") {
@@ -322,8 +334,12 @@ function render() {
     EVIDENCE_CONFLICT:"결제 확인 뒤 점포 접수 내역과 전송 이력을 대조하던 중 기록 불일치를 발견했습니다.",
     EVIDENCE_UNAVAILABLE:"결제 확인은 끝났습니다. 주문 접수와 전송 이력의 대조 결과는 확인되지 않았습니다."
   }[outcome] || "";
-  set("comparison-story",comparisonText);
-  $("comparison-story").hidden=!comparisonText;
+  const transferEvidence=transfer && payment?.observations?.observations?.filter(row=>["get_order","get_payment"].includes(row.tool)).map(row=>{
+    const value=row.response?.data;
+    return value ? (row.tool==="get_order"?"주문 원본 ":"결제 승인 원본 ")+Number(value.amount).toLocaleString("ko-KR")+" "+value.currency : "";
+  }).filter(Boolean).join(" · ");
+  set("comparison-story",comparisonText || (transferEvidence && "이관 요청 당시 "+transferEvidence));
+  $("comparison-story").hidden=!comparisonText && !transferEvidence;
   set("notice",view.observation_notice + (f ? " 마지막 거래 관측: " + fmt(f.observed_at) : ""));
   set("description",i.description);
   $("identifiers").replaceChildren();
@@ -345,6 +361,7 @@ function render() {
   set("guidance-draft-text",view.customer_guidance_draft || "");
   set("held",receiptUncertain ? "점포 접수 여부는 아직 미확인입니다." : merchant.accepted===true ? "점포에 접수된 주문입니다." : merchant.accepted===false ? "마지막 점포 조회에서 주문이 접수되지 않았습니다." : "점포 접수 여부는 확인되지 않았습니다.");
   set("reviewer",`실행 신원: ${view.reviewer}` + (r && r.accepted_by ? ` · 검토 인수: ${r.accepted_by}` : ""));
+  $("accept-button").textContent=transfer?.status==="PENDING" ? "이관 수락 · 결제 업무 맡기" : "검토 맡기";
   $("accept-button").hidden = !(LIVE && view.actions.accept);
   $("question-button").hidden = !(LIVE && view.actions.question);
   $("report-button").hidden = !(LIVE && view.actions.report);
@@ -438,7 +455,7 @@ function render() {
     const owner=departments.payment.responsible_role;
     $("owners").textContent += " · 결제 업무 책임: " + (roles[owner] || owner);
   }
-  set("evidence-json",JSON.stringify({identifiers:i,evidence,department_work:departments,payment_followup:s.payment_followup,closeout_assessment:view.closeout_assessment,crm_reflection:view.crm_reflection,workflow_status:s.status,stage:s.stage,last_verified_facts:f,screen_analysis:s.screen_analysis,human_request:r,review_request:s.review_request,error:s.error},null,2));
+  set("evidence-json",JSON.stringify({identifiers:i,evidence,department_work:departments,department_transfer:transfer,payment_followup:s.payment_followup,closeout_assessment:view.closeout_assessment,crm_reflection:view.crm_reflection,workflow_status:s.status,stage:s.stage,last_verified_facts:f,screen_analysis:s.screen_analysis,human_request:r,review_request:s.review_request,error:s.error},null,2));
   $("explanation-panel").hidden = !view.explanation;
   set("answer-question",view.explanation?.question || "질문에 대한 답변");
   set("explanation-text",view.explanation?.explanation || "");
@@ -502,11 +519,22 @@ function openForm(kind) {
   set("form-help",kind==="ACCEPT"?"주문 업무 전체를 인계받는 것이 아닙니다. 이 합성 신원으로 화면 필터 검토 범위만 인수합니다.":kind==="QUESTION"?"당시 저장된 근거로 설명합니다. 질문 때문에 새 조회나 처리를 시작하지 않습니다.":"실제 수행한 내용을 적어 주세요. 이 화면이 필터를 고치는 것은 아닙니다. 보고 후 현재 거래·화면을 GET으로 확인합니다.");
   set("submit-reply",kind==="ACCEPT"?"검토 인수 확인":kind==="QUESTION"?"질문 제출":"보고 후 실제 결과 확인");
   if(payment || ["JUDGEMENT","INVESTIGATE"].includes(kind)) {set("form-title",kind==="ACCEPT"?`${payment?"결제":"화면"} 검토만 맡습니다`:kind==="QUESTION"?"항목별 질문":kind==="JUDGEMENT"?"판단 메모":kind==="INVESTIGATE"?"추가조사 요청":"처리 결과 보고");set("form-help",kind==="ACCEPT"?"현재 요청의 검토 범위만 인수합니다. 전체 업무 책임이나 외부 조치 권한을 받지 않습니다.":kind==="CORRECTION_REPORTED"?"선택한 항목을 원본과 대조합니다. 결제 확인이 끝나면 점포의 접수 내역과 전송 이력을 확인합니다.":"판단 근거를 적어 주세요. 이 문의의 처리 기록에 남습니다.");set("submit-reply",kind==="ACCEPT"?"검토 인수 확인":kind==="CORRECTION_REPORTED"?"보고 후 필수조건 확인":"응답 기록");}
+  if(kind==="ACCEPT" && view.summary.department_transfer?.status==="PENDING") {
+    pending.transfer=true;
+    set("form-title","결제팀으로 업무를 이관받습니다");
+    set("form-help","수락하면 주문팀이 남긴 조사 근거와 결제 대조 업무를 이어받습니다.");
+    set("submit-reply","업무 이관 수락");
+  }
   $("reply-selection").hidden=kind==="ACCEPT";$("reply-items").replaceChildren();
   if(kind!=="ACCEPT")for(const item of r.items || [{item_id:"FILTER_REVIEW"}]){const label=document.createElement("label"),input=document.createElement("input"),text=document.createElement("span");input.type="checkbox";input.value=item.item_id;input.checked=true;text.textContent=itemLabel(item.item_id)+" · "+itemState(item.state);label.append(input,text);$("reply-items").append(label);}
   if(kind==="INVESTIGATE") {
     set("form-title","추가조사 요청");set("form-help","다시 확인할 내용을 적어 주세요. 이 문의의 주문·결제·점포 기록에서 확인합니다.");
     set("submit-reply","추가조사 시작");
+  }
+  if(kind==="CORRECTION_REPORTED" && location.hash.startsWith("#team-answer/")) {
+    const id=location.hash.substring("#team-answer/".length);
+    const answer=view.team_threads?.find(thread=>thread.id===id)?.answer;
+    if(answer) $("message").value=answer.body;
   }
   set("message-label",kind==="QUESTION"?"내 질문":kind==="INVESTIGATE"?"다시 확인할 내용":"설명");
   if(kind==="QUESTION"){
@@ -563,7 +591,7 @@ $("reply-form").addEventListener("submit",async event=>{
   const ticket=++generation;
   busy=true;updateControls();feedback(pending.kind==="INVESTIGATE"?"요청하신 내용을 확인하고 있습니다.":"요청을 처리하고 있습니다. 결과를 받기 전에는 반복 제출하지 마세요.");
   const p=pending;
-  const body=p.kind==="ACCEPT"?{request_id:p.request_id,request_version:p.request_version,work_id:p.work_id}:{request_id:p.request_id,request_version:p.request_version,work_id:p.work_id,reply_id:p.reply_id,items:selected.map(item_id=>({item_id,kind:p.kind,message:$("message").value,...(p.kind==="QUESTION"?{question_code:"OTHER"}:{})}))};
+  const body=p.kind==="ACCEPT"?{request_id:p.request_id,request_version:p.request_version,work_id:p.work_id,...(p.transfer?{scope:"DEPARTMENT_TRANSFER"}:{})}:{request_id:p.request_id,request_version:p.request_version,work_id:p.work_id,reply_id:p.reply_id,items:selected.map(item_id=>({item_id,kind:p.kind,message:$("message").value,...(p.kind==="QUESTION"?{question_code:"OTHER"}:{})}))};
   try {
     const response=await fetch(p.kind==="ACCEPT"?"/api/accept":"/api/reply",{method:"POST",headers:{"Content-Type":"application/json","X-VOC-Token":document.querySelector('meta[name="csrf-token"]').content},body:JSON.stringify(body)});
     const data=await response.json();if(!response.ok) throw new Error("수신 결과를 확인하지 못했습니다.");

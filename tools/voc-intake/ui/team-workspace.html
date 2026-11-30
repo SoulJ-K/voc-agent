@@ -1,0 +1,83 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>부서 협업 · VOC 운영실</title>
+<style nonce="@@TOKEN@@">
+*{box-sizing:border-box}body{margin:0;color:#20392e;background:#f5f7f3;font:16px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;letter-spacing:-.02em}body>div{display:grid;grid-template-columns:208px minmax(0,1fr);min-height:100vh}aside{background:#173e31;color:#fff;padding:30px 18px;display:flex;flex-direction:column;gap:6px}aside strong{font-size:23px;margin-bottom:32px}aside small{color:#bfd2c5}aside a{color:#deebe1;padding:10px;border-radius:7px;text-decoration:none}aside a[aria-current]{color:white;background:#31634d}aside footer{margin-top:auto;font-size:13px;color:#d5e3da}header{padding:15px 4%;background:#fff;border-bottom:1px solid #dce4dc;display:flex;justify-content:space-between;gap:12px}main{max-width:1240px;padding:26px 4%;margin:auto}h1{font-size:32px;line-height:1.25;margin:10px 0 24px}h2{font-size:19px;margin:0 0 12px}h3{font-size:15px;margin:18px 0 6px}.panel,.stats{background:white;border:1px solid #d8e1d9;border-radius:10px;margin-bottom:16px;padding:22px}.stats{display:flex;gap:40px}.stats b{font-size:30px;display:block}.detail{display:grid;grid-template-columns:1.55fr 1fr;padding:0}.detail>section{padding:22px;min-width:0}.detail>section+section{border-left:1px solid #dce4dc;background:#fbfcfa}.row{display:block;text-decoration:none;color:inherit;border-top:1px solid #e0e7e1;padding:13px 0}.row:hover{color:#236b4d}.row strong,.row small{display:block}small,.meta{color:#506c5a;font-size:13px}.badge{display:inline-block;border-radius:18px;background:#e4f1e8;color:#235c43;font-size:13px;padding:3px 10px}.quote,.blocker,article{padding:12px 15px;background:#f1f6f0;border-radius:6px}.blocker{border-left:3px solid #277857}article{margin-bottom:10px}p{margin:6px 0 14px;white-space:pre-wrap;overflow-wrap:anywhere}a{color:#226449}label{display:block;font-weight:600;margin:10px 0 4px}textarea,select,button{font:inherit;border-radius:6px}textarea,select{width:100%;padding:9px;border:1px solid #adbfaf;background:white}textarea{min-height:90px}button{background:#23674c;color:white;padding:9px 16px;border:0;cursor:pointer}button:disabled{opacity:.55}form{margin-bottom:18px}.meta{margin-bottom:5px}.head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.head button{background:white;color:#205f46;border:1px solid #aebfb2}a:focus-visible,button:focus-visible{outline:3px solid #b96b17}#notice{color:#8a3526}hr{border:0;border-top:1px solid #dce4dc;margin:18px 0}@media(max-width:800px){body>div{display:block}aside{flex-direction:row;align-items:center;flex-wrap:wrap;padding:10px}aside strong{font-size:18px;margin:0}aside small,aside footer{display:none}.detail{display:block}.detail>section+section{border-left:0;border-top:1px solid #dce4dc}.stats{gap:18px}h1{font-size:26px}}
+</style>
+<div><aside><strong>VOC 운영실</strong><small>작업 공간</small><a href="#dashboard">대시보드</a><a href="#personal">내 작업함</a><footer>주문 · 결제 운영지원</footer></aside><div><header><span id="crumb">운영지원</span><span id="identity"></span></header><main><p id="notice" role="alert"></p><div id="content"></div></main></div></div>
+<script nonce="@@TOKEN@@">
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const time=s=>new Date(s).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'});
+const label=r=>r.order_id+' · VOC '+r.case_identity.slice(-4);
+const locationFor=r=>'#case/'+encodeURIComponent(r.case_identity);
+let data,serial=0;
+async function post(url,payload){
+  const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-VOC-Token':'@@TOKEN@@'},body:JSON.stringify(payload)});
+  if(!r.ok)throw Error('현재 계정으로 요청을 확인하지 못했습니다. 새로고침해 기록을 확인해 주세요.');
+  return r.json();
+}
+function group(title,items){
+  return '<section class="panel"><h2>'+title+' <span class="badge">'+items.length+'건</span></h2>'+ (items.map(({r,q})=>'<a class="row" href="'+locationFor(r)+(q?'/'+esc(q.id):'')+'"><small>'+esc(label(r))+' · 담당 '+esc(r.owner)+'</small><strong>'+esc(q?q.body:r.subject)+'</strong>'+esc(q?q.from+' → '+q.target+' · '+q.status:r.headline)+'</a>').join('')||'<p class="meta">표시할 항목이 없습니다.</p>')+'</section>';
+}
+function list(personal){
+  const all=data.cases.flatMap(r=>r.threads.map(q=>({r,q}))),received=all.filter(x=>x.q.target===data.team),sent=all.filter(x=>x.q.from===data.team),owned=data.cases.filter(r=>r.my_work).map(r=>({r}));
+  return '<div class="head"><h1>'+(personal?'내 작업함':'운영 대시보드')+'</h1><button id="refresh">새로고침</button></div>'+
+   (personal?'':'<div class="stats"><div>담당 문의<b>'+owned.length+'</b></div><div>답변할 질문<b>'+received.filter(x=>!x.q.answer).length+'</b></div><div>도착한 답변<b>'+sent.filter(x=>x.q.answer).length+'</b></div></div>')+
+   group('우리 팀에 들어온 질문',received)+group('우리 팀이 보낸 질문',sent)+(data.cases.some(r=>r.can_accept_transfer)?group('수락할 부서 인계',data.cases.filter(r=>r.can_accept_transfer).map(r=>({r}))):'')+group('담당 문의',owned);
+}
+function thread(q){
+  const line=m=>'<div class="meta">'+esc(m.author)+' · '+esc(time(m.at))+'</div><p>'+esc(m.body)+'</p>';
+  return '<article><span class="badge">'+esc(q.status)+'</span><h3>'+esc(q.from)+' → @'+esc(q.target)+'</h3>'+line(q)+(q.answer?'<hr><strong>'+esc(q.target)+' 답변 · 담당자 보고</strong>'+line(q.answer):'')+'</article>';
+}
+function transferSection(r){
+  const t=r.department_transfer;
+  if(!t && !r.can_request_transfer)return '';
+  const states={PENDING:'결제팀 수락 대기',ACCEPTED:'결제팀 인수 완료',DECLINED:'결제팀 인수 거절',OVERDUE:'인수 확인 기한 경과'};
+  let action='';
+  if(r.can_request_transfer) action='<p>결제 금액 대조를 결제팀에 요청합니다. 수락 전까지 주문팀이 담당합니다.</p><label for="transfer-due">인수 확인 기한</label><input id="transfer-due" type="datetime-local" required> <button data-transfer="request">결제팀으로 인계 요청</button>';
+  if(r.can_accept_transfer) action='<p>수락하면 결제팀이 이 문의의 담당 업무를 이어받습니다.</p><button data-transfer="accept">결제팀 인계 수락</button>';
+  return '<section><h3>부서 인계</h3>'+(t?'<p>'+esc(states[t.status]||t.status)+' · 현재 담당 '+esc(r.owner)+'</p>':'')+action+'</section>';
+}
+function detail(r,selected){
+  const focus=r.threads.find(q=>q.id===selected),pending=r.threads.filter(q=>q.target===data.team && !q.answer);
+  const replies=r.threads.filter(q=>q.answer && q.from===data.team);
+  const targets=r.my_work?data.teams.filter(t=>t!==data.team):[r.owner];
+  return '<div class="head"><h1>'+esc(r.subject)+'</h1><a href="#personal">내 작업함으로</a></div><div class="panel detail"><section><span class="badge">담당 '+esc(r.owner)+'</span><p class="meta">'+esc(label(r))+'</p><h3>문의 원문</h3><p class="quote">'+esc(r.description)+'</p><h3>현재 진행 상황</h3><p class="blocker">'+esc(r.headline)+'</p><h2>같은 문의의 팀 대화</h2>'+ (r.threads.map(thread).join('')||'<p class="meta">아직 등록된 질문이 없습니다.</p>')+'</section><section><h2>다음 행동</h2>'+
+  transferSection(r)+pending.sort((a,b)=>Number(b===focus)-Number(a===focus)).map(q=>'<form data-answer="'+esc(q.id)+'"><label>받은 질문에 답변<p class="meta">'+esc(q.body)+'</p><textarea required maxlength="2000" name="body"></textarea></label><button>답변 등록</button></form>').join('')+
+  (r.my_work?'<p>처리 결과와 남은 확인 항목은 담당 업무에서 확인하세요.</p>'+(r.can_prepare_report && replies.length?replies.map(q=>'<p><button data-report="'+esc(q.id)+'">이 답변으로 처리 결과 보고</button></p>').join(''):'<button data-report="">담당 업무와 검증 결과 열기</button>')+'<hr>':'')+
+  (r.can_accept_transfer && !r.threads.length?'':'<form id="ask"><h2>다른 부서에 질문</h2><label for="target">대상 팀</label><select id="target">'+targets.map(t=>'<option value="'+esc(t)+'">@'+esc(t)+'</option>').join('')+'</select><label for="body">질문 본문</label><textarea id="body" name="body" required maxlength="2000"></textarea><button>질문 남기기</button></form>')+'</section></div>';
+}
+async function load(){
+  const ticket=++serial;$('content').replaceChildren();$('notice').textContent='';
+  try{const response=await fetch('/api/view',{cache:'no-store'});if(!response.ok)throw Error('현재 권한을 확인하지 못했습니다.');
+    const fresh=await response.json();if(ticket!==serial)return;data=fresh;
+    const [route,id,selected]=location.hash.slice(1).split('/'),personal=route==='personal',isCase=route==='case',r=data.cases.find(x=>x.case_identity===id);
+    $('identity').textContent=data.team+' · '+data.author+' | 가상 계정';$('crumb').textContent='운영지원　/　'+(isCase?'문의 상세':personal?'내 작업함':'대시보드');
+    document.querySelectorAll('aside a').forEach(a=>a.toggleAttribute('aria-current',a.hash===(personal?'#personal':'#dashboard')&&!isCase));
+    $('content').innerHTML=isCase?(r?detail(r,selected):'<h1>문의 접근 제한</h1><section class="panel">현재 계정으로 열람할 수 있는 문의가 없습니다.</section>'):list(personal);
+    $('refresh')?.addEventListener('click',load);
+    document.querySelectorAll('form').forEach(form=>{
+      const id=form.dataset.answer||crypto.randomUUID();
+      form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('button');if(button.disabled)return;button.disabled=true;
+        const body=form.elements.body.value.trim(),payload={case_identity:r.case_identity,id,body};
+        if(!form.dataset.answer)payload.target=$('target').value;
+        try{await post(form.dataset.answer?'/api/team-answer':'/api/team-question',payload);await load();}
+        catch(err){$('notice').textContent=err.message;button.disabled=false;}};
+    });
+    document.querySelectorAll('[data-transfer]').forEach(b=>b.onclick=async()=>{
+      b.disabled=true;
+      try{
+        const payload={case_identity:r.case_identity,request_id:r.transfer_request_id};
+        if(b.dataset.transfer==='request'){
+          const due=$('transfer-due');
+          if(!due.reportValidity()){b.disabled=false;return;}
+          payload.due_at=new Date(due.value).toISOString();
+        }
+        await post('/api/transfer-'+b.dataset.transfer,payload);await load();
+      }
+      catch(err){$('notice').textContent=err.message;b.disabled=false;}
+    });
+    document.querySelectorAll('[data-report]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const v=await post('/api/open',{case_identity:r.case_identity});location.assign(v.url+(b.dataset.report?'#team-answer/'+b.dataset.report:''));}catch(err){$('notice').textContent=err.message;b.disabled=false;}});
+  }catch(err){if(ticket===serial)$('notice').textContent=err.message;}
+}
+addEventListener('hashchange',load);addEventListener('pageshow',load);
+</script></html>
