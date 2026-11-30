@@ -44,6 +44,15 @@ function productAnswers(rows){
     '<p class="meta">'+esc(a.document+' · 버전 '+a.version+' · '+a.reference)+'</p></article>').join('');
 }
 function list(personal){
+  if(data.auto_intake){
+    const state=data.auto_intake;
+    const automatic=data.cases.filter(r=>r.auto_intake);
+    return '<div class="head"><h1>Salesforce 자동 접수함</h1></div><section class="panel"><h2>'+esc(state.health)+'</h2>'+
+      '<p>시험 조직 voc에 새로 등록된 패션 문의를 확인합니다.</p>'+
+      (state.last_poll?'<p>최근 확인 '+esc(time(state.last_poll))+'</p>':'')+
+      (state.last_duplicate?'<p>중복 감지 · Case '+esc(state.last_duplicate)+' · 기존 문의로 확인해 추가 조사를 건너뛰었습니다.</p>':'')+
+      '</section>'+group('자동 접수된 문의',automatic.map(r=>({r})));
+  }
   if(data.crm_intake)return '<div class="head"><h1>Salesforce 문의함</h1><button id="refresh">새로고침</button></div>'+
     '<section class="panel"><h2>패션 문의 불러오기</h2><button id="sf-read">voc 문의 목록 조회</button>'+
     '<form data-resolution="sf-import" hidden><label for="sf-choice">Salesforce 문의</label><select id="sf-choice" name="source" required></select>'+
@@ -169,7 +178,7 @@ async function load(){
     document.querySelectorAll('aside a').forEach(a=>a.toggleAttribute('aria-current',a.hash===(personal?'#personal':'#dashboard')&&!isCase));
     const entry=route==='entry' && data.customer_mode?(data.entry_contexts||[]).find(x=>x.ref===decodeURIComponent(id||'')):null;
     $('content').innerHTML=entry?entryDetail(entry):isCase?(r?(r.resolution?resolutionDetail(r):detail(r,selected)):'<h1>문의 접근 제한</h1><section class="panel">현재 계정으로 열람할 수 있는 문의가 없습니다.</section>'):list(personal);
-    if(isCase && r?.status==='INVESTIGATING')pollTimer=setTimeout(load,1800);
+    if((!isCase && data.auto_intake) || (isCase && r?.status==='INVESTIGATING'))pollTimer=setTimeout(load,1800);
     $('refresh')?.addEventListener('click',load);
     $('sf-read')?.addEventListener('click',async e=>{
       const button=e.currentTarget;button.disabled=true;
