@@ -10,35 +10,48 @@ final class CustomerDraft {
     static String compose(JsonObject v) {
         JsonObject inquiry=v.getAsJsonObject("inquiry"), summary=v.getAsJsonObject("summary"), evidence=v.getAsJsonObject("evidence");
         JsonObject receipt=evidence.getAsJsonObject("receipt"),settings=evidence.getAsJsonObject("settings");
-        List<String> lines=new ArrayList<>();
-        lines.add("문의하신 주문 "+VocIntake.string(inquiry.getAsJsonObject("target"),"order_id")+"에 대해 확인한 내용을 안내드립니다.");
-        if(new JsonPrimitive("SUCCEEDED").equals(receipt.get("payment_status"))) lines.add("확인 당시 결제는 정상적으로 완료된 상태였습니다.");
+        String order=VocIntake.string(inquiry.getAsJsonObject("target"),"order_id");
+        String greeting="안녕하세요. 문의하신 주문("+order+")을 확인했습니다.";
         String status=VocIntake.string(summary,"status");
+        String comparison=summary.has("payment_followup")?VocIntake.string(summary.getAsJsonObject("payment_followup"),"outcome"):"";
+        if(status.equals("RESULT_UNKNOWN") || Set.of("EVIDENCE_CONFLICT","EVIDENCE_UNAVAILABLE").contains(comparison))
+            return greeting+"\n\n점포에서 주문을 받았는지는 아직 확인하지 못했습니다. 중복 접수를 피하기 위해 추가 전송은 보류했습니다.";
+        List<String> payment=new ArrayList<>();
         if(summary.has("review_request")) {
-            for(JsonElement raw:summary.getAsJsonObject("review_request").getAsJsonArray("items")) {
-                JsonObject item=raw.getAsJsonObject();String label=switch(VocIntake.string(item,"item_id")) {
-                    case "AMOUNT_REVIEW" -> "주문 금액과 결제 금액이"; case "CURRENCY_REVIEW" -> "주문 통화와 결제 통화가"; default -> null;
+            for(JsonElement row:summary.getAsJsonObject("review_request").getAsJsonArray("items")) {
+                JsonObject item=row.getAsJsonObject();
+                String label=switch(VocIntake.string(item,"item_id")) {
+                    case "AMOUNT_REVIEW" -> "주문 금액과 결제 금액이";
+                    case "CURRENCY_REVIEW" -> "주문 통화와 결제 통화가";
+                    default -> "";
                 };
-                if(label!=null)lines.add(switch(VocIntake.string(item,"state")) {
-                    case "VERIFIED" -> "다시 확인한 결과 "+label+" 일치했습니다.";
-                    case "UNVERIFIED" -> "다시 확인했지만 "+label+" 달라 추가 확인이 필요합니다.";
-                    case "REPORTED_PENDING_VERIFICATION", "VERIFICATION_PENDING" -> "확인 결과를 전달받았지만 "+label+" 일치하는지는 아직 확인하지 못했습니다.";
-                    default -> "확인 당시 "+label+" 달라 차이가 난 이유를 확인해야 합니다.";
+                if(label.isEmpty()) {payment.add("말씀해 주신 결제 내역은 추가 확인이 필요합니다.");continue;}
+                payment.add(switch(VocIntake.string(item,"state")) {
+                    case "VERIFIED" -> label+" 일치하는 것을 확인했습니다.";
+                    case "VERIFICATION_PENDING","REPORTED_PENDING_VERIFICATION" -> label+" 일치하는지는 아직 확인 중입니다.";
+                    default -> label+" 달라 두 기록을 더 살펴봐야 합니다.";
                 });
             }
-        }
-        if(status.equals("RESULT_UNKNOWN")) {lines.add("점포에 주문을 전달한 결과는 아직 확인하지 못했습니다. 중복으로 보내지 않고 접수 여부를 확인해야 합니다.");return String.join(" ",lines);}
-        if(is(receipt,"accepted",true)) {
-            boolean sent=is(evidence,"delivery_confirmed",true);
-            lines.add(sent?"기존 주문을 다시 전달한 뒤 점포 기록에서 접수를 확인했습니다.":"점포 기록에서 주문 접수를 확인했습니다.");
-        } else lines.add(is(receipt,"accepted",false)?"마지막으로 확인했을 때는 점포에 주문이 접수되지 않았습니다.":"현재까지 확인한 자료만으로는 점포의 주문 접수 여부를 말씀드리기 어렵습니다.");
-        if(is(receipt,"visible",true) && is(receipt,"accepted",true) && status.equals("READY_FOR_CLOSEOUT")) lines.add("마지막 확인 때는 점포 주문 목록에 주문이 표시됐습니다. 표시 문제는 해소된 것으로 확인했지만 문의 전체의 처리가 끝난 것은 아닙니다.");
+        } else if(!summary.has("department_work") && new JsonPrimitive("SUCCEEDED").equals(receipt.get("payment_status"))) payment.add("결제는 정상적으로 완료됐습니다.");
+        List<String> progress=new ArrayList<>();
+        if(is(receipt,"accepted",true)) progress.add(is(evidence,"delivery_confirmed",true)
+            ?"기존 주문을 점포에 다시 전달했고, 점포 기록에서도 접수를 확인했습니다.":"점포 기록에서 주문 접수를 확인했습니다.");
+        else if(is(receipt,"accepted",false)) progress.add("확인 당시 점포에는 접수 내역이 없었습니다.");
+        else progress.add("점포에서 주문을 받았는지는 아직 확인되지 않았습니다.");
+        if(is(receipt,"visible",true) && is(receipt,"accepted",true)) progress.add("마지막으로 확인했을 때 주문이 점포 목록에도 표시됐습니다.");
         else if(is(receipt,"visible",false)) {
-            lines.add("마지막 확인 때는 점포 주문 목록에 주문이 보이지 않았습니다.");
-            if(is(settings,"excluded",true) && settings.has("used_conditions")) lines.add("확인 당시 목록의 조회 조건이 이 주문의 상태를 제외하고 있어, 담당자가 해당 조건을 검토해야 합니다.");
-        } else lines.add("점포 주문 목록에 표시되는지는 추가 확인이 필요합니다.");
-        if(is(summary,"stop_requested",true) || status.equals("HELD")) lines.add("추가 처리는 보류된 상태입니다.");
-        return String.join(" ",lines);
+            JsonObject policy=v.getAsJsonObject("display_policy");
+            String policyStatus=policy==null ? "" : VocIntake.string(policy,"status");
+            if(!Set.of("FILTER_RETAINED","RETAINED","EXCLUSION_SAVED").contains(policyStatus)) progress.add("아직 점포 주문 목록에는 보이지 않습니다.");
+            if(policy!=null && "WAITING_APPROVAL".equals(VocIntake.string(policy,"status"))) progress.add("결제 완료 주문의 표시 기준을 점포 운영 담당자가 확인하고 있습니다.");
+            else if(policyStatus.equals("FILTER_RETAINED")) progress.add("확인했을 때는 점포 목록의 필터에서 결제 완료 상태가 빠져 있어 주문이 보이지 않았습니다.");
+            else if(policyStatus.equals("RETAINED") || policyStatus.equals("EXCLUSION_SAVED")) progress.add("이 점포의 표시 기준에 따라 결제 완료 상태인 주문은 목록에 보이지 않습니다.");
+            else if(is(settings,"excluded",true) && settings.has("used_conditions")) progress.add("점포 목록의 조회 조건에서 이 주문 상태가 빠져 있어, 표시 설정을 확인해야 합니다.");
+        }
+        List<String> paragraphs=new ArrayList<>(List.of(greeting));
+        if(!payment.isEmpty()) paragraphs.add(String.join(" ",payment));
+        paragraphs.add(String.join(" ",progress));
+        return String.join("\n\n",paragraphs);
     }
     static boolean allowed(Path root,String actor,JsonObject view) throws Exception {
         if(actor==null)return false;
@@ -114,7 +127,12 @@ final class CustomerDraft {
     }
     static JsonObject scope(JsonObject inquiry){JsonObject o=new JsonObject();for(String k:List.of("workflow_id","inquiry_id","work_id","source_system","source_record_id","target"))o.add(k,inquiry.get(k).deepCopy());return o;}
     static void attach(Path root,String actor,JsonObject view) throws Exception {
-        if(!allowed(root,actor,view)) return;
+        if(!allowed(root,actor,view)) {
+            JsonObject summary=view.getAsJsonObject("summary");
+            if("READY_FOR_CLOSEOUT".equals(VocIntake.string(summary,"status")) && !is(summary,"stop_requested",true))
+                view.addProperty("customer_guidance_draft",compose(view));
+            return;
+        }
         JsonObject i=view.getAsJsonObject("inquiry"),d=new JsonObject();JsonArray rows;
         try{rows=history(root,i);}catch(LedgerUnavailable invalid){view.addProperty("customer_draft_error","LEDGER_UNAVAILABLE");return;}
         String current=basis(view),suggestion=compose(view);

@@ -116,7 +116,7 @@ public final class InquiryBranchCompletionTest {
         }
         JsonArray audit=orderAudit(f);check(posts(audit)==expectedPosts,"서버 기록의 POST 수 (수신/접수증만으로 추정 안 함)");
         for(JsonElement row:audit) {JsonObject e=row.getAsJsonObject();check(Set.of("GET","POST").contains(VocIntake.string(e,"method")),"금전/고객발송 등 다른 외부 동작 없음");text(e,"path",VocIntake.string(e,"method").equals("POST")?"/resend":"/state");}
-        JsonObject source=read(f.flow().resolve("backend/service.json"));
+        JsonObject source=read(WorkflowTest.orderBackend(f.flow()).resolve("service.json"));
         eq(source.getAsJsonObject("origins").get("order"),read(f.dir().resolve("origins.json")).get("order"),"주문 내용 불변/신규 주문 생성 안 함");
         eq(source.getAsJsonObject("origins").get("payment"),read(f.dir().resolve("origins.json")).get("payment"),"결제/환불/취소 조작 없음");
         snapshotInAudit(read(Path.of(VocIntake.string(s,"latest_snapshot"))),audit);
@@ -126,7 +126,7 @@ public final class InquiryBranchCompletionTest {
     }
     static void automaticResend() throws Exception {
         Fixture f=fixture("automatic-resend");VocWorkflow.start(f.input(),f.config(),f.flow(),TOOL,replay(f,"CHECK_RESEND_SAFETY","PAID_NOT_ACCEPTED",WorkflowTest.safetyGaps(),false));
-        verifyCommon(f,"WAITING_HUMAN",1);JsonObject s=state(f),source=read(f.flow().resolve("backend/service.json"));
+        verifyCommon(f,"WAITING_HUMAN",1);JsonObject s=state(f),source=read(WorkflowTest.orderBackend(f.flow()).resolve("service.json"));
         verifySend(read(Path.of(VocIntake.string(s,"resend_run")).resolve("result.json")),source,orderAudit(f),s);
         JsonObject ledger=read(f.flow().resolve("actions/state.json"));SafetyLedger.validate(ledger);check(ledger.getAsJsonArray("events").size()==4,"준비→송신의도→시도→독립확인 기록");
         JsonObject prepared=SafetyLedger.existing(ledger,ExecutionSafety.key(s.getAsJsonObject("target")));eq(prepared.get("inquiry_id"),s.get("inquiry_id"),"준비와 문의 동일");
@@ -150,7 +150,7 @@ public final class InquiryBranchCompletionTest {
         Fixture f=fixture("already-accepted");origins(f,o->o.getAsJsonObject("merchant").getAsJsonArray("accepted_orders").add(ORDER));
         VocWorkflow.start(f.input(),f.config(),f.flow(),TOOL,replay(f,"INVESTIGATE_VISIBILITY","ACCEPTED_BUT_NOT_VISIBLE",List.of("VISIBILITY_CAUSE"),false));
         verifyCommon(f,"WAITING_HUMAN",0);check(state(f).get("action_id").isJsonNull(),"이미 접수된 주문 새 실행 의도 없음");text(state(f),"next_action","REQUEST_DISPLAY_EVIDENCE");
-        check(read(f.flow().resolve("backend/service.json")).getAsJsonArray("receipts").isEmpty(),"기존 접수를 이번 새 접수 조치로 꾸미지 않음");
+        check(read(WorkflowTest.orderBackend(f.flow()).resolve("service.json")).getAsJsonArray("receipts").isEmpty(),"기존 접수를 이번 새 접수 조치로 꾸미지 않음");
     }
     static void humanRequired() throws Exception {
         Fixture f=fixture("human-required");origins(f,o->{o.getAsJsonObject("payment").addProperty("amount",19000);o.getAsJsonObject("payment").addProperty("currency","USD");});
@@ -194,14 +194,14 @@ public final class InquiryBranchCompletionTest {
         VocWorkflow.start(f.input(),f.config(),f.flow(),TOOL,new VocWorkflow.Hooks(replay(f,"CHECK_RESEND_SAFETY","PAID_NOT_ACCEPTED",WorkflowTest.safetyGaps(),false),lose,()->{}));
         verifyCommon(f,"RESULT_UNKNOWN",1);JsonObject before=state(f),ledger=read(f.flow().resolve("actions/state.json")),dispatch=ResendLedger.view(ledger,VocIntake.string(before,"action_id"));
         text(before,"next_action","READ_EXTERNAL_STATUS_ONLY_NO_RESEND");text(dispatch,"phase","ATTEMPT_RECORDED");text(dispatch,"outcome","SEND_UNCERTAIN");text(dispatch,"next_action","VERIFY_EXTERNAL_RESULT");
-        check(read(f.flow().resolve("backend/service.json")).getAsJsonArray("receipts").size()==1,"실제 접수됐어도 클라이언트는 성공으로 꾸미지 않음");
+        check(read(WorkflowTest.orderBackend(f.flow()).resolve("service.json")).getAsJsonArray("receipts").size()==1,"실제 접수됐어도 클라이언트는 성공으로 꾸미지 않음");
         save(f.dir(),"unknown-state-before-recovery.json",before);save(f.dir(),"unknown-ledger-before-recovery.json",ledger);save(f.dir(),"unknown-server-before-recovery.json",orderAudit(f));
         JsonObject accepted=WorkLifecycle.startEvent(work(f),VocIntake.string(before,"work_id")).deepCopy();
         revokeExecute(f.flow());VocWorkflow.stop(f.flow(),"합성 운전자: 불명 이후 새 송신 중지, 결과 확인 책임 유지");
         VocWorkflow.resume(f.flow(),TOOL,new VocWorkflow.Hooks(noModel(),SyntheticOrderService::call,()->{}));
         verifyCommon(f,"STOPPED",1);JsonObject after=state(f);for(String key:List.of("inquiry_id","work_id","action_id","ai_calls")) eq(after.get(key),before.get(key),"불명 복구의 기존 정체성/호출 수 보존");
         eq(WorkLifecycle.startEvent(work(f),VocIntake.string(after,"work_id")),accepted,"복구에 최초 담당 인수/책임 보존");
-        JsonObject recovered=read(Path.of(VocIntake.string(after,"resend_run")).resolve("result.json"));verifySend(recovered,read(f.flow().resolve("backend/service.json")),orderAudit(f),after);
+        JsonObject recovered=read(Path.of(VocIntake.string(after,"resend_run")).resolve("result.json"));verifySend(recovered,read(WorkflowTest.orderBackend(f.flow()).resolve("service.json")),orderAudit(f),after);
         JsonArray recoveryAudit=read(Path.of(VocIntake.string(after,"resend_run")).resolve("api-audit.json")).getAsJsonArray("events");check(recoveryAudit.size()==1 && posts(recoveryAudit)==0,"중지·송신권한 회수 뒤 기존 시도 GET 1/POST 0");
         eq(recovered.get("attempt_id"),dispatch.get("attempt_id"),"기존 시도 정체성 유지, 새 시도 생성 안 함");text(after,"next_action","READ_EXTERNAL_STATUS_ONLY_NO_RESEND");
     }

@@ -7,32 +7,77 @@
 <title>문의 요약 · VOC</title>
 <style nonce="@@TOKEN@@">@@CSS@@</style>
 </head>
-<body>
+<body class="inquiry-detail">
 <a class="skip" href="#main">문의 내용으로 건너뛰기</a>
-<header class="app-bar"><span class="brand">VOC <span class="divider">/</span> 문의 상세</span><span class="environment">합성 시험 · 로컬 기록</span></header>
+<header class="app-bar"><span class="brand">VOC <span class="divider">/</span> 문의 상세</span><span class="environment">가상 문의 · 로컬 작업함</span></header>
 <main id="main">
-<div class="page-intro"><p id="subject" class="muted"></p><button id="refresh" class="secondary" type="button">기록 다시 읽기</button></div>
-<div id="status-panel" class="status-panel"><p id="status-tag" class="eyebrow">저장된 진행 상태</p><h1 id="headline">문의 기록을 읽고 있습니다</h1><p id="status-caption" class="muted"></p></div>
-<section class="source" aria-labelledby="inquiry-heading"><h2 id="inquiry-heading" class="eyebrow">VOC 원문 · 문의 내용</h2><blockquote id="description" class="original"></blockquote><p id="target" class="muted small"></p></section>
-<ol id="progress-rail" class="rail" aria-label="확인된 처리 범위와 현재 상태"></ol>
-<section id="narrative" class="card narrative" aria-label="처리한 범위와 남은 이유">
-<p><span id="receipt-story"></span> <button id="receipt-link" class="evidence-link" type="button" aria-controls="receipt-panel" aria-expanded="false">접수 확인</button> 근거를 볼 수 있습니다.</p>
-<details id="receipt-panel"><summary>접수 확인 상세</summary><dl id="receipt-evidence" class="result-list"></dl><p id="receipt-notice" class="muted small"></p></details>
-<p><span id="settings-story"></span> <button id="settings-link" class="evidence-link" type="button" aria-controls="settings-panel" aria-expanded="false">조회 조건</button> 근거를 볼 수 있습니다.</p>
-<details id="settings-panel"><summary>조회 조건 · 설정 상세</summary><dl id="settings-evidence" class="result-list"></dl><p id="settings-notice" class="muted small"></p></details>
-<p id="closeout-story" class="muted small"></p>
-<p id="review-story"></p><button id="review-link" class="evidence-link" type="button" aria-controls="review-panel" aria-expanded="false" hidden>검토 항목·원본 근거</button><details id="review-panel" hidden><summary>요청별 항목과 저장 관측</summary><dl id="review-items" class="result-list"></dl></details>
+<header class="case-heading">
+  <div class="page-intro"><h1 id="subject">문의 내용</h1><button id="refresh" class="secondary" type="button">새로고침</button></div>
+  <p id="target" class="muted small"></p>
+</header>
+<section class="flow-summary" aria-labelledby="flow-heading">
+  <h2 id="flow-heading">자동 처리 흐름</h2>
+  <ol id="progress-rail" class="rail" aria-label="처리 단계"></ol>
 </section>
-<section class="card action-card" aria-labelledby="action-heading"><h2 id="action-heading" class="eyebrow">지금 필요한 일</h2><h3 id="needed-title"></h3><p id="needed-why"></p><p id="needed-task"></p><p id="held" class="guardrail"></p><p id="reviewer" class="muted small"></p><div id="action-buttons" class="actions"><button id="accept-button" type="button" hidden>검토 맡기</button><button id="report-button" type="button" hidden>처리 결과 보고</button><button id="question-button" class="secondary" type="button" hidden>질문하기</button><button id="judgement-button" class="secondary" type="button" hidden>판단 메모</button><button id="investigate-button" class="secondary" type="button" hidden>추가조사 요청</button></div><p id="read-only-note" class="muted small"></p>
-<form id="reply-form" hidden><h3 id="form-title" tabindex="-1"></h3><p id="form-help" class="small"></p><fieldset id="reply-selection"><legend>이번 응답에 포함할 항목</legend><div id="reply-items"></div></fieldset><div id="question-options"><label for="question-code">질문 종류</label><select id="question-code"><option value="WHY_BLOCKED">왜 확인이 필요한가요?</option><option value="WHY_ME">왜 제가 검토해야 하나요?</option><option value="WHY_POLICY">어떤 정책인가요?</option><option value="OTHER">그 밖의 질문</option></select></div><div id="message-field"><label for="message">설명</label><textarea id="message" maxlength="2000" rows="4"></textarea></div><div class="actions"><button id="submit-reply" type="submit">제출</button><button id="cancel-reply" class="secondary" type="button">취소</button></div></form>
-<p id="feedback" class="feedback" role="status" aria-live="polite"></p><details id="explanation-panel" class="answer" hidden><summary>질문에 대한 당시 근거</summary><p id="explanation-text"></p><p class="muted small">저장된 요청 당시의 설명이며 새 원본 조회가 아닙니다.</p></details></section>
+<div class="case-layout">
+<div class="case-context">
+<section class="source" aria-labelledby="inquiry-heading">
+  <h2 id="inquiry-heading" class="eyebrow">문의 원문</h2>
+  <blockquote id="description" class="original"></blockquote>
+</section>
+<details id="case-record" open><summary id="case-record-title" hidden>접수·화면 조회 기록</summary>
+<section class="case-findings" aria-labelledby="headline">
+  <div id="status-panel" class="status-panel"><p id="status-tag" class="eyebrow">처리 상황</p><h2 id="headline">기록을 불러오는 중입니다</h2><p id="status-caption" class="muted"></p></div>
+  <div id="narrative" class="narrative">
+    <p id="comparison-story" hidden></p>
+    <p><span id="receipt-story"></span> <button id="receipt-link" class="evidence-link" type="button" aria-controls="receipt-panel" aria-expanded="false">접수 기록</button></p>
+    <details id="receipt-panel"><summary id="receipt-panel-label">접수 기록</summary><dl id="receipt-evidence" class="result-list"></dl><p id="receipt-notice" class="muted small"></p></details>
+    <p><span id="settings-story"></span> <button id="settings-link" class="evidence-link" type="button" aria-controls="settings-panel" aria-expanded="false">점포 화면 기록</button></p>
+    <details id="settings-panel"><summary id="settings-panel-label">점포 화면 기록</summary><dl id="settings-evidence" class="result-list"></dl><p id="settings-notice" class="muted small"></p></details>
+    <p><span id="review-story"></span> <button id="review-link" class="evidence-link" type="button" aria-controls="review-panel" aria-expanded="false" hidden>결제 검토 내역</button></p>
+    <details id="review-panel" hidden><summary>검토 항목과 조회 기록</summary><dl id="review-items" class="result-list"></dl></details>
+  </div>
+</section>
+</details>
+</div>
+<div class="case-work">
+<section id="policy-panel" class="policy-panel" tabindex="-1" aria-labelledby="policy-title" hidden>
+  <div class="policy-byline"><span id="policy-state"></span><span id="policy-owner"></span></div>
+  <h2 id="policy-title"></h2>
+  <p id="policy-reason"></p>
+  <details id="policy-proof"><summary>확인한 기준과 근거</summary><p id="policy-source"></p><ul id="policy-evidence"></ul><p id="policy-request-reference" class="small"></p></details>
+  <div id="policy-controls" class="decision-options">
+    <button id="policy-decline" type="button" hidden><strong>이번 요청만 반려</strong><small id="decline-scope"></small></button>
+    <button id="policy-exclude" type="button" hidden><strong>앞으로도 목록에서 제외</strong><small>이 점포의 결제 완료 주문에 제외 기준을 저장합니다.</small></button>
+    <button id="policy-approve" type="button" hidden><strong>앞으로 목록에 표시</strong><small>표시 기준을 저장하고 이번 주문부터 적용합니다.</small></button>
+  </div>
+  <p id="policy-message" class="small" role="status" aria-live="polite"></p>
+</section>
+<section id="investigation-panel" class="card investigation-card" aria-labelledby="investigation-heading" tabindex="-1" hidden>
+  <h2 id="investigation-heading"></h2><p id="investigation-question"></p><p id="investigation-result"></p>
+  <ul id="investigation-evidence"></ul><p id="investigation-next" hidden></p>
+</section>
+
+<section id="case-action" tabindex="-1" class="card action-card" aria-labelledby="action-heading"><h2 id="action-heading" class="eyebrow">지금 필요한 일</h2><h3 id="needed-title"></h3><p id="needed-why"></p><p id="needed-task"></p><section id="guidance-draft" hidden aria-labelledby="guidance-draft-title"><h4 id="guidance-draft-title">고객에게 보낼 초안</h4><p id="guidance-draft-text"></p></section><div id="action-buttons" class="actions"><button id="accept-button" type="button" hidden>검토 맡기</button><button id="report-button" type="button" hidden>처리 결과 보고</button><button id="question-button" class="secondary" type="button" hidden>질문하기</button><button id="judgement-button" class="secondary" type="button" hidden>판단 메모</button><button id="investigate-button" class="secondary" type="button" hidden>추가조사 요청</button></div><p id="read-only-note" class="muted small"></p>
+<form id="reply-form" hidden><h3 id="form-title" tabindex="-1"></h3><p id="form-help" class="small"></p><fieldset id="reply-selection"><legend>이번 응답에 포함할 항목</legend><div id="reply-items"></div></fieldset><div id="message-field"><label for="message" id="message-label">설명</label><textarea id="message" maxlength="2000" rows="4"></textarea></div><div class="actions"><button id="submit-reply" type="submit">제출</button><button id="cancel-reply" class="secondary" type="button">취소</button></div></form>
+<section id="explanation-panel" class="answer" aria-label="질문에 대한 답변" tabindex="-1" hidden><h3 id="answer-question"></h3><p id="explanation-text"></p><small id="answer-source"></small></section>
+<p id="feedback" class="feedback" role="status" aria-live="polite"></p></section>
 <section class="card" id="draft-section" aria-labelledby="draft-heading" hidden><h2 id="draft-heading">고객 답변 초안</h2>
-<p id="draft-status" class="muted small"></p><label for="draft-text">안내할 문장</label><textarea id="draft-text" maxlength="2000" rows="5" autocomplete="off"></textarea>
+<p id="draft-status" class="muted small"></p><label for="draft-text">안내할 문장</label><textarea id="draft-text" maxlength="2000" rows="8" autocomplete="off"></textarea>
 <div class="actions"><button id="draft-save" type="button">초안 저장</button></div><details id="draft-versions"><summary>이전 저장본 보기</summary><div id="draft-history"></div></details></section>
-<p id="crm-reflection" class="reflection" role="status"></p>
-<details id="history-panel" class="history"><summary>처리 이력과 확인 시점</summary><p id="notice" class="notice"></p><h2 id="flow-heading">자동 처리 흐름</h2><p class="muted small">저장된 진행 이벤트입니다. 담당자의 검토·응답은 별도로 표시합니다.</p><ol id="timeline" class="timeline"></ol><h2 id="result-heading">확인된 결과와 남은 일</h2><dl id="results" class="result-list"></dl><dl id="closeout-evidence" class="result-list"></dl><div id="identifiers" class="metadata"></div><details class="evidence"><summary>근거·상세 이력</summary><p class="muted small">연결된 번호·마지막 관측·요청 및 검증 상태입니다. 외부 API를 호출하지 않습니다.</p><pre id="evidence-json"></pre></details></details>
-<p class="boundary">초록은 확인된 개별 단계이며 문의 전체 해결이 아닙니다. 빨강은 현재 확인이 필요한 지점이며 실행 실패를 뜻하지 않습니다. 근거 열람은 수정 승인이 아니며 검토 인수는 문의 전체의 책임 인계가 아닙니다. 고객 발송·문의 종결은 이 화면에서 실행하지 않습니다.</p>
-<footer><span id="owners"></span><span>합성 신원 선택은 실제 직원 인증이 아닙니다.</span></footer>
+</div>
+</div>
+<details id="history-panel" class="history">
+  <summary>처리 기록 · 담당 정보</summary>
+  <p id="owners"></p><p id="reviewer" class="muted small"></p>
+  <h2>처리 이력</h2><ol id="timeline" class="timeline"></ol>
+  <h2 id="result-heading">항목별 처리 결과</h2>
+  <p id="closeout-story" class="muted small"></p><p id="held" class="guardrail"></p>
+  <p id="crm-reflection" class="reflection" role="status"></p>
+  <dl id="results" class="result-list"></dl><dl id="closeout-evidence" class="result-list"></dl>
+  <p id="notice" class="notice"></p><div id="identifiers" class="metadata"></div>
+  <details class="evidence"><summary>근거·상세 이력</summary><pre id="evidence-json"></pre></details>
+</details>
 </main>
 <script type="application/json" id="view-data">@@DATA@@</script>
 <script nonce="@@TOKEN@@">const LIVE = @@LIVE@@;

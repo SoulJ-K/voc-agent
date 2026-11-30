@@ -7,6 +7,7 @@
   "safety_policy": "trial-order-resend-policy.json",
   "review_policy": "trial-human-review-policy.json",
   "screen_review_policy": "trial-screen-review-policy.json",
+  "display_policy_registry": "trial-display-policy-registry.json",
   "actor": "ORDER_READ_AGENT",
   "screen_fixture": "FILTER",
   "max_model_calls": 6,

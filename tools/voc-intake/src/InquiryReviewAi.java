@@ -12,7 +12,9 @@ public final class InquiryReviewAi {
     record Binding(Path flow,String inputHash) {}
     static VocIntake.Transport connect(Path file,VocIntake.Transport underlying) throws Exception {
         Path policy=VocInboxRunner.scratchPath(file);String hash=VocWorkflow.digest(policy);JsonObject p=Investigator.read(policy);
-        VocIntake.fields(p,"schema_version","approved_synthetic","profile_home","expires_at","stop_file","max_model_calls","bindings");
+        boolean requested=p.has("allow_requested_investigation") && NextAction.bool(p,"allow_requested_investigation");
+        JsonObject fields=p.deepCopy();fields.remove("allow_requested_investigation");
+        VocIntake.fields(fields,"schema_version","approved_synthetic","profile_home","expires_at","stop_file","max_model_calls","bindings");
         VocIntake.require(WorkLedger.integer(p,"schema_version")==1 && NextAction.bool(p,"approved_synthetic"),"가상 문의 AI 재개 승인 필요");
         Path home=Path.of(VocIntake.string(p,"profile_home"));
         VocIntake.require(home.isAbsolute() && home.equals(Path.of(Objects.requireNonNull(System.getenv("HERMES_HOME"))).toRealPath()),"현재 프로필과 AI 재개 승인 불일치");
@@ -25,10 +27,12 @@ public final class InquiryReviewAi {
             VocIntake.validateInput(Files.readString(flow.resolve("input.json")));bindings.add(new Binding(flow,input));
         }
         VocIntake.require(Instant.now().isBefore(expires) && !Files.exists(stop,LinkOption.NOFOLLOW_LINKS),"AI 재개 승인 만료/중지");
-        return (command,directory,timeout)-> {
+        VocIntake.Transport checked=(command,directory,timeout)-> {
             Path dir=VocInboxRunner.scratchPath(directory);Binding binding=null;
             for(Binding b:bindings) if(dir.startsWith(b.flow().resolve("runs"))) {VocIntake.require(binding==null,"AI 재개 문의 범위 중복");binding=b;}
-            VocIntake.require(binding!=null && binding.flow().resolve("runs").relativize(dir).getName(0).toString().startsWith("payment-reply-"),"승인된 사람 응답의 읽기 전용 재개만 허용");
+            VocIntake.require(binding!=null,"승인 범위 밖의 문의");
+            String purpose=binding.flow().resolve("runs").relativize(dir).getName(0).toString();
+            VocIntake.require(purpose.startsWith("payment-reply-") || requested && purpose.startsWith("requested-investigation-"),"승인된 읽기 전용 조사만 허용");
             Path flow=binding.flow();VocInboxRunner.noLinks(policy);VocInboxRunner.noLinks(stop);
             VocIntake.require(hash.equals(VocWorkflow.digest(policy)) && Instant.now().isBefore(expires) && !Files.exists(stop,LinkOption.NOFOLLOW_LINKS),"현재 AI 재개 승인 변경/만료/중지");
             VocIntake.require(binding.inputHash().equals(VocWorkflow.digest(flow.resolve("input.json"))),"AI 재개 입력 변경");
@@ -52,6 +56,7 @@ public final class InquiryReviewAi {
             VocWorkflow.active(flow,VocWorkflow.load(flow));
             return result;
         };
+        return requested?(RequestedInvestigation.Model)checked::call:checked;
     }
     static VocIntake.Transport selected(Map<String,String> options) throws Exception {
         if(!options.containsKey("--review-ai-policy")) return InquiryServer.NO_MODEL;

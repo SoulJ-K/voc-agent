@@ -255,6 +255,10 @@ public final class SalesforceAdapter {
     }
     /** Batch source revalidation belongs at actual send, separately from the pre-start guard. */
     Path receive(Path template,Path config,Path tool,VocIntake.Transport model,VisibilityFollowup.Step beforeStart,VisibilityFollowup.Step beforeSend) throws Exception {
+        return receive(template, config, tool, model, beforeStart, beforeSend, "salesforce-readonly");
+    }
+    Path receive(Path template,Path config,Path tool,VocIntake.Transport model,VisibilityFollowup.Step beforeStart,
+            VisibilityFollowup.Step beforeSend,String orderScope) throws Exception {
         // 미지정 상태에서는 장부를 생성하기 전 차단한다.
         VocIntake.require(scope.approvedSynthetic(),"BLOCKED: 지정 합성 Case 승인 필요");Objects.requireNonNull(model);
         return locked(entry->{
@@ -283,7 +287,7 @@ public final class SalesforceAdapter {
             save(entry,"engine-input.json",input);save(entry,"binding.json",b);
             checkedInitialFiles(template,config,tool);
             VocIntake.require(sourceConfigDigest.equals(VocWorkflow.digest(config)),"엔진 진입 전 config 변경: 시작 보류");
-            beforeStart.run();VocWorkflow.start(entry.resolve("engine-input.json"),config,flow,tool,new VocWorkflow.Hooks(model,SyntheticOrderService::call,beforeSend));
+            beforeStart.run();VocWorkflow.start(entry.resolve("engine-input.json"),config,flow,tool,new VocWorkflow.Hooks(model,SyntheticOrderService::call,beforeSend),orderScope+"-"+identity(scope.orgId(),"00D"));
             b.addProperty("start_status","START_RETURNED");save(entry,"binding.json",b);return flow;
         });
     }
@@ -292,6 +296,7 @@ public final class SalesforceAdapter {
         SalesforceConnection.safe(template);SalesforceConnection.safe(config);SalesforceConnection.safe(tool);
         JsonObject c=read(config);
         for(String key:List.of("origins","read_policy","safety_policy","review_policy")) SalesforceConnection.safe(VocWorkflow.resolve(config,VocIntake.string(c,key)));
+        if(c.has("display_policy_registry")) VocInboxRunner.scratchPath(VocWorkflow.resolve(config,VocIntake.string(c,"display_policy_registry")));
         if(c.has("screen_review_policy")) SalesforceConnection.safe(VocWorkflow.resolve(config,VocIntake.string(c,"screen_review_policy")));
         for(String name:List.of("prompt.txt","inspect-prompt.txt","decision-prompt.txt")) SalesforceConnection.safe(tool.resolve(name));
         return c;

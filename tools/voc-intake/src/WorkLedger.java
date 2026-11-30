@@ -81,6 +81,8 @@ public final class WorkLedger {
             Set<String> oldCodes=new HashSet<>();
             for(JsonElement e:record.getAsJsonArray("works")) oldCodes.add(e.getAsJsonObject().get("classification_code").getAsString());
             VocIntake.require(oldCodes.equals(codes(response)),"담당 분류가 기존 기록과 다릅니다. 자동 재배정하지 않습니다.");
+            VocIntake.require(DepartmentWork.amountOnly(record)==DepartmentWork.amountComparisonScope(response),
+                "결제 신고의 확인 범위가 변경됐습니다. 기존 배정 근거를 보존합니다.");
             for(JsonElement e:record.getAsJsonArray("proposal_evidence")) {
                 JsonObject old=e.getAsJsonObject();
                 if(old.get("run_id").equals(next.get("run_id"))) {

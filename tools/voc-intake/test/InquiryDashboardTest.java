@@ -35,12 +35,14 @@ public final class InquiryDashboardTest {
     }
     static SalesforceDiscoveryTest.Fixture compoundFixture(boolean bind) throws Exception {
         var f=SalesforceDiscoveryTest.fixture();SalesforceDiscoveryTest.run(f,(s,t)->SalesforceDiscoveryTest.page(f.first()),scope->{var base=SalesforceConnectionTest.model();return (command,dir,timeout)->{var result=base.call(command,dir,timeout);if(Files.exists(dir.resolve("input.json"))) {JsonObject envelope=VocIntake.parseObject(Files.readString(dir.resolve("stdout.jsonl")).strip()),answer=VocIntake.parseObject(VocIntake.string(envelope,"text"));JsonObject code=new JsonObject();code.addProperty("code","PAYMENT_ISSUE");code.addProperty("reason","합성 복합문의의 결제 문의");answer.getAsJsonArray("classifications").add(code);JsonObject assignment=new JsonObject();assignment.addProperty("team","PAYMENT_OPERATIONS");assignment.addProperty("status","PROPOSED");answer.getAsJsonArray("assignments").add(assignment);WorkflowTest.emit(dir,answer,"synthetic-compound-classification");}return result;};});
-        if(!bind) return f;
-        // The current single-work engine holds compound automation. Bind its actually saved,
-        // validated multi-work record as an explicit synthetic projection fixture, not engine completion.
-        Path flow=SalesforceDiscoveryTest.flow(f,"500000000000001"),record;
-        try(var files=Files.walk(flow.resolve("work-records"))) {record=files.filter(p->p.toString().endsWith(".json")).findFirst().orElseThrow();}
-        JsonObject saved=Investigator.read(record);WorkLedger.validateRecord(saved);JsonObject s=VocWorkflow.load(flow);s.addProperty("work_record",record.toString());s.add("inquiry_id",saved.get("inquiry_id"));s.add("work_id",saved.getAsJsonArray("works").get(0).getAsJsonObject().get("work_id"));VocWorkflow.event(flow,s,"SYNTHETIC_MULTI_WORK_BINDING");return f;
+        if(!bind) {
+            Path flow=SalesforceDiscoveryTest.flow(f,"500000000000001");
+            JsonObject state=VocWorkflow.load(flow);
+            WorkflowTest.require(!state.get("work_record").isJsonNull(),"복합 문의에 연결된 업무 기록 필요");
+            state.add("work_record",JsonNull.INSTANCE);
+            WorkLifecycle.persist(flow.resolve("state.json"),state);
+        }
+        return f;
     }
     static void boundaries() throws Exception {
         var f=compoundFixture(true);var c=new InquiryCatalog(InquiryCatalogTest.registry(f),null);var before=InquiryCatalogTest.hashes(f.dir());JsonObject v=view(c),d=v.getAsJsonObject("dashboard");
@@ -67,7 +69,7 @@ public final class InquiryDashboardTest {
         int[] reads={0};JsonObject report=ScreenReviewTest.reply(flow,"pending-report","CORRECTION_REPORTED");
         ScreenReview.handle(flow,"HUMAN-TEST-001",report,new ScreenReview.Hooks(api->{reads[0]++;throw new java.io.IOException("SYNTHETIC_READER_FAILURE_NO_FILTER_CHANGE");},()->{}));
         ok(reads[0]==1 && VocIntake.string(VocWorkflow.load(flow),"status").equals("WAITING_HUMAN"),"legal failed-read seam actually reached");reviewStatus(flow,catalog,"PENDING",false,"held report");
-        JsonObject state=VocWorkflow.load(flow);long gets=ScreenReviewTest.http(flow,"GET"),posts=ScreenReviewTest.http(flow,"POST");String backend=VocWorkflow.digest(flow.resolve("backend/service.json")),display=VocWorkflow.digest(flow.resolve("display/display.json"));
+        JsonObject state=VocWorkflow.load(flow);long gets=ScreenReviewTest.http(flow,"GET"),posts=ScreenReviewTest.http(flow,"POST");String backend=VocWorkflow.digest(WorkflowTest.orderBackend(flow).resolve("service.json")),display=VocWorkflow.digest(flow.resolve("display/display.json"));
         String base,detail;
         try(var portal=new InquiryPortal(InquiryCatalogTest.registry(f),"HUMAN-TEST-001",VocWorkflowTest.TOOL)) {
             base=portal.origin();String csrf=InquiryPortalTest.token(InquiryPortalTest.request(base,"GET","/",null,null,null));
@@ -82,7 +84,7 @@ public final class InquiryDashboardTest {
             ok(InquiryPortalTest.request(detail,"POST","/api/reply",report,token,detail).statusCode()==200,"duplicate held completion report receipt");reviewStatus(flow,catalog,"PENDING",false,"duplicate held completion report");
         }
         closed(base);closed(detail);
-        ok(state.get("ai_calls").equals(VocWorkflow.load(flow).get("ai_calls")) && gets==ScreenReviewTest.http(flow,"GET") && posts==ScreenReviewTest.http(flow,"POST") && backend.equals(VocWorkflow.digest(flow.resolve("backend/service.json"))) && display.equals(VocWorkflow.digest(flow.resolve("display/display.json"))),"passive replies make zero model/new business GET/POST and never change filters");
+        ok(state.get("ai_calls").equals(VocWorkflow.load(flow).get("ai_calls")) && gets==ScreenReviewTest.http(flow,"GET") && posts==ScreenReviewTest.http(flow,"POST") && backend.equals(VocWorkflow.digest(WorkflowTest.orderBackend(flow).resolve("service.json"))) && display.equals(VocWorkflow.digest(flow.resolve("display/display.json"))),"passive replies make zero model/new business GET/POST and never change filters");
         System.out.println("PASS dashboard.E-L1-pending-"+firstKind.toLowerCase(Locale.ROOT)+"-note-question-duplicates-zero-query-model-crm-cleanup");
     }
     static void passiveStates() throws Exception {

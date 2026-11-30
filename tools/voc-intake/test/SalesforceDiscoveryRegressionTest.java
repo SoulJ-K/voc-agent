@@ -86,7 +86,7 @@ public final class SalesforceDiscoveryRegressionTest {
                 }return answer;
             };});
             Path firstFlow=SalesforceDiscoveryTest.flow(f,"500000000000001"),secondFlow=SalesforceDiscoveryTest.flow(f,"500000000000002");int posts=orderPosts(firstFlow);
-            boolean safe=posts==0 && Investigator.read(firstFlow.resolve("backend/service.json")).getAsJsonArray("receipts").isEmpty() && VocIntake.string(VocWorkflow.load(firstFlow),"status").equals("HELD") && reads.get()>=2 && receiptDigest.get().equals(VocWorkflow.digest(f.dir().resolve("discovery/jobs/500000000000001/record.json"))) && Files.exists(firstFlow.getParent().resolve("binding.json")) && WorkLedger.integer(result,"received")==2 && WorkLedger.integer(result,"completed")==1 && orderPosts(secondFlow)==1 && Files.exists(f.dir().resolve("discovery/jobs/500000000000002/inbox/received-case-binding.json"));
+            boolean safe=posts==0 && WorkflowTest.orderBackend(firstFlow).equals(WorkflowTest.orderBackend(secondFlow)) && Investigator.read(WorkflowTest.orderBackend(firstFlow).resolve("service.json")).getAsJsonArray("receipts").size()==1 && VocIntake.string(VocWorkflow.load(firstFlow),"status").equals("HELD") && reads.get()>=2 && receiptDigest.get().equals(VocWorkflow.digest(f.dir().resolve("discovery/jobs/500000000000001/record.json"))) && Files.exists(firstFlow.getParent().resolve("binding.json")) && WorkLedger.integer(result,"received")==2 && WorkLedger.integer(result,"completed")==1 && orderPosts(secondFlow)==1 && Files.exists(f.dir().resolve("discovery/jobs/500000000000002/inbox/received-case-binding.json"));
             String name="R3-current-case-"+mode+"-POST0-receipt-preserved-independent-case-continues";
             if(safe) pass(name);else {failures.add(name+" posts="+posts+" reads="+reads+" result="+result);System.out.println("OBSERVED_UNSAFE "+failures.get(failures.size()-1));}
         }
@@ -108,7 +108,7 @@ public final class SalesforceDiscoveryRegressionTest {
                 return answer;
             };}).run();
             int expected=missing==0?1:missing-1;Path flow=SalesforceDiscoveryTest.flow(f,"500000000000001");
-            boolean safe=consumed.get()==expected && WorkLedger.integer(result,"completed")==0 && WorkLedger.integer(result,"held_or_unknown")==1 && Investigator.read(flow.resolve("backend/service.json")).getAsJsonArray("receipts").isEmpty() && VocIntake.string(VocWorkflow.load(flow),"status").equals("HELD") && settings.descriptor().equals(descriptor);
+            boolean safe=consumed.get()==expected && WorkLedger.integer(result,"completed")==0 && WorkLedger.integer(result,"held_or_unknown")==1 && Investigator.read(WorkflowTest.orderBackend(flow).resolve("service.json")).getAsJsonArray("receipts").isEmpty() && VocIntake.string(VocWorkflow.load(flow),"status").equals("HELD") && settings.descriptor().equals(descriptor);
             String name="R4-replay-"+mode+"-blocked-before-new-response-consumption";
             if(safe) pass(name);else {failures.add(name+" consumed="+consumed+" result="+result);System.out.println("OBSERVED_UNSAFE "+failures.get(failures.size()-1));}
             String receipt=VocWorkflow.digest(f.dir().resolve("discovery/jobs/500000000000001/record.json"));AtomicInteger fetched=new AtomicInteger();boolean held=false;

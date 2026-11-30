@@ -27,12 +27,31 @@ public final class SafetyLedger {
             if(ResendLedger.EVENTS.contains(type)) {ResendLedger.apply(dispatches,actions,type,data);JsonObject entry=data.getAsJsonObject("entry"),s=controls.getOrDefault(VocIntake.string(entry,"operation_key"),emptyScope(entry.getAsJsonObject("target")));if(!type.equals("SEND_RESULT_OBSERVED")) VocIntake.require(!NextAction.bool(s,"stopped") && (s.get("handover").isJsonNull() || !VocIntake.string(s.getAsJsonObject("handover"),"status").equals("ACCEPTED")),"중지·사람 인수 뒤 새 송신 금지");continue;}
             VocIntake.require(Set.of("PREPARED","RECHECKED").contains(type),"지원하지 않는 실행 이력");ExecutionSafety.validateResult(data);String action=VocIntake.string(data,"action_id");
             JsonObject scope=controls.getOrDefault(VocIntake.string(data,"operation_key"),emptyScope(data.getAsJsonObject("target")));boolean held=NextAction.bool(scope,"stopped") || (!scope.get("handover").isJsonNull() && VocIntake.string(scope.getAsJsonObject("handover"),"status").equals("ACCEPTED"));VocIntake.require(VocIntake.string(data.getAsJsonObject("checks").getAsJsonObject("STOP_AND_HANDOVER_CHECK"),"state").equals(held?"BLOCKED":"PASS"),"중지·인계 이력과 검사 결과 불일치");
-            if(type.equals("PREPARED")) {VocIntake.require(!actions.containsKey(action) && keys.add(VocIntake.string(data,"operation_key")),"동일 실행 대상의 중복 준비");actions.put(action,data);}
+            if(type.equals("PREPARED")) {VocIntake.require(!actions.containsKey(action) && keys.add(VocIntake.string(data,"operation_key")+"."+VocIntake.string(data,"work_id")+"."+VocIntake.string(data,"decision_event_id")),"동일 실행 대상의 중복 준비");actions.put(action,data);}
             else {VocIntake.require(actions.containsKey(action),"준비되지 않은 실행의 재검사");JsonObject first=actions.get(action);for(String field:List.of("operation_key","inquiry_id","work_id","work_record","decision_event_id","target","intent")) VocIntake.require(first.get(field).equals(data.get(field)),"재검사로 원래 실행 대상·업무·의도 변경 금지");}
         }
     }
+    static JsonObject preparation(JsonObject state, JsonObject context) {
+        JsonObject found = null;
+        for (JsonElement raw : state.getAsJsonArray("events")) {
+            JsonObject event = raw.getAsJsonObject(), data = event.getAsJsonObject("data");
+            if (!Set.of("PREPARED","RECHECKED").contains(VocIntake.string(event,"type"))) continue;
+            if (List.of("inquiry_id","work_record","work_id","decision_event_id","target").stream()
+                .allMatch(key -> context.get(key).equals(data.get(key)))) found = data;
+        }
+        return found == null ? null : found.deepCopy();
+    }
     static JsonObject existing(JsonObject state,String operationKey) {
-        JsonObject found=null;for(JsonElement raw:state.getAsJsonArray("events")) {JsonObject event=raw.getAsJsonObject(),data=event.getAsJsonObject("data");if(data.has("operation_key") && VocIntake.string(data,"operation_key").equals(operationKey)) found=data;}return found==null?null:found.deepCopy();
+        JsonObject found=null;
+        for (JsonElement raw : state.getAsJsonArray("events")) {
+            JsonObject event=raw.getAsJsonObject(), data=event.getAsJsonObject("data");
+            if (!Set.of("PREPARED","RECHECKED").contains(VocIntake.string(event,"type"))
+                    || !operationKey.equals(VocIntake.string(data,"operation_key"))) continue;
+            VocIntake.require(found==null || found.get("inquiry_id").equals(data.get("inquiry_id")),
+                "여러 문의가 같은 조치를 요청했습니다. 해당 문의의 실행 번호로 조회하세요");
+            found=data;
+        }
+        return found==null ? null : found.deepCopy();
     }
     static JsonObject emptyScope(JsonObject target) {
         JsonObject scope=new JsonObject();scope.add("target",target.deepCopy());scope.addProperty("stopped",false);scope.addProperty("responsible_role","ORDER_OPERATIONS");scope.add("handover",JsonNull.INSTANCE);

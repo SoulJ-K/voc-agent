@@ -36,7 +36,7 @@ public final class InquiryCatalog {
         JsonObject record=receipt(job),source=record.getAsJsonObject("source"),row=new JsonObject();
         String id=job.getFileName().toString(),status="RECEIVED",reflection="NO_PROCESSING_RESULT";Path flow=null;
         row.addProperty("case_identity",id);row.addProperty("inquiry_id",VocIntake.string(source,"Id"));
-        row.add("order_id",source.get("Order_Number__c").deepCopy());row.add("subject",source.get("Subject").deepCopy());
+        row.add("order_id",source.get("Order_Number__c").deepCopy());row.addProperty("subject",InquirySummary.displaySubject(VocIntake.string(source,"Subject"),VocIntake.string(source,"Description")));
         row.add("reported_at",source.get("CreatedDate").deepCopy());
         Path attempt=job.resolve("attempt.json"),outcome=job.resolve("outcome.json");VocInboxRunner.noLinks(attempt);VocInboxRunner.noLinks(outcome);
         boolean attempted=Files.exists(attempt,LinkOption.NOFOLLOW_LINKS),finished=Files.exists(outcome,LinkOption.NOFOLLOW_LINKS);
@@ -61,6 +61,7 @@ public final class InquiryCatalog {
                 JsonObject inquiry=shown.getAsJsonObject("inquiry");
                 VocIntake.require(SalesforceAdapter.sameId(VocIntake.string(inquiry,"source_record_id"),id,"500") && VocIntake.string(inquiry,"source_system").equals("salesforce-readonly:"+SalesforceAdapter.identity(scope.orgId(),"00D")),"상세 원문 출처 불일치");
                 flow=expected;if(!inquiry.get("inquiry_id").isJsonNull()) row.add("inquiry_id",inquiry.get("inquiry_id").deepCopy());
+                if(shown.has("display_policy")) row.add("display_policy",shown.getAsJsonObject("display_policy").deepCopy());
                 String current=VocIntake.string(shown.getAsJsonObject("summary"),"status");
                 status=current.equals("RUNNING")?"PROCESSING_UNCONFIRMED":current;
                 if((saved==null && !current.equals("RUNNING")) || (saved!=null && VocIntake.string(saved,"status").equals("UNKNOWN_NO_RETRY"))) status="RESULT_UNKNOWN";
@@ -87,6 +88,12 @@ public final class InquiryCatalog {
     Entry select(String identity) throws Exception {
         VocIntake.require(SalesforceAdapter.identity(identity,"500").equals(identity),"canonical Case 식별자 필요");check();Entry selected=entry(registry.resolve("jobs").resolve(identity));check();
         VocIntake.require(selected.flow()!=null,"기존 상세를 확인하지 못했습니다");return selected;
+    }
+    void verifyRecheckWindow() throws Exception {
+        check();
+        Path stop=VocInboxRunner.scratchPath(Path.of(VocIntake.string(settings,"stop_file")));
+        VocIntake.require(!Files.exists(stop,LinkOption.NOFOLLOW_LINKS) &&
+            Instant.now().isBefore(Instant.parse(VocIntake.string(settings,"expires_at"))),"수신 장부가 중지되었거나 실행 기한이 지났습니다");
     }
     record Snapshot(List<Entry> entries,int unavailable) {}
     Snapshot snapshot() throws Exception {
