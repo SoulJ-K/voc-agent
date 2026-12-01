@@ -61,6 +61,27 @@ public final class StaffNotificationsTest {
         check(posts.size()==1 && value(attempt(root,row),"state").equals("RESULT_UNKNOWN"),"응답 유실 및 재시작 시 자동 재전송 방지");
     }
 
+    static void slackPostResponse(String body, String state, String reason) throws Exception {
+        var root = ResolutionPortalTest.fixture();
+        var row = waitingCase(root);
+        grant(root, value(row, "id"), Instant.now().plusSeconds(600));
+        var approved = StaffNotifications.Grant.load(root);
+        var transport = StaffNotifications.slack((method, payload) -> {
+            if (method.equals("conversations.open")) {
+                var response = new JsonObject();
+                response.add("channel", ResolutionWorkflow.json("id", CHANNEL));
+                return response;
+            }
+            return StaffNotifications.response(200, body);
+        });
+        try (var workflow = new ResolutionWorkflow(root, ResolutionPortalTest.fixed())) {
+            workflow.notifyStaff(approved, "http://127.0.0.1:8000", transport);
+        }
+        var receipt = attempt(root, row);
+        check(value(receipt, "state").equals(state) && value(receipt, "reason").equals(reason),
+            "Slack 응답의 명시적 거부와 확인 불가를 구분: " + reason);
+    }
+
     static void revokedBeforePost() throws Exception {
         var root = ResolutionPortalTest.fixture();
         var row = waitingCase(root);
@@ -187,6 +208,8 @@ public final class StaffNotificationsTest {
         }
         uncertain();
         revokedBeforePost();
+        slackPostResponse("{\"ok\":false,\"error\":\"messages_tab_disabled\"}", "NOT_SENT", "post_messages_tab_disabled");
+        slackPostResponse("{}", "RESULT_UNKNOWN", "post_response_unverified");
         System.out.println("PASS 개인 목적지·최소 본문·동시 중복 차단·결과 불명·권한 검증·상세와 판단 제출");
     }
 }

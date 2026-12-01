@@ -55,6 +55,14 @@ final class StaffNotifications {
 
     private static final class NotPosted extends Exception {
         private static final long serialVersionUID = 1L;
+        private final String reason;
+        NotPosted(String reason) { this.reason = reason; }
+    }
+
+    private static final class SlackRejected extends Exception {
+        private static final long serialVersionUID = 1L;
+        private final String code;
+        SlackRejected(String code) { this.code = code; }
     }
 
     static void sendOnce(Path root, Grant grant, String task, String loginOrigin, Transport transport,
@@ -77,12 +85,21 @@ final class StaffNotifications {
             delivery = Objects.requireNonNull(transport.send(grant.slackUser(), MESSAGE + loginOrigin + CASE_PATH + grant.caseId(), beforePost));
         } catch (NotPosted notPosted) {
             entry.addProperty("state", "NOT_SENT");
+            entry.addProperty("reason", notPosted.reason);
             WorkLifecycle.persist(file, entry);
             return;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return;
+        } catch (SlackRejected rejected) {
+            entry.addProperty("state", "NOT_SENT");
+            entry.addProperty("reason", "post_" + rejected.code);
+            WorkLifecycle.persist(file, entry);
+            return;
         } catch (Exception unconfirmed) {
+            entry.addProperty("reason", unconfirmed instanceof java.net.http.HttpTimeoutException ? "post_timeout" :
+                unconfirmed instanceof java.io.IOException ? "post_transport_error" : "post_response_unverified");
+            WorkLifecycle.persist(file, entry);
             return;
         }
         entry.addProperty("state", "SLACK_ACCEPTED");
@@ -112,8 +129,10 @@ final class StaffNotifications {
                 VocIntake.require(channel.matches("D[A-Z0-9]{8,30}") && beforePost.active(), "현재 개인 메시지 권한이 필요합니다");
             } catch (InterruptedException interrupted) {
                 throw interrupted;
+            } catch (SlackRejected rejected) {
+                throw new NotPosted("open_" + rejected.code);
             } catch (Exception unavailable) {
-                throw new NotPosted();
+                throw new NotPosted("dm_or_authorization_unavailable");
             }
             var payload = ResolutionWorkflow.json("channel", channel, "text", text);
             payload.addProperty("unfurl_links", false);
@@ -129,9 +148,19 @@ final class StaffNotifications {
             .timeout(Duration.ofSeconds(8)).header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(payload.toString())).build();
         var response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        VocIntake.require(response.statusCode() == 200, "Slack 응답을 확인하지 못했습니다");
-        var result = VocIntake.parseObject(response.body());
-        VocIntake.require(NextAction.bool(result, "ok"), "Slack 성공 응답을 확인하지 못했습니다");
+        return response(response.statusCode(), response.body());
+    }
+
+    static JsonObject response(int status, String body) throws Exception {
+        if (status >= 400 && status < 500) throw new SlackRejected("http_" + status);
+        VocIntake.require(status == 200, "Slack 응답을 확인하지 못했습니다");
+        var result = VocIntake.parseObject(body);
+        if (!NextAction.bool(result, "ok")) {
+            var error = result.get("error");
+            String value = error != null && error.isJsonPrimitive() && error.getAsJsonPrimitive().isString()
+                ? error.getAsString() : "";
+            throw new SlackRejected(value.matches("[a-z][a-z0-9_]{1,63}") ? value : "rejected");
+        }
         return result;
     }
 }
