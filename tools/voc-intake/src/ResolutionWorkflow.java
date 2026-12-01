@@ -1,0 +1,1261 @@
+import com.google.gson.*;
+import java.nio.channels.FileChannel;
+import java.nio.file.*;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+/** Shared case workflow for the synthetic fashion sources. All writes stay under its scratch scope. */
+final class ResolutionWorkflow implements AutoCloseable {
+    private final Path root;
+    private final ResolutionSources sources;
+    private final ResolutionAgent.Adapter adapter;
+    private final ResolutionProduct products;
+    private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(12));
+
+    ResolutionWorkflow(Path directory) throws Exception { this(directory, null); }
+
+    ResolutionWorkflow(Path directory, ResolutionAgent.Adapter fixedTest) throws Exception {
+        root = VocInboxRunner.scratchPath(directory);
+        var scope = VocInboxRunner.read(root.resolve("resolution-scope.json"));
+        VocIntake.fields(scope, "schema_version", "synthetic", "customers", "stores");
+        VocIntake.require(WorkLedger.integer(scope, "schema_version") == 1 && NextAction.bool(scope, "synthetic"),
+            "승인된 가상 처리 자료가 필요합니다");
+        sources = new ResolutionSources(root.resolve("systems"));
+        products = new ResolutionProduct(sources);
+        if (fixedTest != null) VocIntake.require(fixedTest.mode().equals(ResolutionAgent.FIXED), "고정 검사 전용 연결 필요");
+        adapter = fixedTest == null ? ResolutionAgent.live(root) : fixedTest;
+    }
+
+    @Override public void close() { worker.shutdownNow(); }
+
+    record Actor(String key, String team, String author, String customer, String store) {
+        boolean isCustomer() { return customer != null; }
+        boolean isGuest() { return isCustomer() && customer.startsWith("guest:"); }
+        boolean isPersonalReviewer() { return key.startsWith("staff-"); }
+    }
+
+    Actor actor(String account) throws Exception {
+        var scope = VocInboxRunner.read(root.resolve("resolution-scope.json"));
+        VocIntake.require(NextAction.bool(scope, "synthetic"), "가상 계정 범위 확인 필요");
+        if (account.matches("guest:[0-9a-f]{32}"))
+            return new Actor(account,"고객 문의함","비로그인 가상 고객",account,null);
+        if (account.equals("crm-intake")) return new Actor(account,"Salesforce 문의함","가상 고객운영 담당자",null,null);
+        if (account.startsWith("staff-")) {
+            var member = CaseStaffAccess.load(root).get(account);
+            if (member != null) return new Actor(account, member.team(), member.displayName(), null, null);
+            var grant = StaffNotifications.Grant.load(root);
+            VocIntake.require(grant != null && grant.active() && grant.account().equals(account), "현재 개인 판단 권한이 필요합니다");
+            return new Actor(account, StaffNotifications.PAYMENT, "가상 결제 판단 담당자", null, null);
+        }
+        var team = TeamQuestions.ACCOUNTS.get(account);
+        if (team != null) return new Actor(team.reviewer(), team.team(), team.author(), null, null);
+        ResolutionAgent.Team additional = switch (account) {
+            case "store-operations" -> ResolutionAgent.Team.STORE_OPERATIONS;
+            case "quality" -> ResolutionAgent.Team.QUALITY;
+            case "catalog" -> ResolutionAgent.Team.CATALOG;
+            case "product" -> ResolutionAgent.Team.PRODUCT;
+            default -> null;
+        };
+        if (additional != null) return new Actor(account, additional.label, "가상 " + additional.label + " 담당자", null, null);
+        VocIntake.require(account.matches("(?:store|customer)-[a-z0-9-]{1,36}"), "가상 작업함 계정 필요");
+        if (account.startsWith("customer-")) {
+            VocIntake.require(VocIntake.array(scope, "customers").contains(new JsonPrimitive(account)), "가상 고객 범위 밖");
+            return new Actor(account, "고객 문의함", "가상 고객", account, null);
+        }
+        String store = VocIntake.string(VocIntake.object(scope.get("stores")), account);
+        return new Actor(account, store, "가상 매장 담당자", null, store);
+    }
+
+    private void active() {
+        VocIntake.require(Files.notExists(root.resolve("stop"), NOFOLLOW_LINKS), "가상 문의 처리가 중지되었습니다");
+    }
+
+    private void current(Actor actor) throws Exception {
+        if (actor.store() != null || actor.isCustomer() || actor.isPersonalReviewer())
+            VocIntake.require(actor.equals(actor(actor.key())), "가상 계정 권한이 변경되었습니다");
+    }
+
+    private boolean assignedReviewer(JsonObject row, Actor actor) throws Exception {
+        if (!actor.isPersonalReviewer() || !StaffNotifications.paymentReview(row) ||
+            row.has("owner_account") && !actor.key().equals(value(row, "owner_account"))) return false;
+        var grant = StaffNotifications.Grant.load(root);
+        return grant != null && grant.active() && grant.account().equals(actor.key()) && grant.caseId().equals(value(row, "id"));
+    }
+
+    boolean notificationDetail(Actor actor, String caseId) throws Exception {
+        current(actor);
+        var row = read(caseId);
+        var member = collaborationMember(row, actor);
+        return assignedReviewer(row, actor) || member != null && CaseStaffAccess.participant(row, member);
+    }
+
+    void notifyStaff(StaffNotifications.Grant grant, String loginOrigin, StaffNotifications.Transport transport) throws Exception {
+        if (!grant.active() || !grant.equals(StaffNotifications.Grant.load(root)) || Files.notExists(file(grant.caseId()), NOFOLLOW_LINKS)
+            || Files.exists(root.resolve("stop"), NOFOLLOW_LINKS)) return;
+        change(actor("crm-intake"), () -> {
+            var row = read(grant.caseId());
+            if (!StaffNotifications.paymentReview(row) ||
+                row.has("owner_account") && !grant.account().equals(value(row, "owner_account"))) return null;
+            var task = VocIntake.object(row.get("staff_task"));
+            String status = value(row, "status");
+            boolean pendingReadOnly = status.equals("WAITING_TEAM") && value(task, "state").equals("WAITING") &&
+                value(task, "permission").equals("READ_ONLY_REVIEW");
+            if (!pendingReadOnly && !pendingPaymentDecision(status, task)) return null;
+            StaffNotifications.sendOnce(root, grant, value(task, "id"), loginOrigin, transport,
+                () -> grant.active() && grant.equals(StaffNotifications.Grant.load(root)) &&
+                    Files.notExists(root.resolve("stop"), NOFOLLOW_LINKS));
+            return null;
+        });
+    }
+
+    static JsonObject json(String... strings) {
+        JsonObject result = new JsonObject();
+        for (int i = 0; i < strings.length; i += 2) result.addProperty(strings[i], strings[i + 1]);
+        return result;
+    }
+
+    private static String value(JsonObject row, String key) { return VocIntake.string(row, key); }
+
+    private Path file(String id) {
+        VocIntake.require(UUID.fromString(id).toString().equals(id), "문의 식별자 확인 필요");
+        return root.resolve("cases").resolve(id + ".json");
+    }
+
+    private JsonObject read(String id) throws Exception {
+        JsonObject row = VocInboxRunner.read(file(id));
+        VocIntake.require(id.equals(value(row, "id")), "문의 기록 식별자 불일치");
+        return row;
+    }
+
+    private void save(JsonObject row) throws Exception {
+        Path file = file(value(row, "id"));
+        VocInboxRunner.noLinks(file);
+        WorkLifecycle.persist(file, row);
+    }
+
+    @FunctionalInterface private interface Change { JsonObject run() throws Exception; }
+
+    private JsonObject change(Actor actor, Change work) throws Exception {
+        synchronized (ResolutionWorkflow.class) {
+            Path lock = root.resolve(".resolution.lock");
+            VocInboxRunner.noLinks(lock);
+            try (var channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
+                 var held = WorkLedger.acquire(channel)) {
+                VocIntake.require(held.isValid(), "가상 처리 기록 잠금 확인 필요");
+                current(actor);
+                active();
+                return work.run();
+            }
+        }
+    }
+
+    private static void event(JsonObject row, String kind, String text) {
+        row.getAsJsonArray("history").add(json("at", Instant.now().toString(), "kind", kind, "text", text));
+    }
+
+    private static void status(JsonObject row, String status, String reason) {
+        row.addProperty("status", status);
+        row.addProperty("headline", reason);
+        event(row, status, reason);
+    }
+
+    JsonObject submit(Actor actor, JsonObject payload) throws Exception {
+        VocIntake.fields(payload, payload.has("context_ref")?new String[]{"submission_id","body","context_ref"}:
+            new String[]{"submission_id","body"});
+        String submission = value(payload, "submission_id"), body = value(payload, "body").strip();
+        VocIntake.require(actor.isCustomer() && submission.equals(UUID.fromString(submission).toString())
+            && !body.isBlank() && body.length() <= 4000, "현재 가상 고객의 문의 원문이 필요합니다");
+        String id = UUID.nameUUIDFromBytes((actor.customer() + ":" + submission)
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        return change(actor, () -> {
+            JsonObject context=products.bind(actor,payload.has("context_ref")?value(payload,"context_ref"):"");
+            Path file = file(id);
+            VocInboxRunner.noLinks(file);
+            if (Files.exists(file, NOFOLLOW_LINKS)) {
+                JsonObject pending = read(id);
+                VocIntake.require(body.equals(value(pending, "body")) &&
+                    (!pending.has("origin_context")&&!payload.has("context_ref") || context.equals(pending.get("origin_context"))),
+                    "기존 수신 원문 또는 접수 화면 불일치");
+                if (value(pending, "status").equals("RECEIVED")) enqueue(pending, actor);
+                return project(pending, actor);
+            }
+            Files.createDirectories(file.getParent());
+            var row = json("id", id, "customer", actor.customer(), "body", body, "owner", "주문팀",
+                "received_at", Instant.now().toString());
+            row.add("origin_context",context);
+            row.add("history", new JsonArray());
+            status(row, "RECEIVED", "문의 원문을 접수했습니다.");
+            enqueue(row, actor);
+            return project(row, actor);
+        });
+    }
+
+    JsonObject salesforce(Actor actor, JsonObject payload, boolean importCase) throws Exception {
+        VocIntake.require(actor.key().equals("crm-intake"), "고객운영 문의함 권한 필요");
+        VocIntake.fields(payload, importCase ? new String[]{"id"} : new String[]{});
+        if (!importCase) {
+            var out = new JsonObject();
+            out.add("records", FashionCaseReader.query(null));
+            return out;
+        }
+        String sourceId = value(payload,"id");
+        var found = FashionCaseReader.query(sourceId);
+        VocIntake.require(found.size()==1,"승인된 패션 문의를 찾지 못했습니다");
+        return ingestSalesforce(actor,found.get(0).getAsJsonObject(),false);
+    }
+
+    static String crmIdentity(String sourceId) {
+        VocIntake.require(sourceId.matches("500[A-Za-z0-9]{15}"),"Case 식별자 오류");
+        return UUID.nameUUIDFromBytes(("voc:Case:"+sourceId).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    }
+
+    JsonObject ingestSalesforce(Actor actor, JsonObject original, boolean auto) throws Exception {
+        VocIntake.require(actor.key().equals("crm-intake"),"고객운영 문의함 권한 필요");
+        String sourceId=value(original,"Id");
+        String id = crmIdentity(sourceId);
+        return change(actor, () -> {
+            VocInboxRunner.noLinks(file(id));
+            if (Files.exists(file(id))) return project(read(id),actor);
+            Files.createDirectories(file(id).getParent());
+            var source=json("Id",sourceId,"CaseNumber",value(original,"CaseNumber"));
+            for (var field : List.of("ContactId","AccountId","Order_Number__c")) {
+                if (original.has(field) && !original.get(field).isJsonNull()) source.add(field,original.get(field));
+            }
+            String customer = "guest:"+id.replace("-","");
+            try {
+                String linked = sources.salesforceCustomer(source);
+                if (linked != null && linked.startsWith("customer-")) customer = actor(linked).customer();
+            } catch (java.io.IOException | IllegalArgumentException | IllegalStateException unavailable) {
+                // A missing or invalid independent link leaves the Case eligible only for public investigation.
+            }
+            String received = auto ? SalesforceAutoIntake.created(original).toString() : Instant.now().toString();
+            String body = original.has("Description") && !original.get("Description").isJsonNull()
+                ? original.get("Description").getAsString() : "";
+            var row=json("id",id,"customer",customer,"owner","주문팀",
+                "body",body,"received_at",received);
+            row.add("crm_source",source);
+            var origin=json("entry","SALESFORCE_CASE","case_number",value(original,"CaseNumber"));
+            if (original.has("Origin") && !original.get("Origin").isJsonNull()) origin.add("channel",original.get("Origin"));
+            for (String field:List.of("Product__c","Order_Number__c","ContactId","AccountId","AssetId"))
+                origin.addProperty(field+"_linked",original.has(field) && !original.get(field).isJsonNull());
+            origin.addProperty("customer_verified_at_intake", !customer.startsWith("guest:"));
+            row.add("origin_context",origin);
+            row.addProperty("crm_subject",value(original,"Subject"));
+            row.add("history",new JsonArray());
+            if(auto) {
+                row.addProperty("auto_intake",true);
+                event(row,"AUTO_RECEIVED","Salesforce 새 문의를 자동으로 접수했습니다.");
+            }
+            event(row,"CRM_READ","Salesforce 문의 원문과 연결 필드를 접수했습니다.");
+            if (body.isBlank() || body.length() > 16000) {
+                assignTeam(row, actor.team());
+                status(row,"HELD","본문이 비어 있거나 조사 입력 한도를 넘었습니다. Salesforce 원문을 확인해 주세요.");
+                save(row);
+                return project(row,actor);
+            }
+            status(row,"RECEIVED","문의 원문을 접수했습니다. 자동 조사 순서를 기다립니다.");
+            enqueue(row,actor);
+            return project(row,actor);
+        });
+    }
+
+    private void enqueue(JsonObject row, Actor actor) throws Exception {
+        if (row.has("auto_intake") && worker.getQueue().remainingCapacity() == 0 && !worker.isShutdown()) {
+            if (!value(row,"status").equals("RECEIVED"))
+                status(row,"RECEIVED","문의 원문을 접수했습니다. 자동 조사 순서를 기다립니다.");
+            save(row);
+            return;
+        }
+        int phase = row.has("model_phase") ? WorkLedger.integer(row, "model_phase") + 1 : 1;
+        VocIntake.require(phase <= 3, "문의별 조사 재개 한도");
+        row.addProperty("model_phase", phase);
+        row.addProperty("model_mode", adapter.mode());
+        row.addProperty("model_started_at", Instant.now().toString());
+        row.remove("blocked_decision");
+        if (row.has("customer_scope")) row.add("completion_check",ResolutionCompletion.compare(row,Map.of()));
+        if (!row.has("model_history")) row.add("model_history", new JsonArray());
+        status(row, "INVESTIGATING", "AI가 원문과 현재 조회 근거를 확인 중입니다.");
+        save(row);
+        String id = value(row, "id");
+        try {
+            worker.execute(() -> investigate(id, actor, phase));
+        } catch (RejectedExecutionException full) {
+            status(row, "HELD", "가상 조사 대기열을 사용할 수 없습니다. 담당자가 실행 상태를 확인해 주세요.");
+            save(row);
+        }
+    }
+
+    void dispatchSalesforceBacklog(Actor actor) throws Exception {
+        VocIntake.require(actor.key().equals("crm-intake"), "고객운영 문의함 권한 필요");
+        Path dir = root.resolve("cases");
+        VocInboxRunner.noLinks(dir);
+        if (!Files.isDirectory(dir, NOFOLLOW_LINKS)) return;
+        change(actor, () -> {
+            try (var paths = Files.list(dir)) {
+                for (Path path : paths.sorted().toList()) {
+                    if (worker.getQueue().remainingCapacity() == 0) break;
+                    String name = path.getFileName().toString();
+                    if (!name.matches("[0-9a-f-]{36}\\.json")) continue;
+                    var row = read(name.substring(0,36));
+                    if (row.has("auto_intake") && value(row,"status").equals("RECEIVED")) enqueue(row,actor);
+                }
+            }
+            return new JsonObject();
+        });
+    }
+
+    private void modelEvent(JsonObject row, int turn, String type, JsonObject detail) throws Exception {
+        var event = json("type", type, "at", Instant.now().toString(), "mode", adapter.mode());
+        event.add("phase", row.get("model_phase"));
+        event.addProperty("turn", turn);
+        event.add("data", detail);
+        row.getAsJsonArray("model_history").add(event);
+        save(row);
+    }
+
+    private void investigate(String id, Actor initiator, int phase) {
+        JsonObject row = null;
+        int turn = 0;
+        try {
+            row = read(id);
+            VocIntake.require(value(row, "status").equals("INVESTIGATING") && WorkLedger.integer(row, "model_phase") == phase,
+                "현재 조사의 연결을 확인하지 못했습니다");
+            var investigation = new ResolutionInvestigation(sources, row);
+            for (turn = 1; turn <= ResolutionAgent.MAX_TURNS; turn++) {
+                active();
+                current(initiator);
+                actor(value(row, "customer"));
+                JsonObject input = ResolutionAgent.input(row, investigation.context(), turn);
+                var sent = json("input_fingerprint", VocInboxRunner.digest(input));
+                sent.add("observation_ids", VocIntake.JSON.toJsonTree(investigation.context().asList().stream()
+                    .map(observation -> observation.getAsJsonObject().get("id").getAsString()).toList()));
+                modelEvent(row, turn, "MODEL_REQUEST", sent);
+                var raw = adapter.model().decide(input);
+                JsonElement proposedScope = raw.remove("scope");
+                if (!row.has("customer_scope")) {
+                    ResolutionCompletion.accept(row,proposedScope);
+                    row.add("completion_check",investigation.assess());
+                    modelEvent(row,turn,"CUSTOMER_SCOPE",json("state","RECORDED"));
+                }
+                var decision = ResolutionAgent.validate(raw);
+                active();
+                current(initiator);
+                if (decision.step().lookup() && investigation.tried(decision)) {
+                    var blocked = json("step",decision.step().name(),"reason","같은 조회의 관측이 이미 있습니다. 다른 조회, 질문 또는 인계를 판단하세요.");
+                    row.add("blocked_decision",blocked);
+                    modelEvent(row,turn,"LOOKUP_ALREADY_OBSERVED",blocked);
+                    continue;
+                }
+                var cited = investigation.references(decision);
+                ResolutionAgent.ground(decision, value(row, "body"), cited.stream()
+                    .map(o -> o.source() + " " + o.finding()).toList());
+                var selected = json("step", decision.step().name(), "argument", decision.argument());
+                selected.add("evidence", VocIntake.JSON.toJsonTree(decision.evidence()));
+                if (decision.details() != null) selected.add("details", decision.details());
+                modelEvent(row, turn, "MODEL_DECISION", selected);
+                var required = ResolutionAgent.requiredLookup(decision);
+                if (!decision.step().lookup() && row.has("crm_source") && !value(row,"customer").startsWith("guest:") &&
+                    row.getAsJsonArray("customer_scope").asList().stream().anyMatch(item ->
+                        value(item.getAsJsonObject(),"need").equals("PAYMENT_RECONCILIATION"))) {
+                    var compare = new ResolutionAgent.Decision(ResolutionAgent.Step.READ_PAYMENT_RECONCILIATION,"NONE",List.of());
+                    if (!investigation.tried(compare)) required = compare;
+                }
+                if (!decision.step().lookup() && ResolutionProduct.hasSelection(row)) {
+                    var pending=row.getAsJsonArray("customer_scope").asList().stream().map(JsonElement::getAsJsonObject)
+                        .map(item -> ResolutionProduct.Attribute.fromNeed(value(item,"need"))).filter(Objects::nonNull)
+                        .map(attr -> new ResolutionAgent.Decision(ResolutionAgent.Step.READ_PRODUCT_SPEC,attr.name(),List.of()))
+                        .filter(d -> !investigation.tried(d)).findFirst();
+                    if(pending.isPresent()) required=pending.get();
+                }
+                if (required == null && row.has("answer") && row.has("answer_lookup")) {
+                    var resume = row.getAsJsonObject("answer_lookup");
+                    var planned = new ResolutionAgent.Decision(ResolutionAgent.Step.valueOf(value(resume,"step")),
+                        value(resume,"argument"),List.of());
+                    if (!decision.step().lookup() && !investigation.tried(planned)) required = planned;
+                }
+                var lookup = decision.step().lookup() ? decision : required;
+                if (lookup != null && (decision.step().lookup() || !investigation.tried(lookup))) {
+                    if (!decision.step().lookup())
+                        modelEvent(row, turn, "REQUIRED_LOOKUP", json("step", lookup.step().name(), "argument", lookup.argument()));
+                    var observation = investigation.observe(lookup);
+                    var saved = observation.publicObservation();
+                    if (observation.verified()) saved.addProperty("source_fingerprint", observation.proof());
+                    row.add("completion_check",investigation.assess());
+                    row.remove("blocked_decision");
+                    modelEvent(row, turn, "TOOL_OBSERVATION", saved);
+                    if (observation.step() == ResolutionAgent.Step.READ_PAYMENT_RECONCILIATION && observation.verified() &&
+                        NextAction.bool(observation.binding(), "requires_payment_review")) {
+                        final var currentRow = row;
+                        final int finalTurn = turn;
+                        change(initiator, () -> {
+                            investigation.revalidate(observation);
+                            requestPaymentApproval(currentRow,observation);
+                            modelEvent(currentRow,finalTurn,"APPLIED",json("status",value(currentRow,"status")));
+                            return currentRow;
+                        });
+                        return;
+                    }
+                    continue;
+                }
+
+                // A model's proposed final status cannot substitute for the customer's verified outcome.
+                var completionSources = cited;
+                if (decision.step() == ResolutionAgent.Step.DRAFT && cited.stream().anyMatch(o -> o.options().contains("DRAFT:NONE"))) {
+                    var basis=investigation.basis(decision,cited);
+                    completionSources = basis.step()==ResolutionAgent.Step.READ_PRODUCT_SPEC?
+                        cited.stream().filter(o -> o.step()==ResolutionAgent.Step.READ_PRODUCT_SPEC).toList():List.of(basis);
+                }
+                row.add("completion_check",investigation.assess(completionSources));
+                if (decision.step() == ResolutionAgent.Step.DRAFT && !ResolutionCompletion.complete(row) ||
+                    decision.step() == ResolutionAgent.Step.REQUEST_STORE && !ResolutionCompletion.onlyStorePending(row)) {
+                    var blocked = json("step",decision.step().name(),"reason","원문 확인 항목 중 미확인 근거가 있습니다. 현재 도구·가능한 질문·인계를 다시 선택하세요.");
+                    blocked.add("unconfirmed",row.get("completion_check").deepCopy());
+                    row.add("blocked_decision",blocked);
+                    modelEvent(row,turn,"COMPLETION_BLOCKED",blocked);
+                    continue;
+                }
+                investigation.select(decision, cited);
+                row.remove("blocked_decision");
+                if (decision.step() == ResolutionAgent.Step.ASK || decision.step() == ResolutionAgent.Step.HANDOFF)
+                    row.add("completion_check",investigation.assess());
+                final var currentRow = row;
+                final int finalTurn = turn;
+                change(initiator, () -> {
+                    actor(value(currentRow, "customer"));
+                    applyDecision(currentRow, investigation, decision, cited);
+                    modelEvent(currentRow, finalTurn, "APPLIED", json("status", value(currentRow, "status")));
+                    return currentRow;
+                });
+                return;
+            }
+            throw new IllegalArgumentException("도구 결정 한도에 도달했습니다");
+        } catch (Exception failure) {
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (row == null) return;
+            try {
+                String state = value(row, "status");
+                if (state.equals("INVESTIGATING"))
+                    status(row, "HELD", "AI 결정 또는 원본 연결을 검증하지 못했습니다. 처리 기록을 확인해 주세요.");
+                modelEvent(row, turn, "NOT_CONFIRMED", json("error_type", failure.getClass().getSimpleName(),
+                    "status", value(row, "status")));
+            } catch (Exception persistenceFailure) {
+                System.err.println("가상 VOC의 조사 중단 기록을 저장하지 못했습니다.");
+            }
+        }
+    }
+
+    private void applyDecision(JsonObject row, ResolutionInvestigation investigation, ResolutionAgent.Decision decision,
+                               List<ResolutionInvestigation.Lookup> cited) throws Exception {
+        if (decision.step() == ResolutionAgent.Step.HANDOFF) {
+            handoff(row, decision, cited);
+            return;
+        }
+        if (decision.step() == ResolutionAgent.Step.ASK) {
+            VocIntake.require(!row.has("answer"), "이 문의에는 이미 답변을 받았습니다");
+            var context=ResolutionProduct.origin(row);
+            VocIntake.require(!((context.has("product") && decision.argument().equals("item")) ||
+                ((context.has("order_id") || (row.has("crm_source") && row.getAsJsonObject("crm_source").has("Order_Number__c"))
+                    || value(row,"customer").startsWith("guest:") || ResolutionProduct.hasSelection(row))
+                    && decision.argument().equals("order_reference"))),"접수 화면에 있는 정보 또는 구매 전 주문번호를 다시 묻지 않습니다");
+            row.addProperty("question_field", decision.argument());
+            cited.stream().filter(o -> o.options().contains("ASK:" + decision.argument())).findFirst().ifPresent(o ->
+                row.add("answer_lookup",json("step",o.step().name(),"argument",o.argument())));
+            row.addProperty("question", "‘" + value(decision.details(), "target") + "’ 문의를 확인하려고 합니다. "
+                + ResolutionAgent.QUESTIONS.get(decision.argument()));
+            status(row, "WAITING_CUSTOMER", "본인 문의를 구분할 정보 한 가지가 필요합니다.");
+            return;
+        }
+        var basis = investigation.basis(decision, cited);
+        // A later model turn is not permission to act on stale source data.
+        for (var source : cited) investigation.revalidate(source);
+        switch (basis.step()) {
+            case READ_PRODUCT_SPEC -> {
+                VocIntake.require(ResolutionCompletion.complete(row),"공식 상품 사양이 모두 확인되어야 답을 표시할 수 있습니다");
+                JsonArray answers=new JsonArray();
+                for (var fact:cited) if(fact.step()==ResolutionAgent.Step.READ_PRODUCT_SPEC && fact.verified())
+                    answers.add(ResolutionProduct.answer(row,ResolutionProduct.Attribute.valueOf(fact.argument()),fact.binding()));
+                row.add("product_answers",answers);
+                assignTeam(row, ResolutionAgent.Team.PRODUCT.label);
+                if(row.has("staff_task")) row.getAsJsonObject("staff_task").addProperty("state","REVIEWED");
+                status(row,"PRODUCT_ANSWERED","공식 사양을 확인해 같은 문의 화면에 답변을 표시했습니다.");
+            }
+            case READ_PICKUP -> {
+                bindPolicy(row, "PICKUP", basis.binding().getAsJsonObject("policy"));
+                applyOrderDecision(row, decision.step(), basis.binding().getAsJsonObject("policy"),
+                    basis.binding().getAsJsonObject("order"), basis.binding().getAsJsonObject("pickup"));
+            }
+            case READ_SHIPMENT -> {
+                bindPolicy(row, "SHIPPING", basis.binding().getAsJsonObject("policy"));
+                applyOrderDecision(row, decision.step(), basis.binding().getAsJsonObject("policy"),
+                    basis.binding().getAsJsonObject("order"), basis.binding().getAsJsonObject("shipment"));
+            }
+            case READ_REFUND -> {
+                var invoice = basis.binding().getAsJsonObject("invoice");
+                var payment = basis.binding().getAsJsonObject("payment");
+                bindPolicy(row, "REFUND_READ", basis.binding().getAsJsonObject("policy"));
+                assignTeam(row, "결제팀");
+                row.addProperty("order_id", value(invoice, "order_id"));
+                row.addProperty("facts_basis", ReviewLedger.hash(invoice.toString() + "\n" + payment));
+                event(row, "REFUND_READ", "반품 정산 원본과 별도 결제 환불 원본이 일치합니다. " + basis.finding());
+                ready(row, "안녕하세요. 문의하신 반품 금액을 확인했습니다. " + basis.finding());
+            }
+            case READ_POLICY -> {
+                bindPolicy(row, basis.argument(), basis.binding());
+                if (basis.argument().equals("PAYMENT_GUIDANCE")) assignTeam(row, "결제팀");
+                event(row, "POLICY_READ", basis.finding());
+                ready(row, value(basis.binding(), "guidance"));
+            }
+            case READ_PAYMENT_RECONCILIATION -> {
+                assignTeam(row, "결제팀");
+                row.addProperty("facts_basis",basis.proof());
+                event(row,"PAYMENT_RECONCILED",basis.finding());
+                ready(row,"안녕하세요. 확인한 주문 금액과 해당 주문에 연결된 결제사 매입 금액이 일치합니다. " + basis.finding());
+            }
+            case SEARCH_OWN_CHECKOUT -> {
+                row.addProperty("kind", "CHECKOUT");
+                assignTeam(row, "결제팀");
+                row.addProperty("facts_basis", basis.proof());
+                event(row, "CHECKOUT_READ", basis.finding());
+                var gateway = basis.binding().getAsJsonObject("gateway");
+                String authorization = gateway.has("authorization") ? switch (value(gateway,"authorization")) {
+                    case "AUTHORIZED" -> "이 시도에 대해 결제사의 승인 기록을 확인했습니다. ";
+                    case "NOT_AUTHORIZED" -> "결제사 기록에서 이 시도의 승인이 이루어지지 않은 것을 확인했습니다. ";
+                    case "DECLINED" -> "결제사 기록에서 이 시도의 승인이 거절된 것을 확인했습니다. ";
+                    default -> "";
+                } : "";
+                ready(row, "안녕하세요. 확인한 결제 시도에서는 카드 본인 인증이 제한 시간 안에 끝나지 않았고, "
+                    + "결제사 기록에서 이 시도의 결제 매입은 확인되지 않았습니다. 주문 원본에서도 이 시도에 연결된 주문을 찾지 못했습니다. "
+                    + authorization + "다른 시도나 카드사에 남은 별도의 승인 표시는 추가 확인이 필요합니다.");
+            }
+            default -> throw new IllegalArgumentException("현재 관측으로 이 행동을 실행할 수 없습니다");
+        }
+        if (row.has("staff_task")) row.getAsJsonObject("staff_task").addProperty("state", "REVIEWED");
+    }
+
+    private static void bindPolicy(JsonObject row, String kind, JsonObject policy) {
+        row.addProperty("kind", kind);
+        row.addProperty("policy_version", value(policy, "version"));
+        row.addProperty("policy_basis", VocInboxRunner.digest(policy));
+    }
+
+    private static void ready(JsonObject row, String text) {
+        VocIntake.require(ResolutionCompletion.complete(row),"미확인 항목이 남아 있어 초안을 준비할 수 없습니다");
+        row.addProperty("draft", text);
+        status(row, "READY", "고객이 확인할 모든 항목의 근거를 확인해 안내 초안을 준비했습니다.");
+    }
+
+    private static void requestPaymentApproval(JsonObject row, ResolutionInvestigation.Lookup observation) {
+        assignTeam(row, ResolutionAgent.Team.PAYMENT.label);
+        var previous = row.has("staff_task") ? row.getAsJsonObject("staff_task") : new JsonObject();
+        if (new JsonPrimitive(observation.proof()).equals(previous.get("evidence_fingerprint")) &&
+            new JsonPrimitive("APPROVED").equals(previous.get("state"))) {
+            status(row,"HELD","원본을 다시 조회했으며 결제 확인이 필요합니다. 결제 조치는 보류 상태입니다.");
+            return;
+        }
+        var task = json("id", UUID.randomUUID().toString(), "kind","PAYMENT_APPROVAL",
+            "target", ResolutionAgent.Team.PAYMENT.label, "assignee", TeamQuestions.ACCOUNTS.get("payment").reviewer(),
+            "state","PENDING_APPROVAL","permission","PAYMENT_REVIEW",
+            "body", observation.finding() + " 결제팀 권한자가 같은 주문의 매입 기록을 확인하고 재조사 여부를 판단해 주세요.",
+            "evidence_fingerprint",observation.proof());
+        task.add("evidence",VocIntake.JSON.toJsonTree(List.of(observation.id())));
+        row.add("staff_task",task);
+        status(row,"WAITING_APPROVAL","동일 주문의 매입 기록에 대해 결제팀 판단을 기다립니다.");
+    }
+
+    private static void handoff(JsonObject row, ResolutionAgent.Decision decision, List<ResolutionInvestigation.Lookup> cited) {
+        var team = ResolutionAgent.Team.valueOf(decision.argument());
+        var review = decision.details();
+        var work = new StringJoiner("\n");
+        work.add("확인 대상 · " + value(review, "target"));
+        work.add("확인 항목 · " + value(review, "check"));
+        work.add("확인 이유 · " + value(review, "reason"));
+        work.add("고객 원문 · “" + value(review, "quote") + "”");
+        work.add("아직 확인하지 못한 자료 · " + value(review, "missing_source"));
+        if (row.has("answer")) {
+            var answer = row.getAsJsonObject("answer");
+            work.add("고객 추가 답변 · " + ResolutionAgent.withoutCardLikeData(value(answer, "value")));
+        }
+        if (cited.isEmpty()) work.add("조회로 확인한 시스템 원본은 없습니다.");
+        else for (var source : cited) work.add(source.id() + " · " + source.source() + " [" + source.status() + "] " + source.finding());
+        assignTeam(row, team.label);
+        var task = json("id", UUID.randomUUID().toString(), "target", team.label, "body", work.toString(),
+            "state", row.has("staff_report") ? "FOLLOWUP_REQUIRED" : "WAITING", "permission", "READ_ONLY_REVIEW");
+        task.add("review", review);
+        task.add("evidence", VocIntake.JSON.toJsonTree(decision.evidence()));
+        if (team==ResolutionAgent.Team.PRODUCT) {
+            var attributes=cited.stream().filter(o->o.step()==ResolutionAgent.Step.READ_PRODUCT_SPEC&&!o.verified())
+                .map(ResolutionInvestigation.Lookup::argument).distinct().toList();
+            if(!attributes.isEmpty()) {
+                task.add("product_attributes",VocIntake.JSON.toJsonTree(attributes));
+                task.addProperty("state","WAITING");
+            }
+        }
+        row.add("staff_task", task);
+        status(row, "WAITING_TEAM", team==ResolutionAgent.Team.PRODUCT?
+            "상품팀이 선택 옵션의 사양과 기준을 확인 중입니다. 고객이 추가로 제출할 정보는 없습니다.":
+            team.label + "에서 원본과 남은 조치를 확인해야 합니다.");
+    }
+
+    JsonObject productReport(Actor actor,JsonObject payload) throws Exception {
+        VocIntake.fields(payload,"case_identity","task_id","attribute","reference","fingerprint");
+        VocIntake.require(!actor.isCustomer()&&actor.team().equals(ResolutionAgent.Team.PRODUCT.label),"상품팀 원본 확인 권한이 필요합니다");
+        return change(actor,()->{
+            JsonObject row=read(value(payload,"case_identity"));
+            requireVisible(row,actor);
+            var task=VocIntake.object(row.get("staff_task"));
+            VocIntake.require(value(task,"id").equals(value(payload,"task_id")),"현재 상품팀 업무가 필요합니다");
+            var attribute=ResolutionProduct.Attribute.valueOf(value(payload,"attribute"));
+            if (row.has("product_reports")&&row.getAsJsonObject("product_reports").has(attribute.name())) {
+                var previous=row.getAsJsonObject("product_reports").getAsJsonObject(attribute.name());
+                VocIntake.require(value(previous,"task").equals(value(task,"id")) &&
+                    value(previous,"fingerprint").equals(value(payload,"fingerprint")) &&
+                    value(previous,"reference").equals(value(payload,"reference")),"이미 접수한 상품 확인과 다릅니다");
+                return project(row,actor);
+            }
+            VocIntake.require(value(row,"status").equals("WAITING_TEAM")&&value(task,"state").equals("WAITING")&&
+                task.has("product_attributes")&&task.getAsJsonArray("product_attributes").contains(new JsonPrimitive(attribute.name())),
+                "이 업무가 기다리는 상품 사양을 확인해야 합니다");
+            var spec=products.independent(row,attribute);
+            VocIntake.require(spec!=null&&value(spec,"reference").equals(value(payload,"reference"))&&
+                VocInboxRunner.digest(spec).equals(value(payload,"fingerprint")),"배정된 옵션의 최신 독립 원본이 필요합니다");
+            if(!row.has("product_reports")) row.add("product_reports",new JsonObject());
+            row.getAsJsonObject("product_reports").add(attribute.name(),json("attribute",attribute.name(),"task",value(task,"id"),
+                "reference",value(spec,"reference"),"version",value(spec,"version"),"fingerprint",VocInboxRunner.digest(spec)));
+            task.addProperty("state","REPORTED");
+            event(row,"PRODUCT_REPORT","상품팀이 "+attribute.label+"의 독립 원본 "+value(spec,"reference")+" · "+value(spec,"version")+"을 확인했습니다.");
+            enqueue(row,actor);
+            return project(row,actor);
+        });
+    }
+
+    JsonObject teamReport(Actor actor, JsonObject payload) throws Exception {
+        if (payload.has("decision")) return paymentDecision(actor,payload);
+        VocIntake.fields(payload, "case_identity", "task_id", "report");
+        String report = value(payload, "report").strip();
+        VocIntake.require(!actor.isCustomer() && actor.store() == null && report.length() <= 600,
+            "담당 팀의 원본 확인 보고가 필요합니다");
+        return change(actor, () -> {
+            var row = read(value(payload, "case_identity"));
+            requireVisible(row, actor);
+            var task = VocIntake.object(row.get("staff_task"));
+            VocIntake.require(!StaffNotifications.paymentReview(row) || assignedReviewer(row, actor),
+                "이 문의에 배정된 개인 판단 권한이 필요합니다");
+            VocIntake.require(!task.has("product_attributes") && !task.has("kind") &&
+                actor.team().equals(value(task,"target")) && actor.team().equals(value(row,"owner")) &&
+                value(task, "id").equals(value(payload,"task_id")), "배정된 팀의 현재 인계 업무가 필요합니다");
+            if (row.has("staff_report")) {
+                VocIntake.require(value(row.getAsJsonObject("staff_report"), "report").equals(report)
+                    && value(row.getAsJsonObject("staff_report"), "task_id").equals(value(task, "id")), "이미 다른 보고를 받았습니다");
+                return project(row, actor);
+            }
+            VocIntake.require(value(row, "status").equals("WAITING_TEAM") && value(task, "state").equals("WAITING"), "보고 대기 상태가 아닙니다");
+            VocIntake.require(!actor.isPersonalReviewer() || value(task,"permission").equals("READ_ONLY_REVIEW"), "현재 조회·판단 업무 권한이 필요합니다");
+            task.addProperty("state", "REPORTED");
+            var recorded = json("task_id", value(task,"id"), "team", actor.team(), "report", report);
+            if (actor.isPersonalReviewer()) recorded.addProperty("reviewer", actor.key());
+            row.add("staff_report", recorded);
+            event(row, "TEAM_REPORT", actor.team() + "의 보고를 받았습니다. 원본에서 다시 확인합니다.");
+            enqueue(row, actor);
+            return project(row, actor);
+        });
+    }
+
+    private JsonObject paymentDecision(Actor actor, JsonObject payload) throws Exception {
+        VocIntake.fields(payload,"case_identity","task_id","evidence_fingerprint","decision");
+        String decision = value(payload,"decision");
+        VocIntake.require(Set.of("KEEP_ON_HOLD","REINVESTIGATE").contains(decision),
+            "결제팀 지정 담당자의 확인 결정이 필요합니다");
+        return change(actor, () -> {
+            var row = read(value(payload,"case_identity"));
+            requireVisible(row,actor);
+            var task = VocIntake.object(row.get("staff_task"));
+            String fingerprint = value(payload,"evidence_fingerprint");
+            VocIntake.require(value(task,"kind").equals("PAYMENT_APPROVAL") && value(task,"id").equals(value(payload,"task_id")) &&
+                paymentReviewer(row, task, actor) && value(task,"evidence_fingerprint").equals(fingerprint),
+                "같은 문의의 현재 결제팀 판단 요청과 조회 근거가 필요합니다");
+            if (task.has("decision")) {
+                VocIntake.require(decision.equals(value(task,"decision")),"이미 다른 결정을 받았습니다");
+                return project(row,actor);
+            }
+            VocIntake.require(pendingPaymentDecision(value(row, "status"), task),
+                "결제팀 판단 대기 상태가 아닙니다");
+            var current = new ResolutionInvestigation(sources,row).observe(
+                new ResolutionAgent.Decision(ResolutionAgent.Step.READ_PAYMENT_RECONCILIATION,"NONE",List.of()));
+            VocIntake.require(current.verified() && NextAction.bool(current.binding(), "requires_payment_review") &&
+                fingerprint.equals(current.proof()), "조회한 원본이 변경되었습니다. 현재 근거를 확인해 주세요");
+            task.addProperty("decision",decision);
+            task.addProperty("decided_at",Instant.now().toString());
+            if (decision.equals("REINVESTIGATE")) {
+                task.addProperty("state","APPROVED");
+                event(row,"PAYMENT_REVIEW","결제팀의 재조사 결정을 현재 원본에서 확인했습니다.");
+                enqueue(row,actor);
+            } else {
+                task.addProperty("state","HELD");
+                status(row,"HELD","결제팀이 현재 매입 기록을 확인하고 조치 보류를 결정했습니다.");
+                save(row);
+            }
+            return project(row,actor);
+        });
+    }
+
+    private static boolean pendingPaymentDecision(String status, JsonObject task) {
+        return status.equals("WAITING_APPROVAL") && value(task, "kind").equals("PAYMENT_APPROVAL") &&
+            value(task, "state").equals("PENDING_APPROVAL") && value(task, "permission").equals("PAYMENT_REVIEW");
+    }
+
+    private boolean paymentReviewer(JsonObject row, JsonObject task, Actor actor) throws Exception {
+        if (StaffNotifications.paymentReview(row)) {
+            var member = collaborationMember(row, actor);
+            if (row.has("owner_account"))
+                return member != null && member.permissions().contains("PAYMENT_REVIEW") &&
+                    actor.key().equals(value(row, "owner_account"));
+            return (member == null || member.permissions().contains("PAYMENT_REVIEW")) && assignedReviewer(row, actor);
+        }
+        var account = TeamQuestions.ACCOUNTS.get("payment");
+        return account.reviewer().equals(actor.key()) && account.team().equals(actor.team()) &&
+            value(task, "assignee").equals(actor.key());
+    }
+
+    static String refundExplanation(JsonObject refund, JsonObject payment) {
+        long price = WorkLedger.integer(refund, "price"), coupon = WorkLedger.integer(refund, "coupon"),
+            expected = WorkLedger.integer(refund, "preview_amount"), fee = WorkLedger.integer(refund, "return_fee");
+        if (payment == null || !value(refund, "order_id").equals(value(payment, "order_id")) ||
+            !value(payment, "status").equals("REFUNDED") || price < 0 || coupon < 0 || fee < 0 || fee > expected ||
+            price - coupon != expected || expected - fee != WorkLedger.integer(payment, "amount")) return null;
+        return "상품 판매가 " + won(price) + "에서 상품에 배분된 쿠폰 할인 " + won(coupon)
+            + "을 반영한 예상액은 " + won(expected) + "입니다. 반품비 " + won(fee)
+            + "가 한 번 차감돼 결제 원본에서 " + won(expected - fee) + "이 환불된 것을 확인했습니다.";
+    }
+
+    private static String won(long number) { return String.format(Locale.KOREA, "%,d원", number); }
+
+    private ResolutionSources.Search search(JsonObject row) throws Exception {
+        return ResolutionInvestigation.orderSearch(sources,row);
+    }
+
+    private void applyOrderDecision(JsonObject row, ResolutionAgent.Step selected, JsonObject policy,
+                                    JsonObject order, JsonObject source) throws Exception {
+        String id = value(order, "id");
+        row.addProperty("order_id", id);
+        if (selected == ResolutionAgent.Step.REQUEST_STORE) {
+            var pickup = source;
+            if (pickup == null || !value(order, "payment").equals("APPROVED") ||
+                !value(order, "store").equals(value(pickup, "store")) || !value(order, "item").equals(value(pickup, "item")) ||
+                !value(order, "size").equals(value(pickup, "size"))) {
+                status(row, "HELD", "결제 승인과 해당 주문의 매장 원본을 함께 확인할 수 없습니다.");
+                return;
+            }
+            int stock = WorkLedger.integer(pickup, "available_stock");
+            boolean reserved = NextAction.bool(pickup, "reserved");
+            Instant earliest = Instant.parse(value(pickup, "earliest_at"));
+            event(row, "PICKUP_READ", "주문 원본 결제 승인, 매장 재고 원본 " + stock + "개, 해당 주문 확보 "
+                + (reserved ? "확인" : "미확인") + ", 전산상 가능 시각 " + displayTime(earliest) + ".");
+            if (stock < 0 || !reserved && stock == 0) {
+                status(row, "HELD", "해당 주문을 확보하지 못했고 가용 재고도 확인되지 않아 수령을 안내할 수 없습니다.");
+                return;
+            }
+            String receipt = value(pickup, "store_receipt"), dispatch = value(pickup, "platform_dispatch");
+            boolean visible = NextAction.bool(pickup, "pickup_visible");
+            event(row, "PICKUP_READ", "매장 접수증 " + receipt + ", 본사 전송 기록 " + (dispatch.equals("TIMEOUT") ? "시간 초과" : dispatch)
+                + ", 픽업 목록 표시 " + (visible ? "확인" : "미확인") + ". 이 처리 유형에는 주문 재전송 조치가 없습니다.");
+            row.addProperty("store", value(pickup, "store"));
+            row.addProperty("pickup_basis", VocInboxRunner.digest(pickup));
+            row.addProperty("draft", "안녕하세요. 문의하신 주문의 결제 승인을 확인했습니다. "
+                + value(pickup, "store") + "에서 실제 준비를 확인한 뒤 최종 수령 시각을 안내드리겠습니다.");
+            row.add("task", json("id", UUID.randomUUID().toString(), "target", value(pickup, "store"),
+                "body", "문의 원문과 매장 조회 근거를 확인해 주세요. 해당 주문을 실제로 확보했으면 최종 픽업 시각을 입력해 가상 고객에게 안내해 주세요."));
+            status(row, "WAITING_STORE", "매장에서 실제 확보 여부와 최종 픽업 시각을 확인해야 합니다.");
+            return;
+        }
+
+        assignTeam(row, "배송팀");
+        JsonObject shipment = source;
+        if (shipment == null) {
+            status(row, "HELD", "배송사 원본에서 운송장과 배송 상태를 확인하지 못했습니다.");
+            return;
+        }
+        row.addProperty("facts_basis", VocInboxRunner.digest(shipment));
+        String tracking = value(shipment, "tracking"), state = value(shipment, "status");
+        event(row, "SHIPMENT_READ", "배송사 원본 확인 · 운송장 " + tracking + " · " + state + ".");
+        if (selected == ResolutionAgent.Step.DRAFT && state.equals("IN_TRANSIT")) {
+            ready(row, "안녕하세요. 배송사 원본에서 문의하신 주문이 이동 중인 것을 확인했습니다.");
+        } else if (selected == ResolutionAgent.Step.REQUEST_CARRIER_TRACE && state.equals("OVERDUE")
+            && NextAction.bool(policy, "allow_trace")) {
+            row.add("operation", json("kind", "CARRIER_TRACE", "order_id", id, "tracking", tracking));
+            status(row, "RESULT_UNKNOWN", "배송 조회 요청의 접수 결과를 확인 중입니다.");
+            save(row);
+            completeOperation(row, true);
+        } else {
+            status(row, "HELD", "확인한 배송 상태에 적용할 자동 조치가 없습니다.");
+        }
+    }
+
+    static String displayTime(Instant at) {
+        return java.time.format.DateTimeFormatter.ofPattern("M월 d일 HH:mm").withZone(ResolutionSources.SEOUL).format(at);
+    }
+
+    JsonObject answer(Actor actor, JsonObject payload) throws Exception {
+        VocIntake.fields(payload, "case_identity", "answer");
+        String answer = value(payload, "answer").strip();
+        VocIntake.require(actor.isCustomer() && !answer.isBlank() && answer.length() <= 100, "질문에 대한 가상 고객 답변이 필요합니다");
+        return change(actor, () -> {
+            var row = read(value(payload, "case_identity"));
+            requireVisible(row, actor);
+            if (row.has("answer")) {
+                VocIntake.require(answer.equals(value(row.getAsJsonObject("answer"), "value")), "이 문의는 이미 다른 답변을 받았습니다");
+                if (value(row, "status").equals("RECEIVED")) enqueue(row, actor);
+                return project(row, actor);
+            }
+            VocIntake.require(value(row, "status").equals("WAITING_CUSTOMER"), "현재 고객 답변 대기 상태가 아닙니다");
+            String field = value(row, "question_field");
+            if (row.has("crm_source")) {
+                VocIntake.require(!answer.codePoints().anyMatch(Character::isISOControl)
+                    && (!field.equals("order_reference") || answer.matches("[A-Za-z0-9-]{3,64}"))
+                    && (!field.equals("attempt_period") || answer.matches("\\d{2}-\\d{2} \\d{2}:\\d{2}"))
+                    && ResolutionAgent.withoutCardLikeData(answer).equals(answer), "문의에서 요청한 비민감 확인 단서 한 가지가 필요합니다");
+            }
+            row.add("answer", json("field", field, "value", answer));
+            event(row, "CUSTOMER_REPLY", "요청한 한 가지 단서에 대한 답변을 받았습니다.");
+            enqueue(row, actor);
+            return project(row, actor);
+        });
+    }
+
+    JsonObject finish(Actor actor, JsonObject payload) throws Exception {
+        VocIntake.require(!actor.isPersonalReviewer(), "개인 판단 권한은 고객 안내를 포함하지 않습니다");
+        VocIntake.fields(payload, "case_identity", "task_id", "basis", "pickup_at", "draft_version");
+        return change(actor, () -> {
+            var row = read(value(payload, "case_identity"));
+            requireVisible(row, actor);
+            VocIntake.require(!row.has("crm_subject"), "Salesforce 문의의 고객 안내는 기존 문의 창구에서 진행합니다");
+            String task = value(payload, "task_id");
+            boolean store = actor.store() != null;
+            VocIntake.require(!actor.isCustomer() && (store ? actor.store().equals(value(row, "store")) &&
+                task.equals(value(row.getAsJsonObject("task"), "id")) : actor.team().equals(value(row, "owner")) &&
+                task.equals(value(row, "id"))), "대상 업무 담당자만 고객 안내를 진행할 수 있습니다");
+            String submittedBasis = value(payload, "basis");
+            JsonElement at = payload.get("pickup_at");
+            if (row.has("operation") && value(row.getAsJsonObject("operation"), "kind").equals("CUSTOMER_GUIDANCE")) {
+                var op = row.getAsJsonObject("operation");
+                VocIntake.require(actor.key().equals(value(op, "actor")) && at.equals(op.get("pickup_at")) &&
+                    submittedBasis.equals(value(op, "basis")) && op.get("draft_version").equals(payload.get("draft_version")), "이미 다른 안내를 기록한 문의입니다");
+                if (!value(row, "status").equals("GUIDANCE_SENT")) {
+                    completeOperation(row, false);
+                    save(row);
+                }
+                return project(row, actor);
+            }
+            VocIntake.require(value(row, "status").equals(store ? "WAITING_STORE" : "READY")
+                && submittedBasis.equals(basis(row)) && (store ? ResolutionCompletion.onlyStorePending(row) :
+                    ResolutionCompletion.complete(row)), "근거, 완료 조건 또는 초안 버전이 변경되었습니다");
+            requireCurrentSources(row);
+            JsonObject draft = draftProjection(row, false);
+            VocIntake.require(draft.get("version").equals(payload.get("draft_version")), "현재 초안 버전을 다시 확인해 주세요");
+            String text = value(draft, "text");
+            if (store) {
+                Instant finalTime = Instant.parse(VocIntake.text(at));
+                var current = sources.pickup(value(row, "order_id"));
+                VocIntake.require(current != null && value(row, "pickup_basis").equals(VocInboxRunner.digest(current)),
+                    "매장 원본이 변경되었습니다. 최신 근거 확인이 필요합니다");
+                var matches = ResolutionInvestigation.matchingOrders(sources, row, search(row));
+                VocIntake.require(matches.size() == 1 && value(row, "order_id").equals(value(matches.getFirst(), "id"))
+                    && value(matches.getFirst(), "payment").equals("APPROVED"), "현재 주문 또는 결제 승인을 확인하지 못했습니다");
+                VocIntake.require(!finalTime.isBefore(Instant.parse(value(current, "earliest_at"))) &&
+                    !finalTime.isBefore(Instant.now()) && finalTime.atZone(ResolutionSources.SEOUL).toLocalDate()
+                        .equals(Instant.parse(value(row, "received_at")).atZone(ResolutionSources.SEOUL).toLocalDate()),
+                    "문의 당일의 전산 가능 시각 이후로 최종 픽업 시각을 입력해 주세요");
+                ResolutionCompletion.confirmStore(row.getAsJsonArray("completion_check"));
+                VocIntake.require(ResolutionCompletion.complete(row),"아직 확인하지 못한 문의 항목이 있습니다");
+                event(row, "STORE_REPLY", actor.author() + "가 해당 주문 확보 및 최종 수령 시각 " + displayTime(finalTime) + "을 보고했습니다.");
+                text = "안녕하세요. " + actor.store() + "에서 문의하신 주문을 확보했다고 확인했습니다. "
+                    + displayTime(finalTime) + "부터 수령하실 수 있습니다.";
+            } else {
+                VocIntake.require(at.isJsonNull(), "픽업 시각은 매장 작업에만 입력합니다");
+                if (row.has("operation") && row.getAsJsonObject("operation").has("verified_receipt"))
+                    row.add("carrier_receipt",row.getAsJsonObject("operation").get("verified_receipt"));
+            }
+            row.add("operation", json("kind", "CUSTOMER_GUIDANCE", "actor", actor.key(), "basis", submittedBasis,
+                "text", text));
+            row.getAsJsonObject("operation").add("pickup_at", at);
+            row.getAsJsonObject("operation").add("draft_version", payload.get("draft_version"));
+            status(row, "RESULT_UNKNOWN", "가상 고객함의 안내 수신 여부를 확인 중입니다.");
+            save(row);
+            completeOperation(row, true);
+            save(row);
+            return project(row, actor);
+        });
+    }
+
+    private void requireCurrentSources(JsonObject row) throws Exception {
+        String kind = value(row, "kind");
+        if (kind.equals("CHECKOUT")) {
+            var decision = new ResolutionAgent.Decision(ResolutionAgent.Step.SEARCH_OWN_CHECKOUT, "NONE", List.of());
+            var latest = new ResolutionInvestigation(sources, row).observe(decision);
+            VocIntake.require(latest.verified() && latest.proof().equals(value(row, "facts_basis")),
+                "결제사 원본이 변경되었습니다. 최신 근거 확인이 필요합니다");
+            return;
+        }
+        var policy = sources.policy(kind);
+        VocIntake.require(policy != null && VocInboxRunner.digest(policy).equals(value(row, "policy_basis")),
+            "업무 기준이 변경되었습니다. 최신 근거 확인이 필요합니다");
+        if (kind.equals("SHIPPING")) {
+            var shipment = sources.shipment(value(row, "order_id"));
+            VocIntake.require(shipment != null && VocInboxRunner.digest(shipment).equals(value(row, "facts_basis")),
+                "배송 원본이 변경되었습니다. 최신 근거 확인이 필요합니다");
+        } else if (kind.equals("REFUND_READ")) {
+            var matches = sources.refunds(value(row, "customer"), value(row, "body"), Instant.parse(value(row, "received_at")));
+            VocIntake.require(matches.size() == 1, "현재 반품 원본이 변경되었습니다");
+            var refund = matches.getFirst();
+            var payment = sources.refundPayment(value(refund, "refund_id"));
+            VocIntake.require(payment != null && ReviewLedger.hash(refund.toString() + "\n" + payment).equals(value(row, "facts_basis")),
+                "환불 원본이 변경되었습니다. 최신 근거 확인이 필요합니다");
+        }
+    }
+
+    private void completeOperation(JsonObject row, boolean dispatch) throws Exception {
+        active();
+        var op = row.getAsJsonObject("operation");
+        boolean trace = value(op, "kind").equals("CARRIER_TRACE");
+        var readback = trace ? sources.trace(value(op, "order_id"), value(op, "tracking"), dispatch)
+            : sources.guide(value(row, "id"), value(row, "customer"), value(op, "text"), dispatch);
+        if (!readback.verified()) {
+            status(row, "RESULT_UNKNOWN", "시스템 수신 기록과 요청 내용이 일치하지 않아 결과 확인을 보류했습니다.");
+            return;
+        }
+        op.add("verified_receipt", readback.record());
+        if (trace) {
+            if (ResolutionCompletion.complete(row)) ready(row,
+                "안녕하세요. 배송사 기록에서 배송 지연을 확인했고 위치 확인 요청이 접수됐습니다.");
+            else status(row,"WAITING_EXTERNAL","가상 배송사함이 조회 요청을 받았습니다. 요청하신 배송 위치나 도착 시각은 아직 확인하지 못했습니다.");
+        } else {
+            row.addProperty("draft", value(op, "text"));
+            status(row, "GUIDANCE_SENT", "별도 가상 고객함에서 같은 문의의 안내 수신을 확인했습니다."
+                + (row.has("carrier_receipt") ? " 배송 위치는 확인 대기입니다." : ""));
+        }
+    }
+
+    JsonObject recheck(Actor actor, JsonObject payload) throws Exception {
+        VocIntake.require(!actor.isPersonalReviewer(), "개인 판단 권한은 조치 재확인을 포함하지 않습니다");
+        VocIntake.fields(payload, "case_identity");
+        return change(actor, () -> {
+            var row = read(value(payload, "case_identity"));
+            requireVisible(row, actor);
+            VocIntake.require(!actor.isCustomer() && value(row, "status").equals("RESULT_UNKNOWN") && row.has("operation"),
+                "재확인이 필요한 기존 조치가 없습니다");
+            var op = row.getAsJsonObject("operation");
+            if (value(op, "kind").equals("CUSTOMER_GUIDANCE")) {
+                VocIntake.require(actor.key().equals(value(op, "actor")), "처음 안내한 담당자만 결과를 재확인할 수 있습니다");
+            } else {
+                VocIntake.require(actor.team().equals(value(row, "owner")), "현재 담당 팀만 조치를 재확인할 수 있습니다");
+            }
+            completeOperation(row, false);
+            save(row);
+            return project(row, actor);
+        });
+    }
+
+    private boolean visible(JsonObject row, Actor actor) throws Exception {
+        if (actor.key().equals("crm-intake")) return row.has("crm_subject");
+        if (actor.isCustomer()) return actor.customer().equals(value(row, "customer")) &&
+            (!row.has("crm_subject") || ResolutionInvestigation.salesforceOwner(sources,row));
+        if (actor.isPersonalReviewer()) {
+            var member = collaborationMember(row, actor);
+            return assignedReviewer(row, actor) || member != null && CaseStaffAccess.participant(row, member);
+        }
+        if (actor.store() != null && row.has("store")) return actor.store().equals(value(row, "store"));
+        return actor.team().equals(value(row, "owner"));
+    }
+
+    private void requireVisible(JsonObject row, Actor actor) throws Exception {
+        VocIntake.require(visible(row, actor), "현재 계정의 문의 범위 밖입니다");
+    }
+
+    private static String basis(JsonObject row) {
+        if (!row.has("collaboration_comments") && !row.has("collaboration_transfer") &&
+            !row.has("collaboration_transfer_history")) return ReviewLedger.hash(row.toString());
+        var evidence = row.deepCopy();
+        evidence.remove("collaboration_comments");
+        evidence.remove("collaboration_transfer");
+        evidence.remove("collaboration_transfer_history");
+        return ReviewLedger.hash(evidence.toString());
+    }
+
+    private CaseStaffAccess.Member collaborationMember(JsonObject row, Actor actor) throws Exception {
+        return actor.isPersonalReviewer() && row.has("auto_intake") && NextAction.bool(row, "auto_intake") && row.has("crm_subject")
+            ? CaseStaffAccess.load(root).get(actor.key()) : null;
+    }
+
+    private static void assignTeam(JsonObject row, String team) {
+        if (!team.equals(value(row, "owner"))) row.remove("owner_account");
+        row.addProperty("owner", team);
+    }
+
+    private static boolean collaborationOwner(JsonObject row, CaseStaffAccess.Member member) {
+        return member.team().equals(value(row, "owner")) &&
+            (!row.has("owner_account") || member.account().equals(value(row, "owner_account")));
+    }
+
+    private static boolean collaborationEditable(JsonObject row) {
+        return !value(row, "status").equals("INVESTIGATING");
+    }
+
+    private static boolean eligibleStaff(JsonObject row, CaseStaffAccess.Member member) {
+        return !value(row, "status").equals("WAITING_APPROVAL") || member.permissions().contains("PAYMENT_REVIEW");
+    }
+
+    private static boolean listedTarget(JsonArray targets, String account) {
+        return targets.asList().stream().anyMatch(raw -> value(raw.getAsJsonObject(), "account").equals(account));
+    }
+
+    private JsonObject collaborationView(JsonObject row, CaseStaffAccess.Member member) throws Exception {
+        var members = CaseStaffAccess.load(root);
+        var targets = CaseStaffAccess.mentionTargets(row, members);
+        var teamTargets = new TreeSet<String>();
+        boolean owner = collaborationOwner(row, member);
+        if (owner) for (var target : members.values())
+            if (!target.team().equals(member.team())) teamTargets.add(target.team());
+        boolean editable = collaborationEditable(row);
+        var data = new JsonObject();
+        var comments = CaseConversation.comments(row);
+        data.add("comments", comments);
+        data.add("team_targets", VocIntake.JSON.toJsonTree(teamTargets));
+        var otherTargets = new JsonArray();
+        for (var target : targets)
+            if (!value(target.getAsJsonObject(), "account").equals(member.account())) otherTargets.add(target);
+        data.add("person_targets", otherTargets);
+        data.addProperty("can_comment", editable);
+        data.addProperty("can_request_transfer", editable && owner && !otherTargets.isEmpty());
+        boolean mentioned = comments.asList().stream().map(JsonElement::getAsJsonObject).anyMatch(comment ->
+            member.account().equals(optional(comment, "target_account")) || member.team().equals(optional(comment, "target_team")));
+        data.addProperty("mentioned", mentioned);
+        var transfer = CaseTransfer.current(row);
+        if (transfer != null) {
+            data.add("transfer", transfer);
+            boolean pending = value(transfer, "status").equals("PENDING");
+            data.addProperty("can_accept_transfer", editable && pending &&
+                member.account().equals(value(transfer, "to_account")) && eligibleStaff(row, member));
+            if (pending) data.addProperty("can_request_transfer", false);
+        }
+        return data;
+    }
+
+    private static String optional(JsonObject object, String key) {
+        var entry = object.get(key);
+        if (entry == null || entry.isJsonNull()) return "";
+        VocIntake.require(entry.isJsonPrimitive() && entry.getAsJsonPrimitive().isString(), "문자열 입력이 필요합니다");
+        return entry.getAsString();
+    }
+
+    JsonObject collaborate(Actor actor, String action, JsonObject payload) throws Exception {
+        return change(actor, () -> {
+            var row = read(value(payload, "case_identity"));
+            var member = collaborationMember(row, actor);
+            VocIntake.require(member != null && collaborationEditable(row) && CaseStaffAccess.participant(row, member),
+                "현재 이 문의의 협업 권한이 필요합니다");
+            var access = collaborationView(row, member);
+            var members = CaseStaffAccess.load(root);
+            switch (action) {
+                case "comment" -> {
+                    String team = optional(payload, "target_team"), person = optional(payload, "target_account");
+                    VocIntake.require(team.isEmpty() || VocIntake.array(access, "team_targets").contains(new JsonPrimitive(team)),
+                        "현재 문의에서 태그할 수 있는 팀이 필요합니다");
+                    VocIntake.require(person.isEmpty() || listedTarget(VocIntake.array(access, "person_targets"), person),
+                        "현재 문의에 필요한 권한을 가진 개인만 태그할 수 있습니다");
+                    CaseConversation.post(row, actor.key(), actor.team(), actor.author(), payload);
+                }
+                case "transfer-request" -> {
+                    String target = value(payload, "to_account");
+                    var recipient = members.get(target);
+                    VocIntake.require(collaborationOwner(row, member) && recipient != null &&
+                        listedTarget(VocIntake.array(access, "person_targets"), target) && eligibleStaff(row, recipient),
+                        "이관하려면 현재 담당자와 대상자의 권한이 필요합니다");
+                    CaseTransfer.request(row, actor.key(), actor.team(), target, recipient.team(), payload);
+                }
+                case "transfer-decision" -> {
+                    VocIntake.require(eligibleStaff(row, member), "현재 문의를 인수할 권한이 필요합니다");
+                    CaseTransfer.decide(row, actor.key(), payload);
+                }
+                default -> throw new IllegalArgumentException("협업 동작을 확인해 주세요.");
+            }
+            save(row);
+            return project(row, actor);
+        });
+    }
+
+    private Path draftPath(JsonObject row) { return root.resolve("drafts").resolve(value(row, "id")); }
+
+    private static JsonObject draftScope(JsonObject row) {
+        String id = value(row, "id");
+        JsonObject scope = json("workflow_id", id, "inquiry_id", id, "work_id", id,
+            "source_system", "synthetic-fashion", "source_record_id", id);
+        scope.add("target", row.has("order_id") ? row.get("order_id") : JsonNull.INSTANCE);
+        return scope;
+    }
+
+    private JsonObject draftProjection(JsonObject row, boolean editable) throws Exception {
+        return CustomerDraft.projection(draftPath(row), draftScope(row), basis(row), value(row, "draft"), editable);
+    }
+
+    private boolean canEditDraft(JsonObject row, Actor actor) throws Exception {
+        if (actor.isCustomer() || actor.store() != null) return false;
+        if (!actor.isPersonalReviewer()) return true;
+        var member = collaborationMember(row, actor);
+        return member != null && collaborationOwner(row, member);
+    }
+
+    JsonObject saveDraft(Actor actor, JsonObject payload) throws Exception {
+        return change(actor, () -> {
+            var row = read(value(payload, "workflow_id"));
+            requireVisible(row, actor);
+            VocIntake.require(canEditDraft(row, actor) && value(row, "status").equals("READY") && ResolutionCompletion.complete(row),
+                "현재 고객 안내 담당자만 초안을 저장할 수 있습니다");
+            Path directory = draftPath(row);
+            VocInboxRunner.noLinks(directory);
+            Files.createDirectories(directory);
+            return CustomerDraft.saveVersion(directory, actor.key(), payload, draftScope(row), basis(row), value(row, "draft"));
+        });
+    }
+
+    private static String title(String body) {
+        String first = body.split("[.?!\\n]", 2)[0].strip();
+        if (first.isEmpty()) return "새 문의";
+        return first.length() <= 52 ? first : first.substring(0, 51) + "…";
+    }
+
+    private JsonObject project(JsonObject row, Actor actor) throws Exception {
+        String id = value(row, "id"), status = value(row, "status");
+        String body = row.get("body").getAsString();
+        var result = json("case_identity", id, "subject", title(body),
+            "description", body, "status", status, "owner", value(row, "owner"),
+            "headline", value(row, "headline"));
+        result.addProperty("resolution", true);
+        if(row.has("auto_intake")) result.addProperty("auto_intake",true);
+        if (row.has("crm_subject")) {
+            result.add("subject",row.get("crm_subject"));
+            result.add("case_number",ResolutionProduct.origin(row).get("case_number"));
+            if (row.has("question")) result.add("customer_question",row.get("question"));
+        }
+        result.add("origin_context",ResolutionProduct.safeOrigin(row));
+        if(row.has("product_answers")) result.add("product_answers",row.get("product_answers"));
+        result.add("threads", new JsonArray());
+        var member = collaborationMember(row, actor);
+        result.addProperty("my_work", member == null ? actor.store() == null : collaborationOwner(row, member));
+        if (member != null) {
+            result.add("collaboration", collaborationView(row, member));
+            var assignee = CaseStaffAccess.load(root).get(optional(row, "owner_account"));
+            if (assignee != null) result.addProperty("assigned_staff", assignee.displayName());
+        }
+        if (status.equals("INVESTIGATING") && Instant.parse(value(row, "model_started_at")).plus(Duration.ofMinutes(15)).isBefore(Instant.now())) {
+            result.addProperty("status", "INVESTIGATION_UNCONFIRMED");
+            result.addProperty("headline", "조사 종료를 확인하지 못했습니다. 저장된 결정 이력을 확인해 주세요.");
+        }
+        if (actor.isCustomer()) {
+            if (status.equals("WAITING_CUSTOMER")) result.add("question", row.get("question"));
+            var received = sources.guidance(id, actor.customer());
+            if (received != null) result.add("guidance", received.get("text"));
+            return result;
+        }
+        boolean restrictPayment = member != null && row.has("staff_task") &&
+            optional(row.getAsJsonObject("staff_task"), "kind").equals("PAYMENT_APPROVAL") &&
+            !member.permissions().contains("PAYMENT_REVIEW");
+        if (!restrictPayment) {
+            result.add("history", row.get("history"));
+            if (row.has("completion_check")) result.add("completion_check", row.get("completion_check"));
+            if (row.has("model_history")) {
+                result.add("model_history", row.get("model_history"));
+                result.add("model_mode", row.get("model_mode"));
+            }
+        }
+        if (row.has("staff_task")) {
+            var staffTask = row.getAsJsonObject("staff_task");
+            result.add("staff_task", restrictPayment ? json("kind", "PAYMENT_APPROVAL",
+                "state", value(staffTask, "state"), "target", value(staffTask, "target"),
+                "body", "결제 권한자의 확인이 필요합니다.") : staffTask);
+            result.addProperty("can_team_report", status.equals("WAITING_TEAM") &&
+                value(row.getAsJsonObject("staff_task"), "state").equals("WAITING") && actor.team().equals(value(row, "owner")) &&
+                (!StaffNotifications.paymentReview(row) || assignedReviewer(row, actor) &&
+                    value(row.getAsJsonObject("staff_task"), "permission").equals("READ_ONLY_REVIEW")) &&
+                !row.getAsJsonObject("staff_task").has("product_attributes"));
+            var task=row.getAsJsonObject("staff_task");
+            if (task.has("kind") && value(task,"kind").equals("PAYMENT_APPROVAL"))
+                result.addProperty("can_payment_decide", pendingPaymentDecision(status, task) && paymentReviewer(row, task, actor));
+            if (status.equals("WAITING_TEAM") && actor.team().equals(ResolutionAgent.Team.PRODUCT.label)&&task.has("product_attributes")) {
+                JsonArray references=new JsonArray();
+                for(var raw:task.getAsJsonArray("product_attributes")) {
+                    var attribute=ResolutionProduct.Attribute.valueOf(raw.getAsString());
+                    try {
+                        var spec=products.independent(row,attribute);
+                        if(spec==null) continue;
+                        var proof=ResolutionProduct.answer(row,attribute,spec);
+                        proof.addProperty("attribute_id",attribute.name());
+                        proof.addProperty("fingerprint",VocInboxRunner.digest(spec));
+                        references.add(proof);
+                    } catch(java.io.IOException | IllegalArgumentException unavailable) {
+                        // The case remains visible when a reference is absent, invalid or conflicts.
+                    }
+                }
+                result.add("product_references",references);
+            }
+        }
+        if (row.has("order_id")) result.add("order_id", row.get("order_id"));
+        if (row.has("policy_version")) result.add("policy_version", row.get("policy_version"));
+        if (row.has("task")) {
+            var task = row.getAsJsonObject("task");
+            result.add("task", task);
+            JsonObject thread = task.deepCopy();
+            thread.addProperty("from", value(row, "owner"));
+            thread.addProperty("author", "VOC 처리 기록");
+            thread.addProperty("at", value(row, "received_at"));
+            thread.addProperty("pending", status.equals("WAITING_STORE"));
+            thread.addProperty("status", status.equals("WAITING_STORE") ? "시각 확인 대기" : "매장 업무 응답 기록");
+            result.getAsJsonArray("threads").add(thread);
+        }
+        if (row.has("draft") && ResolutionCompletion.complete(row)) {
+            result.addProperty("draft", value(row, "draft"));
+            if (status.equals("READY") && (!actor.isPersonalReviewer() || canEditDraft(row, actor)))
+                result.add("draft_edit", draftProjection(row, canEditDraft(row, actor)));
+        }
+        if (row.has("carrier_receipt")) result.add("carrier_receipt", row.get("carrier_receipt"));
+        if (row.has("operation") && row.getAsJsonObject("operation").has("verified_receipt"))
+            result.add("verified_receipt", row.getAsJsonObject("operation").get("verified_receipt"));
+        result.addProperty("basis", basis(row));
+        result.addProperty("can_finish", !row.has("crm_subject") && !actor.isPersonalReviewer() && (actor.store() != null ?
+            status.equals("WAITING_STORE") && ResolutionCompletion.onlyStorePending(row) :
+            status.equals("READY") && ResolutionCompletion.complete(row) && actor.team().equals(value(row, "owner"))));
+        result.addProperty("can_recheck", !actor.isPersonalReviewer() && status.equals("RESULT_UNKNOWN") && row.has("operation") &&
+            (actor.key().equals(row.getAsJsonObject("operation").has("actor") ? value(row.getAsJsonObject("operation"), "actor") : "") ||
+                value(row.getAsJsonObject("operation"), "kind").equals("CARRIER_TRACE") && actor.team().equals(value(row, "owner"))));
+        return result;
+    }
+
+    SalesforceAutoIntake autoIntake(Actor actor) {
+        return new SalesforceAutoIntake(root,this,actor,FashionCaseReader::readQuery,System.getenv("VOC_AUTO_TRIAL_TAG"));
+    }
+
+    JsonObject list(Actor actor) throws Exception {
+        current(actor);
+        var out = json("team", actor.team(), "author", actor.author());
+        out.addProperty("resolution_mode", true);
+        out.addProperty("crm_intake",actor.key().equals("crm-intake"));
+        out.addProperty("customer_mode", actor.isCustomer());
+        if(actor.isCustomer()) out.add("entry_contexts",products.entries(actor));
+        JsonArray rows = new JsonArray();
+        Path dir = root.resolve("cases");
+        VocInboxRunner.noLinks(dir);
+        if (Files.isDirectory(dir, NOFOLLOW_LINKS)) {
+            try (var paths = Files.list(dir)) {
+                for (Path path : paths.sorted().toList()) {
+                    String name = path.getFileName().toString();
+                    if (!name.matches("[0-9a-f-]{36}\\.json")) continue;
+                    var row = read(name.substring(0, 36));
+                    if (visible(row, actor)) rows.add(project(row, actor));
+                }
+            }
+        }
+        out.add("cases", rows);
+        return out;
+    }
+}
