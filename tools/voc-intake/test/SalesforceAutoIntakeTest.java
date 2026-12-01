@@ -77,6 +77,11 @@ public final class SalesforceAutoIntakeTest {
         var wrongAccount = linked("500HHHHHHHHHHHHHHH",now,"배송 상태가 궁금합니다.",contact,"001BBBBBBBBBBBBBBB","F-SHIP-12");
         var contradictory = linked("500IIIIIIIIIIIIIII",now,"F-ONE의 배송 상태가 궁금합니다.",contact,account,"F-SHIP-12");
         var checkout = linked("500JJJJJJJJJJJJJJJ",now,"오늘 인증 화면에서 59,000원 결제 중 멈췄어요.",contact,account,null);
+        String duplicateCaseId = caseId(doubleCharge);
+        String accountId = "staff-payment-reviewer";
+        var notificationGrant = ResolutionWorkflow.json("case_identity", duplicateCaseId, "staff_account", accountId,
+            "slack_user", "U000000001", "expires_at", Instant.now().plusSeconds(120).toString());
+        WorkLifecycle.persist(root.resolve(StaffNotifications.POLICY), notificationGrant);
         var missingBody = make("500AAAAAAAAAAAAAAB",now);
         missingBody.add("Description",JsonNull.INSTANCE);
         var feed = new ArrayList<JsonObject>();
@@ -105,22 +110,7 @@ public final class SalesforceAutoIntakeTest {
             check(!held.has("draft") && !held.has("operation") && value(task,"kind").equals("PAYMENT_APPROVAL") &&
                 value(task,"state").equals("PENDING_APPROVAL") && value(task,"assignee").equals("PAYMENT-TEST-001") &&
                 value(task,"body").contains("79000원") && value(task,"body").contains("89000원"), "결제 권한자의 현재 판단 요청");
-            String accountId = "staff-payment-reviewer";
-            String duplicateCaseId = caseId(doubleCharge);
-            var notificationGrant = ResolutionWorkflow.json("case_identity", duplicateCaseId, "staff_account", accountId,
-                "slack_user", "U000000001", "expires_at", Instant.now().plusSeconds(120).toString());
-            WorkLifecycle.persist(root.resolve(StaffNotifications.POLICY), notificationGrant);
-            var grant = StaffNotifications.Grant.load(root);
-            int[] sent = {0};
-            StaffNotifications.Transport slack = (user, message, permission) -> {
-                check(user.equals("U000000001") && message.contains("/staff/case/" + duplicateCaseId) && permission.active(),
-                    "자동 접수로 생성된 결제 판단은 권한자의 가상 Slack 개인 메시지로 연결");
-                sent[0]++;
-                return new StaffNotifications.Delivery("D000000001", "1780000000.000100");
-            };
-            flow.notifyStaff(grant, "http://127.0.0.1:8000", slack);
-            flow.notifyStaff(grant, "http://127.0.0.1:8000", slack);
-            check(sent[0] == 1, "같은 이중 결제 의심 문의의 알림은 한 번만 전송");
+            verifyPaymentNotificationAndDecision(root, flow, adapter, duplicate, duplicateCaseId, accountId);
             notificationGrant.addProperty("case_identity", caseId);
             WorkLifecycle.persist(root.resolve(StaffNotifications.POLICY), notificationGrant);
             var paymentReviewer = flow.actor(accountId);
@@ -168,6 +158,57 @@ public final class SalesforceAutoIntakeTest {
             check(stored(root,risk).get("model_phase").getAsInt()==2,"같은 판단 응답은 중복 실행하지 않음");
         }
         System.out.println("PASS 혼합 신규 문의 10건, 소유권·원본 검증, 중복, 추가 응답, 결제 승인 대기와 재조사");
+    }
+
+    private static void verifyPaymentNotificationAndDecision(Path root, ResolutionWorkflow flow, ResolutionAgent.Adapter adapter,
+                                                              JsonObject duplicate, String caseId, String account) throws Exception {
+        var grant = StaffNotifications.Grant.load(root);
+        String password = UUID.randomUUID().toString();
+        var tool = VocWorkflowTest.TOOL;
+        var workspaces = new ArrayList<InquiryPortal>();
+        var messages = new ArrayList<String>();
+        try (var login = new StaffLogin(new StaffLogin.Credentials(Map.of(account, password, "payment", password)),
+            tool.resolve("ui"), actor -> {
+                var portal = InquiryPortal.forResolution(root, actor, tool, adapter);
+                workspaces.add(portal);
+                return portal;
+            })) {
+            StaffNotifications.Transport slack = (user, message, permission) -> {
+                check(user.equals(grant.slackUser()) && permission.active(), "지정 결제 권한자의 가상 Slack 개인 메시지");
+                messages.add(message);
+                return new StaffNotifications.Delivery("D000000001", "1780000000.000100");
+            };
+            flow.notifyStaff(grant, login.origin(), slack);
+            flow.notifyStaff(grant, login.origin(), slack);
+            String detail = StaffNotifications.CASE_PATH + caseId;
+            check(messages.equals(List.of(StaffNotifications.MESSAGE + login.origin() + detail)),
+                "같은 이중 결제 의심 문의의 상세 링크를 한 번만 알림");
+            var sameTeam = ResolutionWorkflow.json("account", "payment", "password", password);
+            check(StaffSessionTest.request(login.origin(), detail, null, sameTeam.toString(), null).statusCode() == 403,
+                "같은 결제팀도 개인 권한이 없으면 알림에서 상세 접근 불가");
+            var credentials = ResolutionWorkflow.json("account", account, "password", password);
+            var signed = StaffSessionTest.request(login.origin(), detail, null, credentials.toString(), null);
+            check(signed.statusCode() == 200 &&
+                value(VocIntake.parseObject(signed.body()), "url").endsWith("/#case/" + caseId),
+                "알림 링크 로그인 뒤 같은 이중 결제 문의 상세로 이동");
+            String cookie = signed.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
+            var portal = workspaces.getLast();
+            var view = StaffSessionTest.request(portal.origin(), "/api/view", cookie, null, null);
+            check(view.statusCode() == 200, "권한자 작업함 응답");
+            var cases = VocIntake.parseObject(view.body()).getAsJsonArray("cases");
+            check(cases.size() == 1 && caseId.equals(value(cases.get(0).getAsJsonObject(), "case_identity")) &&
+                NextAction.bool(cases.get(0).getAsJsonObject(), "can_payment_decide"), "지정 문의에만 결제 판단 표시");
+            var task = duplicate.getAsJsonObject("staff_task");
+            var decision = ResolutionWorkflow.json("case_identity", caseId, "task_id", value(task, "id"),
+                "evidence_fingerprint", value(task, "evidence_fingerprint"), "decision", "KEEP_ON_HOLD");
+            var submitted = StaffSessionTest.request(portal.origin(), "/api/resolution-team-report", cookie,
+                decision.toString(), portal.token);
+            check(submitted.statusCode() == 200 && value(VocIntake.parseObject(submitted.body()), "status").equals("HELD"),
+                "권한자 화면의 판단 요청이 같은 문의를 조치 보류로 전환");
+            var saved = WorkflowTest.read(root.resolve("cases").resolve(caseId + ".json"));
+            check(value(saved.getAsJsonObject("staff_task"), "decision").equals("KEEP_ON_HOLD") && !saved.has("operation"),
+                "판단은 저장하고 실제 금전 조치를 하지 않음");
+        }
     }
 
     private static void queueOverflow() throws Exception {
