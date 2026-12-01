@@ -28,7 +28,7 @@
 
 ## 자동 접수 결제 문의의 개인 Slack 알림
 
-Salesforce에서 자동 접수한 가상 문의가 `WAITING_TEAM` 상태에 있고, 담당과 업무 대상이 결제팀이며, 현재 `staff_task`가 조회·판단 대기(`WAITING`, `READ_ONLY_REVIEW`)일 때 보낸다. 기록에 있는 내부 `case_identity`와 업무 ID를 사용한다. Salesforce 원문 번호는 기존 문의 상세에서 그대로 확인한다. 일반 팀 계정은 기존 열람 범위가 유지되며, 자동 접수 결제 문의의 판단 제출에는 해당 문의에 배정된 개인 계정이 필요하다. 기존 수동 접수와 팀 질문·이관 흐름은 기존 권한 경로를 사용한다.
+Salesforce에서 자동 접수한 가상 문의의 담당과 업무 대상이 결제팀일 때, 현재 업무가 조회·판단 대기(`WAITING_TEAM`, `WAITING`, `READ_ONLY_REVIEW`) 또는 결제 승인 대기(`WAITING_APPROVAL`, `PENDING_APPROVAL`, `PAYMENT_REVIEW`)인지 확인하고 알림을 보낸다. 결제 승인 대기 상세에서 권한자는 금전 조치 보류 또는 원본 재조사를 선택할 수 있다. 기록에 있는 내부 `case_identity`와 업무 ID를 사용한다. Salesforce 원문 번호는 기존 문의 상세에서 그대로 확인한다. 일반 팀 계정은 기존 열람 범위가 유지되며, 자동 접수 결제 문의의 판단 제출에는 해당 문의에 배정된 개인 계정이 필요하다. 기존 수동 접수와 팀 질문·이관 흐름은 기존 권한 경로를 사용한다.
 
 실제 발송 승인을 받은 통합 시험에서는 자동 접수와 같은 **새 가상 처리 폴더**에 `staff-notifications.json`을 준비한다. 아래 값은 형식 예시다. `case_identity`에는 Salesforce 원문 번호 대신 승인된 한 건의 내부 문의 식별자를, `slack_user`에는 수신에 동의한 개인 Slack 사용자 ID를 넣는다. `expires_at`에는 승인 종료 시각을 ISO 8601 형식으로 넣는다. 개인 계정 이름과 비밀번호는 해당 수신자에게만 전달한다.
 
