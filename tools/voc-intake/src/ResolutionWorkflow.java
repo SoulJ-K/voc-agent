@@ -1022,6 +1022,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             return result;
         }
         result.add("history", row.get("history"));
+        result.add("reported_at", row.get("received_at"));
         if (row.has("completion_check")) result.add("completion_check",row.get("completion_check"));
         if (row.has("model_history")) {
             result.add("model_history", row.get("model_history"));
