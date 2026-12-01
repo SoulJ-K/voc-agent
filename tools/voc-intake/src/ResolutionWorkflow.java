@@ -44,6 +44,8 @@ final class ResolutionWorkflow implements AutoCloseable {
             return new Actor(account,"고객 문의함","비로그인 가상 고객",account,null);
         if (account.equals("crm-intake")) return new Actor(account,"Salesforce 문의함","가상 고객운영 담당자",null,null);
         if (account.startsWith("staff-")) {
+            var member = CaseStaffAccess.load(root).get(account);
+            if (member != null) return new Actor(account, member.team(), member.displayName(), null, null);
             var grant = StaffNotifications.Grant.load(root);
             VocIntake.require(grant != null && grant.active() && grant.account().equals(account), "현재 개인 판단 권한이 필요합니다");
             return new Actor(account, StaffNotifications.PAYMENT, "가상 결제 판단 담당자", null, null);
@@ -77,14 +79,17 @@ final class ResolutionWorkflow implements AutoCloseable {
     }
 
     private boolean assignedReviewer(JsonObject row, Actor actor) throws Exception {
-        if (!actor.isPersonalReviewer() || !StaffNotifications.paymentReview(row)) return false;
+        if (!actor.isPersonalReviewer() || !StaffNotifications.paymentReview(row) ||
+            row.has("owner_account") && !actor.key().equals(value(row, "owner_account"))) return false;
         var grant = StaffNotifications.Grant.load(root);
         return grant != null && grant.active() && grant.account().equals(actor.key()) && grant.caseId().equals(value(row, "id"));
     }
 
     boolean notificationDetail(Actor actor, String caseId) throws Exception {
         current(actor);
-        return assignedReviewer(read(caseId), actor);
+        var row = read(caseId);
+        var member = collaborationMember(row, actor);
+        return assignedReviewer(row, actor) || member != null && CaseStaffAccess.participant(row, member);
     }
 
     void notifyStaff(StaffNotifications.Grant grant, String loginOrigin, StaffNotifications.Transport transport) throws Exception {
@@ -92,7 +97,8 @@ final class ResolutionWorkflow implements AutoCloseable {
             || Files.exists(root.resolve("stop"), NOFOLLOW_LINKS)) return;
         change(actor("crm-intake"), () -> {
             var row = read(grant.caseId());
-            if (!StaffNotifications.paymentReview(row)) return null;
+            if (!StaffNotifications.paymentReview(row) ||
+                row.has("owner_account") && !grant.account().equals(value(row, "owner_account"))) return null;
             var task = VocIntake.object(row.get("staff_task"));
             String status = value(row, "status");
             boolean pendingReadOnly = status.equals("WAITING_TEAM") && value(task, "state").equals("WAITING") &&
@@ -245,7 +251,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             }
             event(row,"CRM_READ","Salesforce 문의 원문과 연결 필드를 접수했습니다.");
             if (body.isBlank() || body.length() > 16000) {
-                row.addProperty("owner",actor.team());
+                assignTeam(row, actor.team());
                 status(row,"HELD","본문이 비어 있거나 조사 입력 한도를 넘었습니다. Salesforce 원문을 확인해 주세요.");
                 save(row);
                 return project(row,actor);
@@ -472,7 +478,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                 for (var fact:cited) if(fact.step()==ResolutionAgent.Step.READ_PRODUCT_SPEC && fact.verified())
                     answers.add(ResolutionProduct.answer(row,ResolutionProduct.Attribute.valueOf(fact.argument()),fact.binding()));
                 row.add("product_answers",answers);
-                row.addProperty("owner",ResolutionAgent.Team.PRODUCT.label);
+                assignTeam(row, ResolutionAgent.Team.PRODUCT.label);
                 if(row.has("staff_task")) row.getAsJsonObject("staff_task").addProperty("state","REVIEWED");
                 status(row,"PRODUCT_ANSWERED","공식 사양을 확인해 같은 문의 화면에 답변을 표시했습니다.");
             }
@@ -490,7 +496,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                 var invoice = basis.binding().getAsJsonObject("invoice");
                 var payment = basis.binding().getAsJsonObject("payment");
                 bindPolicy(row, "REFUND_READ", basis.binding().getAsJsonObject("policy"));
-                row.addProperty("owner", "결제팀");
+                assignTeam(row, "결제팀");
                 row.addProperty("order_id", value(invoice, "order_id"));
                 row.addProperty("facts_basis", ReviewLedger.hash(invoice.toString() + "\n" + payment));
                 event(row, "REFUND_READ", "반품 정산 원본과 별도 결제 환불 원본이 일치합니다. " + basis.finding());
@@ -498,19 +504,19 @@ final class ResolutionWorkflow implements AutoCloseable {
             }
             case READ_POLICY -> {
                 bindPolicy(row, basis.argument(), basis.binding());
-                if (basis.argument().equals("PAYMENT_GUIDANCE")) row.addProperty("owner", "결제팀");
+                if (basis.argument().equals("PAYMENT_GUIDANCE")) assignTeam(row, "결제팀");
                 event(row, "POLICY_READ", basis.finding());
                 ready(row, value(basis.binding(), "guidance"));
             }
             case READ_PAYMENT_RECONCILIATION -> {
-                row.addProperty("owner","결제팀");
+                assignTeam(row, "결제팀");
                 row.addProperty("facts_basis",basis.proof());
                 event(row,"PAYMENT_RECONCILED",basis.finding());
                 ready(row,"안녕하세요. 확인한 주문 금액과 해당 주문에 연결된 결제사 매입 금액이 일치합니다. " + basis.finding());
             }
             case SEARCH_OWN_CHECKOUT -> {
                 row.addProperty("kind", "CHECKOUT");
-                row.addProperty("owner", "결제팀");
+                assignTeam(row, "결제팀");
                 row.addProperty("facts_basis", basis.proof());
                 event(row, "CHECKOUT_READ", basis.finding());
                 var gateway = basis.binding().getAsJsonObject("gateway");
@@ -542,7 +548,7 @@ final class ResolutionWorkflow implements AutoCloseable {
     }
 
     private static void requestPaymentApproval(JsonObject row, ResolutionInvestigation.Lookup observation) {
-        row.addProperty("owner", ResolutionAgent.Team.PAYMENT.label);
+        assignTeam(row, ResolutionAgent.Team.PAYMENT.label);
         var previous = row.has("staff_task") ? row.getAsJsonObject("staff_task") : new JsonObject();
         if (new JsonPrimitive(observation.proof()).equals(previous.get("evidence_fingerprint")) &&
             new JsonPrimitive("APPROVED").equals(previous.get("state"))) {
@@ -574,7 +580,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         }
         if (cited.isEmpty()) work.add("조회로 확인한 시스템 원본은 없습니다.");
         else for (var source : cited) work.add(source.id() + " · " + source.source() + " [" + source.status() + "] " + source.finding());
-        row.addProperty("owner", team.label);
+        assignTeam(row, team.label);
         var task = json("id", UUID.randomUUID().toString(), "target", team.label, "body", work.toString(),
             "state", row.has("staff_report") ? "FOLLOWUP_REQUIRED" : "WAITING", "permission", "READ_ONLY_REVIEW");
         task.add("review", review);
@@ -701,7 +707,13 @@ final class ResolutionWorkflow implements AutoCloseable {
     }
 
     private boolean paymentReviewer(JsonObject row, JsonObject task, Actor actor) throws Exception {
-        if (StaffNotifications.paymentReview(row)) return assignedReviewer(row, actor);
+        if (StaffNotifications.paymentReview(row)) {
+            var member = collaborationMember(row, actor);
+            if (row.has("owner_account"))
+                return member != null && member.permissions().contains("PAYMENT_REVIEW") &&
+                    actor.key().equals(value(row, "owner_account"));
+            return (member == null || member.permissions().contains("PAYMENT_REVIEW")) && assignedReviewer(row, actor);
+        }
         var account = TeamQuestions.ACCOUNTS.get("payment");
         return account.reviewer().equals(actor.key()) && account.team().equals(actor.team()) &&
             value(task, "assignee").equals(actor.key());
@@ -759,7 +771,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             return;
         }
 
-        row.addProperty("owner", "배송팀");
+        assignTeam(row, "배송팀");
         JsonObject shipment = source;
         if (shipment == null) {
             status(row, "HELD", "배송사 원본에서 운송장과 배송 상태를 확인하지 못했습니다.");
@@ -949,7 +961,10 @@ final class ResolutionWorkflow implements AutoCloseable {
         if (actor.key().equals("crm-intake")) return row.has("crm_subject");
         if (actor.isCustomer()) return actor.customer().equals(value(row, "customer")) &&
             (!row.has("crm_subject") || ResolutionInvestigation.salesforceOwner(sources,row));
-        if (actor.isPersonalReviewer()) return assignedReviewer(row, actor);
+        if (actor.isPersonalReviewer()) {
+            var member = collaborationMember(row, actor);
+            return assignedReviewer(row, actor) || member != null && CaseStaffAccess.participant(row, member);
+        }
         if (actor.store() != null && row.has("store")) return actor.store().equals(value(row, "store"));
         return actor.team().equals(value(row, "owner"));
     }
@@ -958,7 +973,117 @@ final class ResolutionWorkflow implements AutoCloseable {
         VocIntake.require(visible(row, actor), "현재 계정의 문의 범위 밖입니다");
     }
 
-    private static String basis(JsonObject row) { return ReviewLedger.hash(row.toString()); }
+    private static String basis(JsonObject row) {
+        if (!row.has("collaboration_comments") && !row.has("collaboration_transfer") &&
+            !row.has("collaboration_transfer_history")) return ReviewLedger.hash(row.toString());
+        var evidence = row.deepCopy();
+        evidence.remove("collaboration_comments");
+        evidence.remove("collaboration_transfer");
+        evidence.remove("collaboration_transfer_history");
+        return ReviewLedger.hash(evidence.toString());
+    }
+
+    private CaseStaffAccess.Member collaborationMember(JsonObject row, Actor actor) throws Exception {
+        return actor.isPersonalReviewer() && row.has("auto_intake") && NextAction.bool(row, "auto_intake") && row.has("crm_subject")
+            ? CaseStaffAccess.load(root).get(actor.key()) : null;
+    }
+
+    private static void assignTeam(JsonObject row, String team) {
+        if (!team.equals(value(row, "owner"))) row.remove("owner_account");
+        row.addProperty("owner", team);
+    }
+
+    private static boolean collaborationOwner(JsonObject row, CaseStaffAccess.Member member) {
+        return member.team().equals(value(row, "owner")) &&
+            (!row.has("owner_account") || member.account().equals(value(row, "owner_account")));
+    }
+
+    private static boolean collaborationEditable(JsonObject row) {
+        return !value(row, "status").equals("INVESTIGATING");
+    }
+
+    private static boolean eligibleStaff(JsonObject row, CaseStaffAccess.Member member) {
+        return !value(row, "status").equals("WAITING_APPROVAL") || member.permissions().contains("PAYMENT_REVIEW");
+    }
+
+    private static boolean listedTarget(JsonArray targets, String account) {
+        return targets.asList().stream().anyMatch(raw -> value(raw.getAsJsonObject(), "account").equals(account));
+    }
+
+    private JsonObject collaborationView(JsonObject row, CaseStaffAccess.Member member) throws Exception {
+        var members = CaseStaffAccess.load(root);
+        var targets = CaseStaffAccess.mentionTargets(row, members);
+        var teamTargets = new TreeSet<String>();
+        boolean owner = collaborationOwner(row, member);
+        if (owner) for (var target : members.values())
+            if (!target.team().equals(member.team())) teamTargets.add(target.team());
+        boolean editable = collaborationEditable(row);
+        var data = new JsonObject();
+        var comments = CaseConversation.comments(row);
+        data.add("comments", comments);
+        data.add("team_targets", VocIntake.JSON.toJsonTree(teamTargets));
+        var otherTargets = new JsonArray();
+        for (var target : targets)
+            if (!value(target.getAsJsonObject(), "account").equals(member.account())) otherTargets.add(target);
+        data.add("person_targets", otherTargets);
+        data.addProperty("can_comment", editable);
+        data.addProperty("can_request_transfer", editable && owner && !otherTargets.isEmpty());
+        boolean mentioned = comments.asList().stream().map(JsonElement::getAsJsonObject).anyMatch(comment ->
+            member.account().equals(optional(comment, "target_account")) || member.team().equals(optional(comment, "target_team")));
+        data.addProperty("mentioned", mentioned);
+        var transfer = CaseTransfer.current(row);
+        if (transfer != null) {
+            data.add("transfer", transfer);
+            boolean pending = value(transfer, "status").equals("PENDING");
+            data.addProperty("can_accept_transfer", editable && pending &&
+                member.account().equals(value(transfer, "to_account")) && eligibleStaff(row, member));
+            if (pending) data.addProperty("can_request_transfer", false);
+        }
+        return data;
+    }
+
+    private static String optional(JsonObject object, String key) {
+        var entry = object.get(key);
+        if (entry == null || entry.isJsonNull()) return "";
+        VocIntake.require(entry.isJsonPrimitive() && entry.getAsJsonPrimitive().isString(), "문자열 입력이 필요합니다");
+        return entry.getAsString();
+    }
+
+    JsonObject collaborate(Actor actor, String action, JsonObject payload) throws Exception {
+        return change(actor, () -> {
+            var row = read(value(payload, "case_identity"));
+            var member = collaborationMember(row, actor);
+            VocIntake.require(member != null && collaborationEditable(row) && CaseStaffAccess.participant(row, member),
+                "현재 이 문의의 협업 권한이 필요합니다");
+            var access = collaborationView(row, member);
+            var members = CaseStaffAccess.load(root);
+            switch (action) {
+                case "comment" -> {
+                    String team = optional(payload, "target_team"), person = optional(payload, "target_account");
+                    VocIntake.require(team.isEmpty() || VocIntake.array(access, "team_targets").contains(new JsonPrimitive(team)),
+                        "현재 문의에서 태그할 수 있는 팀이 필요합니다");
+                    VocIntake.require(person.isEmpty() || listedTarget(VocIntake.array(access, "person_targets"), person),
+                        "현재 문의에 필요한 권한을 가진 개인만 태그할 수 있습니다");
+                    CaseConversation.post(row, actor.key(), actor.team(), actor.author(), payload);
+                }
+                case "transfer-request" -> {
+                    String target = value(payload, "to_account");
+                    var recipient = members.get(target);
+                    VocIntake.require(collaborationOwner(row, member) && recipient != null &&
+                        listedTarget(VocIntake.array(access, "person_targets"), target) && eligibleStaff(row, recipient),
+                        "이관하려면 현재 담당자와 대상자의 권한이 필요합니다");
+                    CaseTransfer.request(row, actor.key(), actor.team(), target, recipient.team(), payload);
+                }
+                case "transfer-decision" -> {
+                    VocIntake.require(eligibleStaff(row, member), "현재 문의를 인수할 권한이 필요합니다");
+                    CaseTransfer.decide(row, actor.key(), payload);
+                }
+                default -> throw new IllegalArgumentException("협업 동작을 확인해 주세요.");
+            }
+            save(row);
+            return project(row, actor);
+        });
+    }
 
     private Path draftPath(JsonObject row) { return root.resolve("drafts").resolve(value(row, "id")); }
 
@@ -974,12 +1099,18 @@ final class ResolutionWorkflow implements AutoCloseable {
         return CustomerDraft.projection(draftPath(row), draftScope(row), basis(row), value(row, "draft"), editable);
     }
 
+    private boolean canEditDraft(JsonObject row, Actor actor) throws Exception {
+        if (actor.isCustomer() || actor.store() != null) return false;
+        if (!actor.isPersonalReviewer()) return true;
+        var member = collaborationMember(row, actor);
+        return member != null && collaborationOwner(row, member);
+    }
+
     JsonObject saveDraft(Actor actor, JsonObject payload) throws Exception {
-        VocIntake.require(!actor.isPersonalReviewer(), "개인 판단 권한은 고객 답변 초안 수정을 포함하지 않습니다");
         return change(actor, () -> {
             var row = read(value(payload, "workflow_id"));
             requireVisible(row, actor);
-            VocIntake.require(!actor.isCustomer() && actor.store() == null && value(row, "status").equals("READY") && ResolutionCompletion.complete(row),
+            VocIntake.require(canEditDraft(row, actor) && value(row, "status").equals("READY") && ResolutionCompletion.complete(row),
                 "현재 고객 안내 담당자만 초안을 저장할 수 있습니다");
             Path directory = draftPath(row);
             VocInboxRunner.noLinks(directory);
@@ -1010,7 +1141,13 @@ final class ResolutionWorkflow implements AutoCloseable {
         result.add("origin_context",ResolutionProduct.safeOrigin(row));
         if(row.has("product_answers")) result.add("product_answers",row.get("product_answers"));
         result.add("threads", new JsonArray());
-        result.addProperty("my_work", actor.store() == null);
+        var member = collaborationMember(row, actor);
+        result.addProperty("my_work", member == null ? actor.store() == null : collaborationOwner(row, member));
+        if (member != null) {
+            result.add("collaboration", collaborationView(row, member));
+            var assignee = CaseStaffAccess.load(root).get(optional(row, "owner_account"));
+            if (assignee != null) result.addProperty("assigned_staff", assignee.displayName());
+        }
         if (status.equals("INVESTIGATING") && Instant.parse(value(row, "model_started_at")).plus(Duration.ofMinutes(15)).isBefore(Instant.now())) {
             result.addProperty("status", "INVESTIGATION_UNCONFIRMED");
             result.addProperty("headline", "조사 종료를 확인하지 못했습니다. 저장된 결정 이력을 확인해 주세요.");
@@ -1021,15 +1158,22 @@ final class ResolutionWorkflow implements AutoCloseable {
             if (received != null) result.add("guidance", received.get("text"));
             return result;
         }
-        result.add("history", row.get("history"));
-        result.add("reported_at", row.get("received_at"));
-        if (row.has("completion_check")) result.add("completion_check",row.get("completion_check"));
-        if (row.has("model_history")) {
-            result.add("model_history", row.get("model_history"));
-            result.add("model_mode", row.get("model_mode"));
+        boolean restrictPayment = member != null && row.has("staff_task") &&
+            optional(row.getAsJsonObject("staff_task"), "kind").equals("PAYMENT_APPROVAL") &&
+            !member.permissions().contains("PAYMENT_REVIEW");
+        if (!restrictPayment) {
+            result.add("history", row.get("history"));
+            if (row.has("completion_check")) result.add("completion_check", row.get("completion_check"));
+            if (row.has("model_history")) {
+                result.add("model_history", row.get("model_history"));
+                result.add("model_mode", row.get("model_mode"));
+            }
         }
         if (row.has("staff_task")) {
-            result.add("staff_task", row.get("staff_task"));
+            var staffTask = row.getAsJsonObject("staff_task");
+            result.add("staff_task", restrictPayment ? json("kind", "PAYMENT_APPROVAL",
+                "state", value(staffTask, "state"), "target", value(staffTask, "target"),
+                "body", "결제 권한자의 확인이 필요합니다.") : staffTask);
             result.addProperty("can_team_report", status.equals("WAITING_TEAM") &&
                 value(row.getAsJsonObject("staff_task"), "state").equals("WAITING") && actor.team().equals(value(row, "owner")) &&
                 (!StaffNotifications.paymentReview(row) || assignedReviewer(row, actor) &&
@@ -1071,8 +1215,8 @@ final class ResolutionWorkflow implements AutoCloseable {
         }
         if (row.has("draft") && ResolutionCompletion.complete(row)) {
             result.addProperty("draft", value(row, "draft"));
-            if (status.equals("READY") && !actor.isPersonalReviewer())
-                result.add("draft_edit", draftProjection(row, actor.store() == null));
+            if (status.equals("READY") && (!actor.isPersonalReviewer() || canEditDraft(row, actor)))
+                result.add("draft_edit", draftProjection(row, canEditDraft(row, actor)));
         }
         if (row.has("carrier_receipt")) result.add("carrier_receipt", row.get("carrier_receipt"));
         if (row.has("operation") && row.getAsJsonObject("operation").has("verified_receipt"))
