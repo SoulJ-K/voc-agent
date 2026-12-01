@@ -8,6 +8,7 @@ final class ResolutionCompletion {
         CHECKOUT_AUTHENTICATION("결제 시도의 본인 인증 결과"), CARD_AUTHORIZATION("결제 시도의 카드 승인 여부"),
         PAYMENT_CAPTURE("특정 시도의 매입 여부"), PAYMENT_NOTICE_LINK("고객이 실제 받은 승인 알림과 조회 거래의 연결"),
         CHECKOUT_ORDER_LINK("해당 결제 시도에 연결된 주문"), REFUND_BREAKDOWN("반품 정산과 실제 환불액 대조"),
+        PAYMENT_RECONCILIATION("동일 주문의 주문 금액과 결제 원본 금액 대조"),
         PICKUP_STOCK("해당 주문의 확보·재고"), PICKUP_READY("매장이 확인한 실제 수령 가능 시각"),
         SHIPMENT_STATUS("배송사의 현재 진행 상태"), SHIPMENT_LOCATION("배송사의 현재 위치 또는 확인된 도착 시각"),
         PRODUCT_WEIGHT("선택 옵션의 공식 무게와 측정 단위 기준"), PRODUCT_MATERIAL("선택 옵션 소재와 적용 부위"),
