@@ -74,7 +74,7 @@ final class TeamQuestions {
         boolean request=transferAllowed(c,false),accept=transferAllowed(c,true);
         if(!owner && !accept && threads.isEmpty()) return null;
         var row=c.entry.row();JsonObject out=new JsonObject();
-        for(String key:List.of("case_identity","subject","order_id","status")) out.add(key,row.get(key));
+        for(String key:List.of("case_identity","subject","order_id","status","reported_at")) out.add(key,row.get(key));
         out.addProperty("owner",c.owner);out.addProperty("my_work",owner);out.add("threads",threads);
         out.add("description",c.view.getAsJsonObject("inquiry").get("description"));
         out.add("headline",c.view.get("headline"));
