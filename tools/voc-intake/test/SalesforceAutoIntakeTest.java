@@ -59,12 +59,20 @@ public final class SalesforceAutoIntakeTest {
             ResolutionWorkflow.json("order_id","F-AMB-L","tracking","SYN-02","status","IN_TRANSIT"));
         var payment = ResolutionWorkflow.json("order_id","F-ONE","customer","customer-verified","status","CAPTURED","currency","KRW");
         payment.addProperty("amount", 89000);
-        records(systems, "order-payments",payment);
+        var firstCapture = ResolutionWorkflow.json("order_id", "F-SHIP-12", "customer", "customer-verified",
+            "status", "CAPTURED", "currency", "KRW", "capture_id", "SYN-CAPTURE-1");
+        long expectedCharge = WorkLedger.integer(new ResolutionSources(systems).ownOrder("customer-verified", "F-SHIP-12"), "amount");
+        firstCapture.addProperty("amount", expectedCharge);
+        var secondCapture = firstCapture.deepCopy();
+        secondCapture.addProperty("capture_id", "SYN-CAPTURE-2");
+        records(systems, "order-payments",payment,firstCapture,secondCapture);
         String now = Instant.now().toString();
         var policy = make("500CCCCCCCCCCCCCCC",now);
         var shipping = linked("500DDDDDDDDDDDDDDD",now,"배송 상태가 궁금합니다.",contact,account,"F-SHIP-12");
         var question = linked("500EEEEEEEEEEEEEEE",now,"어제 저녁 카드 결제된 플리스 재킷 7만 9천 원의 배송 상태가 궁금합니다.",alternate,account,null);
         var risk = linked("500FFFFFFFFFFFFFFF",now,"주문 금액과 카드 청구 금액이 다릅니다.",contact,account,"F-ONE");
+        var doubleCharge = linked("500KKKKKKKKKKKKKKK", now, "같은 주문의 카드 청구 금액이 두 번 나왔습니다.",
+            contact, account, "F-SHIP-12");
         var wrongOrder = linked("500GGGGGGGGGGGGGGG",now,"배송 상태가 궁금합니다.",contact,account,"F-OTHER");
         var wrongAccount = linked("500HHHHHHHHHHHHHHH",now,"배송 상태가 궁금합니다.",contact,"001BBBBBBBBBBBBBBB","F-SHIP-12");
         var contradictory = linked("500IIIIIIIIIIIIIII",now,"F-ONE의 배송 상태가 궁금합니다.",contact,account,"F-SHIP-12");
@@ -77,7 +85,7 @@ public final class SalesforceAutoIntakeTest {
             var intake = flow.actor("crm-intake");
             var watcher = new SalesforceAutoIntake(root,flow,intake,q -> VocIntake.JSON.toJsonTree(feed).getAsJsonArray());
             watcher.poll();
-            feed.addAll(List.of(missingBody,policy,shipping,question,risk,wrongOrder,wrongAccount,contradictory,checkout));
+            feed.addAll(List.of(missingBody,policy,shipping,question,risk,wrongOrder,wrongAccount,contradictory,checkout,doubleCharge));
             watcher.poll();
             check(!await(root,missingBody,"HELD").has("model_phase"),"본문 없는 문의를 기록하고 나머지 문의의 접수를 계속함");
             check(await(root,policy,"READY").has("draft"),"일반 반품 정책 초안");
@@ -87,6 +95,9 @@ public final class SalesforceAutoIntakeTest {
             check(!await(root,wrongAccount,"WAITING_TEAM").has("draft"),"연락처와 계정 불일치 차단");
             check(!await(root,contradictory,"WAITING_TEAM").has("draft"),"원문과 CRM 주문 연결 불일치 차단");
 
+            var duplicate = await(root, doubleCharge, "WAITING_APPROVAL");
+            check(value(duplicate.getAsJsonObject("staff_task"), "body").contains("서로 다른 매입 기록 2건") &&
+                !duplicate.has("draft") && !duplicate.has("operation"), "이중 결제 의심의 독립 매입 기록과 금전 조치 보류");
             var held = await(root,risk,"WAITING_APPROVAL");
             var task = held.getAsJsonObject("staff_task");
             String caseId = caseId(risk);
@@ -95,20 +106,23 @@ public final class SalesforceAutoIntakeTest {
                 value(task,"state").equals("PENDING_APPROVAL") && value(task,"assignee").equals("PAYMENT-TEST-001") &&
                 value(task,"body").contains("79000원") && value(task,"body").contains("89000원"), "결제 권한자의 현재 판단 요청");
             String accountId = "staff-payment-reviewer";
-            var notificationGrant = ResolutionWorkflow.json("case_identity", caseId, "staff_account", accountId,
+            String duplicateCaseId = caseId(doubleCharge);
+            var notificationGrant = ResolutionWorkflow.json("case_identity", duplicateCaseId, "staff_account", accountId,
                 "slack_user", "U000000001", "expires_at", Instant.now().plusSeconds(120).toString());
             WorkLifecycle.persist(root.resolve(StaffNotifications.POLICY), notificationGrant);
             var grant = StaffNotifications.Grant.load(root);
             int[] sent = {0};
             StaffNotifications.Transport slack = (user, message, permission) -> {
-                check(user.equals("U000000001") && message.contains("/staff/case/" + caseId) && permission.active(),
+                check(user.equals("U000000001") && message.contains("/staff/case/" + duplicateCaseId) && permission.active(),
                     "자동 접수로 생성된 결제 판단은 권한자의 가상 Slack 개인 메시지로 연결");
                 sent[0]++;
                 return new StaffNotifications.Delivery("D000000001", "1780000000.000100");
             };
             flow.notifyStaff(grant, "http://127.0.0.1:8000", slack);
             flow.notifyStaff(grant, "http://127.0.0.1:8000", slack);
-            check(sent[0] == 1, "같은 결제 판단 요청의 알림은 한 번만 전송");
+            check(sent[0] == 1, "같은 이중 결제 의심 문의의 알림은 한 번만 전송");
+            notificationGrant.addProperty("case_identity", caseId);
+            WorkLifecycle.persist(root.resolve(StaffNotifications.POLICY), notificationGrant);
             var paymentReviewer = flow.actor(accountId);
             var projected = flow.list(paymentReviewer).getAsJsonArray("cases").asList().stream()
                 .map(JsonElement::getAsJsonObject).filter(c -> caseId.equals(value(c,"case_identity"))).findFirst().orElseThrow();
@@ -122,10 +136,10 @@ public final class SalesforceAutoIntakeTest {
             wrongProof.addProperty("evidence_fingerprint","forged");
             reject(() -> flow.teamReport(paymentReviewer,wrongProof), "다른 근거 거부");
             payment.addProperty("amount",99000);
-            records(systems,"order-payments",payment);
+            records(systems,"order-payments",payment,firstCapture,secondCapture);
             reject(() -> flow.teamReport(paymentReviewer,approval), "변경된 최신 결제 원본의 오래된 승인 거부");
             payment.addProperty("amount",89000);
-            records(systems,"order-payments",payment);
+            records(systems,"order-payments",payment,firstCapture,secondCapture);
 
             var waiting = await(root,question,"WAITING_CUSTOMER");
             check(value(waiting,"question_field").equals("size"),"여러 본인 주문 후보에서 필요한 사이즈 하나만 질문");
@@ -133,7 +147,7 @@ public final class SalesforceAutoIntakeTest {
             watcher.poll();
             var restartedWatcher = new SalesforceAutoIntake(root,flow,intake,q -> VocIntake.JSON.toJsonTree(feed).getAsJsonArray());
             restartedWatcher.poll();
-            check(flow.list(intake).getAsJsonArray("cases").size() == 9,"중복 조회와 감시 재시작으로 문의가 늘지 않음");
+            check(flow.list(intake).getAsJsonArray("cases").size() == 10,"중복 조회와 감시 재시작으로 문의가 늘지 않음");
             check(value(stored(root,risk).getAsJsonObject("staff_task"),"id").equals(taskId) &&
                 stored(root,risk).get("model_phase").getAsInt() == 1,"중복 수신으로 결제 판단 요청과 조사가 복제되지 않음");
 
@@ -153,7 +167,7 @@ public final class SalesforceAutoIntakeTest {
             flow.teamReport(paymentReviewer,approval);
             check(stored(root,risk).get("model_phase").getAsInt()==2,"같은 판단 응답은 중복 실행하지 않음");
         }
-        System.out.println("PASS 혼합 신규 문의 9건, 소유권·원본 검증, 중복, 추가 응답, 결제 승인 대기와 재조사");
+        System.out.println("PASS 혼합 신규 문의 10건, 소유권·원본 검증, 중복, 추가 응답, 결제 승인 대기와 재조사");
     }
 
     private static void queueOverflow() throws Exception {
