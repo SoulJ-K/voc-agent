@@ -1,6 +1,8 @@
 import com.google.gson.*;
 import java.nio.file.*;
 import java.util.*;
+import java.time.*;
+import java.util.concurrent.*;
 
 public final class SalesforceAutoIntakeTest {
     public static void main(String[] args) throws Exception {
@@ -33,13 +35,244 @@ public final class SalesforceAutoIntakeTest {
                 Thread.sleep(20);
                 stored=VocInboxRunner.read(file);
             }
-            check(!stored.get("status").getAsString().equals("INVESTIGATING"),"조사 종료 확인");
+            check(stored.get("status").getAsString().equals("READY") && stored.has("draft"),
+                "Salesforce 반품 규정은 일반 정책 원본에서 확인해 초안을 준비합니다");
             check(stored.get("model_phase").getAsInt()==1,"조사 한 번만 시작");
         }
         System.out.println("PASS 신규 문의, 시작 시각 경계, 중복 수신, 재시작");
+        mixedCases();
+        queueOverflow();
+
     }
+    private static void mixedCases() throws Exception {
+        Path root = ResolutionPortalTest.fixture();
+        Path systems = root.resolve("systems");
+        String account = "001AAAAAAAAAAAAAAA", contact = "003AAAAAAAAAAAAAAA", alternate = "003BBBBBBBBBBBBBBB";
+        records(systems, "salesforce-customer-links",
+            ResolutionWorkflow.json("contact_id", contact, "account_id", account, "customer", "customer-verified"),
+            ResolutionWorkflow.json("contact_id", alternate, "account_id", account, "customer", "customer-ambiguous"));
+        var orders = VocInboxRunner.read(systems.resolve("orders.json"));
+        for (var raw : orders.getAsJsonArray("records")) raw.getAsJsonObject().addProperty("currency","KRW");
+        WorkLifecycle.persist(systems.resolve("orders.json"),orders);
+        records(systems, "shipment",
+            ResolutionWorkflow.json("order_id","F-SHIP-12","tracking","SYN-01","status","IN_TRANSIT"),
+            ResolutionWorkflow.json("order_id","F-AMB-L","tracking","SYN-02","status","IN_TRANSIT"));
+        var payment = ResolutionWorkflow.json("order_id","F-ONE","customer","customer-verified","status","CAPTURED","currency","KRW");
+        payment.addProperty("amount", 89000);
+        records(systems, "order-payments",payment);
+        String now = Instant.now().toString();
+        var policy = make("500CCCCCCCCCCCCCCC",now);
+        var shipping = linked("500DDDDDDDDDDDDDDD",now,"배송 상태가 궁금합니다.",contact,account,"F-SHIP-12");
+        var question = linked("500EEEEEEEEEEEEEEE",now,"어제 저녁 카드 결제된 플리스 재킷 7만 9천 원의 배송 상태가 궁금합니다.",alternate,account,null);
+        var risk = linked("500FFFFFFFFFFFFFFF",now,"주문 금액과 카드 청구 금액이 다릅니다.",contact,account,"F-ONE");
+        var wrongOrder = linked("500GGGGGGGGGGGGGGG",now,"배송 상태가 궁금합니다.",contact,account,"F-OTHER");
+        var wrongAccount = linked("500HHHHHHHHHHHHHHH",now,"배송 상태가 궁금합니다.",contact,"001BBBBBBBBBBBBBBB","F-SHIP-12");
+        var contradictory = linked("500IIIIIIIIIIIIIII",now,"F-ONE의 배송 상태가 궁금합니다.",contact,account,"F-SHIP-12");
+        var checkout = linked("500JJJJJJJJJJJJJJJ",now,"오늘 인증 화면에서 59,000원 결제 중 멈췄어요.",contact,account,null);
+        var missingBody = make("500AAAAAAAAAAAAAAB",now);
+        missingBody.add("Description",JsonNull.INSTANCE);
+        var feed = new ArrayList<JsonObject>();
+        var adapter = new ResolutionAgent.Adapter(ResolutionAgent.FIXED,SalesforceAutoIntakeTest::mixedDecision);
+        try (var flow = new ResolutionWorkflow(root,adapter)) {
+            var intake = flow.actor("crm-intake");
+            var watcher = new SalesforceAutoIntake(root,flow,intake,q -> VocIntake.JSON.toJsonTree(feed).getAsJsonArray());
+            watcher.poll();
+            feed.addAll(List.of(missingBody,policy,shipping,question,risk,wrongOrder,wrongAccount,contradictory,checkout));
+            watcher.poll();
+            check(!await(root,missingBody,"HELD").has("model_phase"),"본문 없는 문의를 기록하고 나머지 문의의 접수를 계속함");
+            check(await(root,policy,"READY").has("draft"),"일반 반품 정책 초안");
+            check("F-SHIP-12".equals(value(await(root,shipping,"READY"),"order_id")),"CRM 연결과 소유권을 대조한 배송 초안");
+            check(await(root,checkout,"READY").has("draft"),"주문번호 없이 소유한 결제 시도의 독립 원본으로 초안");
+            check(!await(root,wrongOrder,"WAITING_TEAM").has("draft"),"다른 고객 주문 연결 차단");
+            check(!await(root,wrongAccount,"WAITING_TEAM").has("draft"),"연락처와 계정 불일치 차단");
+            check(!await(root,contradictory,"WAITING_TEAM").has("draft"),"원문과 CRM 주문 연결 불일치 차단");
+
+            var held = await(root,risk,"WAITING_APPROVAL");
+            var task = held.getAsJsonObject("staff_task");
+            String caseId = caseId(risk);
+            String taskId = value(task,"id"), proof = value(task,"evidence_fingerprint");
+            check(!held.has("draft") && !held.has("operation") && value(task,"kind").equals("PAYMENT_APPROVAL") &&
+                value(task,"state").equals("PENDING_APPROVAL") && value(task,"assignee").equals("PAYMENT-TEST-001") &&
+                value(task,"body").contains("79000원") && value(task,"body").contains("89000원"), "결제 권한자의 현재 판단 요청");
+            var paymentReviewer = flow.actor("payment");
+            var projected = flow.list(paymentReviewer).getAsJsonArray("cases").asList().stream()
+                .map(JsonElement::getAsJsonObject).filter(c -> caseId.equals(value(c,"case_identity"))).findFirst().orElseThrow();
+            check(value(projected,"case_number").equals(value(risk,"CaseNumber")) && NextAction.bool(projected,"can_payment_decide"),
+                "결제 담당자 화면용 문의 번호와 권한");
+            var approval = ResolutionWorkflow.json("case_identity",caseId,"task_id",taskId,
+                "evidence_fingerprint",proof,"decision","REINVESTIGATE");
+            reject(() -> flow.teamReport(intake,approval), "접수 계정에 결제 판단 권한 없음");
+            var wrongProof = approval.deepCopy();
+            wrongProof.addProperty("evidence_fingerprint","forged");
+            reject(() -> flow.teamReport(paymentReviewer,wrongProof), "다른 근거 거부");
+            payment.addProperty("amount",99000);
+            records(systems,"order-payments",payment);
+            reject(() -> flow.teamReport(paymentReviewer,approval), "변경된 최신 결제 원본의 오래된 승인 거부");
+            payment.addProperty("amount",89000);
+            records(systems,"order-payments",payment);
+
+            var waiting = await(root,question,"WAITING_CUSTOMER");
+            check(value(waiting,"question_field").equals("size"),"여러 본인 주문 후보에서 필요한 사이즈 하나만 질문");
+            check(waiting.get("model_phase").getAsInt() == 1,"자동 접수의 첫 번째 조사");
+            watcher.poll();
+            var restartedWatcher = new SalesforceAutoIntake(root,flow,intake,q -> VocIntake.JSON.toJsonTree(feed).getAsJsonArray());
+            restartedWatcher.poll();
+            check(flow.list(intake).getAsJsonArray("cases").size() == 9,"중복 조회와 감시 재시작으로 문의가 늘지 않음");
+            check(value(stored(root,risk).getAsJsonObject("staff_task"),"id").equals(taskId) &&
+                stored(root,risk).get("model_phase").getAsInt() == 1,"중복 수신으로 결제 판단 요청과 조사가 복제되지 않음");
+
+            var reply = ResolutionWorkflow.json("case_identity",caseId(question),"answer","L");
+            reject(() -> flow.answer(flow.actor("customer-other"),reply), "다른 고객의 추가 답변 거부");
+            var owner = flow.actor("customer-ambiguous");
+            var resumed = flow.answer(owner,reply);
+            check(value(resumed,"case_identity").equals(caseId(question)),"확인된 소유자의 응답은 같은 문의를 재개");
+            var answered = await(root, question, "READY");
+            check(value(answered,"order_id").equals("F-AMB-L") && answered.get("model_phase").getAsInt()==2 &&
+                value(answered,"body").equals(value(question,"Description")),"추가 답변과 현재 원본을 대조하고 원문 보존");
+
+            flow.teamReport(paymentReviewer,approval);
+            var rechecked = await(root,risk,"HELD");
+            check(rechecked.get("model_phase").getAsInt()==2 && !rechecked.has("operation") &&
+                value(rechecked.getAsJsonObject("staff_task"),"id").equals(taskId),"같은 문의에서 읽기 전용으로 결제 충돌 재확인");
+            flow.teamReport(paymentReviewer,approval);
+            check(stored(root,risk).get("model_phase").getAsInt()==2,"같은 판단 응답은 중복 실행하지 않음");
+        }
+        System.out.println("PASS 혼합 신규 문의 9건, 소유권·원본 검증, 중복, 추가 응답, 결제 승인 대기와 재조사");
+    }
+
+    private static void queueOverflow() throws Exception {
+        Path root = ResolutionPortalTest.fixture();
+        var release = new CountDownLatch(1);
+        var fixed = ResolutionPortalTest.fixed();
+        var adapter = new ResolutionAgent.Adapter(ResolutionAgent.FIXED,input -> {
+            if (!release.await(10,TimeUnit.SECONDS)) throw new AssertionError("조사 대기열 시험 시간 초과");
+            return fixed.model().decide(input);
+        });
+        var feed = new JsonArray();
+        try (var flow = new ResolutionWorkflow(root,adapter)) {
+            var intake = flow.actor("crm-intake");
+            var watcher = new SalesforceAutoIntake(root,flow,intake,q -> feed);
+            watcher.poll();
+            for (int i=0;i<16;i++) feed.add(make("500" + String.format("%015d",i),Instant.now().toString()));
+            watcher.poll();
+            long queued = flow.list(intake).getAsJsonArray("cases").asList().stream().map(JsonElement::getAsJsonObject)
+                .filter(row -> value(row,"status").equals("RECEIVED")).count();
+            check(queued == 3,"작업 대기열이 가득 차도 3건이 접수 상태로 보존");
+            var scheduler = Executors.newSingleThreadScheduledExecutor();
+            try {
+                scheduler.scheduleWithFixedDelay(watcher::tick,0,50,TimeUnit.MILLISECONDS);
+                release.countDown();
+                for (var row : feed) {
+                    var done = await(root,row.getAsJsonObject(),"READY");
+                    check(done.get("model_phase").getAsInt()==1,"후속 자동 주기에 한 번 조사");
+                }
+            } finally {
+                scheduler.shutdownNow();
+                scheduler.awaitTermination(2,TimeUnit.SECONDS);
+            }
+        } finally {
+            release.countDown();
+        }
+        System.out.println("PASS 16건 연속 접수와 작업 대기열 초과분 자동 처리");
+    }
+
+    private static JsonObject mixedDecision(JsonObject input) throws Exception {
+        String body = value(input,"original");
+        if (body.contains("반품 신청 기간") || body.contains("인증 화면")) return ResolutionPortalTest.fixed().model().decide(input);
+        var observed = input.getAsJsonArray("observations");
+        var tools = input.getAsJsonObject("tools");
+        check(!input.toString().contains("003AAAAAAAAAAAAAAA") && !input.toString().contains("001AAAAAAAAAAAAAAA"),"모델에는 연결 식별자를 전달하지 않음");
+        boolean payment = body.contains("청구 금액");
+        String reason = payment ? "PAYMENT_RECONCILIATION" : "SHIPMENT_STATUS";
+        String step = payment ? "READ_PAYMENT_RECONCILIATION" : "SEARCH_OWN_ORDER";
+        var decision = ResolutionWorkflow.json("step",step,"argument","NONE");
+        JsonArray evidence = new JsonArray();
+        if (observed.isEmpty() && !tools.has(step)) advice(decision,"HANDOFF","SHIPPING",body);
+        if (!observed.isEmpty()) {
+            var last = observed.get(observed.size()-1).getAsJsonObject();
+            var options = last.getAsJsonArray("options");
+            if (options.contains(new JsonPrimitive("ASK:size"))) {
+                advice(decision,"ASK","size",body);
+                evidence.add(last.get("id"));
+            } else if (options.contains(new JsonPrimitive("DRAFT:NONE"))) {
+                decision.addProperty("step","DRAFT");
+                evidence.add(last.get("id"));
+            } else if (value(last,"status").equals("VERIFIED") && value(last,"tool").equals("SEARCH_OWN_ORDER")) {
+                decision.addProperty("step","READ_SHIPMENT");
+            } else {
+                advice(decision,"HANDOFF","ORDER",body);
+                evidence.add(last.get("id"));
+            }
+        }
+        decision.add("evidence",evidence);
+        if (input.has("scope_segments")) {
+            var scope = new JsonArray();
+            scope.add(ResolutionWorkflow.json("segment","S1","quote",body,"need",reason,"role","REQUEST"));
+            decision.add("scope",scope);
+        }
+        return decision;
+    }
+
+    private static void advice(JsonObject decision, String step, String argument, String body) {
+        decision.addProperty("step",step);
+        decision.addProperty("argument",argument);
+        var details = ResolutionWorkflow.json("quote",body,"target","배송 상태","reason","대상 주문을 확인할 단서가 필요합니다.",
+            "missing_source","해당 문의의 주문 연결 원본","required_lookup","NONE");
+        if (step.equals("HANDOFF")) details.addProperty("check","배송 상태를 확인할 주문 연결 원본을 대조해 주세요.");
+        decision.add("details",details);
+    }
+
+    private static void records(Path systems,String name,JsonObject... rows) throws Exception {
+        var data = new JsonObject();
+        data.add("records",VocIntake.JSON.toJsonTree(rows));
+        WorkLifecycle.persist(systems.resolve(name+".json"),data);
+    }
+
+    @FunctionalInterface private interface Action { void run() throws Exception; }
+
+    private static void reject(Action action,String message) throws Exception {
+        try {
+            action.run();
+            throw new AssertionError(message);
+        } catch (IllegalArgumentException rejected) {
+            check(!rejected.getMessage().isBlank(),message);
+        }
+    }
+
+    private static String value(JsonObject row,String field) { return VocIntake.string(row,field); }
+
+    private static String caseId(JsonObject source) { return ResolutionWorkflow.crmIdentity(value(source,"Id")); }
+
+    private static JsonObject stored(Path root,JsonObject source) throws Exception {
+        return VocInboxRunner.read(root.resolve("cases").resolve(caseId(source)+".json"));
+    }
+
+    private static JsonObject await(Path root,JsonObject source,String expected) throws Exception {
+        Instant limit = Instant.now().plusSeconds(12);
+        do {
+            var row = stored(root,source);
+            String status = value(row,"status");
+            if (!Set.of("INVESTIGATING","RECEIVED").contains(status)) {
+                check(status.equals(expected),value(source,"Id") + " 예상 상태 " + expected + ", 실제 " + status +
+                    (row.has("model_history") ? " · "+row.get("model_history") : ""));
+                return row;
+            }
+            Thread.sleep(20);
+        } while (Instant.now().isBefore(limit));
+        throw new AssertionError("자동 조사 종료 시간 초과: "+value(source,"Id"));
+    }
+
+    private static JsonObject linked(String id,String time,String body,String contact,String account,String order) {
+        var row = make(id,time);
+        row.addProperty("Description",body);
+        row.addProperty("ContactId",contact);
+        row.addProperty("AccountId",account);
+        row.addProperty("Order_Number__c",order);
+        return row;
+    }
+
     static JsonObject make(String id,String time) {
-        var row=ResolutionWorkflow.json("Id",id,"Subject","[FASHION-AUTO-TEST] 가상 문의","CaseNumber","00000","Description","반품 신청 기간이 며칠인지 규정이 궁금합니다.","Origin","Web","CreatedDate",time);
+        var row=ResolutionWorkflow.json("Id",id,"Subject","[FASHION-AUTO-TEST] 가상 문의","CaseNumber",id.substring(3, 8),"Description","반품 신청 기간이 며칠인지 규정이 궁금합니다.","Origin","Web","CreatedDate",time);
         for(String key:List.of("Product__c","Order_Number__c","ContactId","AccountId","AssetId")) row.add(key,JsonNull.INSTANCE);
         return row;
     }

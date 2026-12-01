@@ -37,7 +37,7 @@ final class SalesforceAutoIntake {
     }
 
     private static String text(JsonObject row,String key) { return VocIntake.string(row,key); }
-    private static Instant created(JsonObject row) {
+    static Instant created(JsonObject row) {
         return Instant.parse(text(row,"CreatedDate").replaceFirst("([+-]\\d{2})(\\d{2})$","$1:$2"));
     }
     private static String id(JsonObject row) {
@@ -63,10 +63,14 @@ final class SalesforceAutoIntake {
     }
 
     void poll() throws Exception {
-        try(var channel=FileChannel.open(root.resolve(".salesforce-poll.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE);
+        Path lockPath = root.resolve(".salesforce-poll.lock");
+        VocInboxRunner.noLinks(lockPath);
+        VocInboxRunner.noLinks(checkpoint());
+        try(var channel=FileChannel.open(lockPath,StandardOpenOption.CREATE,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
             var lock=channel.tryLock()){
             if(lock==null)return;
             if(Files.exists(root.resolve("stop"))){health="접수 중지";return;}
+            workflow.dispatchSalesforceBacklog(actor);
             if(!Files.exists(checkpoint())){
                 WorkLifecycle.persist(checkpoint(),baseline());
                 health="새 문의 대기";

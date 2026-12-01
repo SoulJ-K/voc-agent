@@ -20,6 +20,7 @@ final class ResolutionInvestigation {
                 case READ_PICKUP -> Set.of(ResolutionCompletion.Need.ORDER_RECORD, ResolutionCompletion.Need.PICKUP_STOCK);
                 case READ_SHIPMENT -> Set.of(ResolutionCompletion.Need.ORDER_RECORD, ResolutionCompletion.Need.SHIPMENT_STATUS);
                 case READ_REFUND -> Set.of(ResolutionCompletion.Need.REFUND_BREAKDOWN);
+                case READ_PAYMENT_RECONCILIATION -> Set.of(ResolutionCompletion.Need.PAYMENT_RECONCILIATION);
                 case READ_PRODUCT_SPEC -> Set.of(ResolutionCompletion.Need.valueOf(ResolutionProduct.Attribute.valueOf(argument).need));
                 case READ_POLICY -> Set.of(ResolutionCompletion.Need.valueOf(argument));
                 case SEARCH_OWN_CHECKOUT -> {
@@ -56,7 +57,6 @@ final class ResolutionInvestigation {
     }
 
     Lookup observe(ResolutionAgent.Decision decision) throws Exception {
-        VocIntake.require(!row.has("crm_subject"), "Salesforce 문의에는 별도 가상 업무 원본을 사용할 수 없습니다");
         VocIntake.require(queries.add(decision.step().name() + ":" + decision.argument()), "같은 조회를 반복했습니다");
         String id = "O" + (observations.size() + 1);
         Lookup result = read(id, decision.step(), decision.argument());
@@ -109,7 +109,8 @@ final class ResolutionInvestigation {
 
     static boolean accountRequired(ResolutionAgent.Step step) {
         return Set.of(ResolutionAgent.Step.SEARCH_OWN_ORDER,ResolutionAgent.Step.READ_PICKUP,
-            ResolutionAgent.Step.READ_SHIPMENT,ResolutionAgent.Step.READ_REFUND,ResolutionAgent.Step.SEARCH_OWN_CHECKOUT).contains(step);
+            ResolutionAgent.Step.READ_SHIPMENT,ResolutionAgent.Step.READ_REFUND,ResolutionAgent.Step.SEARCH_OWN_CHECKOUT,
+            ResolutionAgent.Step.READ_PAYMENT_RECONCILIATION).contains(step);
     }
 
     private Lookup product(String id,ResolutionAgent.Step step,String arg) throws Exception {
@@ -138,6 +139,8 @@ final class ResolutionInvestigation {
         try {
             VocIntake.require(!value(row,"customer").startsWith("guest:") || !accountRequired(step),
                 "비로그인에는 계정 조회 권한이 없습니다");
+            if (row.has("crm_subject") && accountRequired(step))
+                VocIntake.require(salesforceOwner(sources, row), "Salesforce 연결의 현재 소유권을 확인해야 합니다");
             return switch (step) {
                 case SEARCH_OWN_ORDER -> order(id, step, argument);
                 case READ_PICKUP -> pickup(id, step, argument, boundOrder());
@@ -146,6 +149,7 @@ final class ResolutionInvestigation {
                 case READ_PRODUCT_SPEC -> product(id,step,argument);
                 case READ_POLICY -> policy(id, step, argument);
                 case SEARCH_OWN_CHECKOUT -> checkout(id, step, argument);
+                case READ_PAYMENT_RECONCILIATION -> reconcile(sources, row, id, step, argument);
                 default -> throw new IllegalArgumentException("읽기 작업만 실행 가능");
             };
         } catch (java.io.IOException | IllegalArgumentException | IllegalStateException | DateTimeException failure) {
@@ -160,6 +164,7 @@ final class ResolutionInvestigation {
             case READ_PICKUP -> "주문·매장 접수·재고 원본";
             case READ_SHIPMENT -> "배송사 원본·위치 조회 정책";
             case READ_REFUND -> "반품 정산·결제 환불 원본";
+            case READ_PAYMENT_RECONCILIATION -> "주문 금액·별도 결제 원본";
             case READ_PRODUCT_SPEC -> "선택 옵션 공식 상품 원본";
             case READ_POLICY -> argument.equals("RETURN_POLICY") ? "반품 정책 원본" : "결제 정책 원본";
             case SEARCH_OWN_CHECKOUT -> "결제 시도·별도 결제사 인증·연결 주문 원본";
@@ -172,7 +177,7 @@ final class ResolutionInvestigation {
             case READ_PICKUP -> ResolutionAgent.Team.STORE_OPERATIONS;
             case READ_SHIPMENT -> ResolutionAgent.Team.SHIPPING;
             case READ_PRODUCT_SPEC -> ResolutionAgent.Team.PRODUCT;
-            case READ_REFUND, SEARCH_OWN_CHECKOUT -> ResolutionAgent.Team.PAYMENT;
+            case READ_REFUND, SEARCH_OWN_CHECKOUT, READ_PAYMENT_RECONCILIATION -> ResolutionAgent.Team.PAYMENT;
             case READ_POLICY -> argument.equals("PAYMENT_GUIDANCE") ? ResolutionAgent.Team.PAYMENT : ResolutionAgent.Team.ORDER;
             default -> ResolutionAgent.Team.ORDER;
         };
@@ -198,7 +203,8 @@ final class ResolutionInvestigation {
         var reply = row.getAsJsonObject("answer");
         String field = value(reply, "field"), given = value(reply, "value");
         if (!Set.of("order_reference", "size", "item", "store").contains(field)) return search.orders();
-        if (field.equals("order_reference") && search.orders().isEmpty()) {
+        if (field.equals("order_reference") && search.orders().isEmpty() && !row.has("crm_source")
+                && search.clues().stream().noneMatch(c -> c.startsWith("서로 다른"))) {
             var exact = sources.ownOrder(value(row, "customer"), given);
             return exact == null ? List.of() : List.of(exact);
         }
@@ -213,12 +219,57 @@ final class ResolutionInvestigation {
 
     static ResolutionSources.Search orderSearch(ResolutionSources sources,JsonObject row) throws Exception {
         var context=ResolutionProduct.origin(row);
+        if (row.has("crm_subject")) {
+            VocIntake.require(salesforceOwner(sources, row), "Salesforce 연결의 현재 소유권을 확인해야 합니다");
+            var crm = row.getAsJsonObject("crm_source");
+            if (crm.has("Order_Number__c")) {
+                var order = sources.ownOrder(value(row, "customer"), value(crm, "Order_Number__c"));
+                VocIntake.require(order != null, "Salesforce 연결 주문의 현재 소유권을 확인해야 합니다");
+                var original = sources.search(value(row,"customer"), value(row,"body"), Instant.parse(value(row,"received_at")));
+                VocIntake.require(!original.clues().contains("서로 다른 주문 단서") &&
+                    (!original.clues().contains(ResolutionSources.CLUES.get("id")) || original.orders().contains(order)),
+                    "Salesforce 주문 연결과 원문의 주문 단서가 일치해야 합니다");
+                return new ResolutionSources.Search(List.of(order), List.of("Salesforce 연결과 본인 주문 원본을 대조"));
+            }
+            if (row.has("answer") && value(row.getAsJsonObject("answer"), "field").equals("order_reference")) {
+                String reference = value(row.getAsJsonObject("answer"), "value");
+                return sources.search(value(row,"customer"), value(row,"body") + "\n" + reference,
+                    Instant.parse(value(row,"received_at")));
+            }
+        }
         if (context.has("order_id")) {
             var order=sources.ownOrder(value(row,"customer"),value(context,"order_id"));
             VocIntake.require(order!=null,"접수 당시 소유한 주문의 현재 읽기 권한이 필요합니다");
             return new ResolutionSources.Search(List.of(order),List.of("서버가 확인한 본인 주문 상세"));
         }
         return sources.search(value(row,"customer"),value(row,"body"),Instant.parse(value(row,"received_at")));
+    }
+
+    static boolean salesforceOwner(ResolutionSources sources, JsonObject row) throws Exception {
+        return row.has("crm_source") && !value(row,"customer").startsWith("guest:") &&
+            value(row,"customer").equals(sources.salesforceCustomer(row.getAsJsonObject("crm_source")));
+    }
+
+    private Lookup reconcile(ResolutionSources sources, JsonObject row, String id, ResolutionAgent.Step step, String arg) throws Exception {
+        VocIntake.require(row.has("crm_subject"), "Salesforce 문의의 결제 대조가 필요합니다");
+        var search = orderSearch(sources, row);
+        var orders = matchingOrders(sources, row, search);
+        if (orders.size() != 1) return orderCandidates(id, step, arg, search, orders);
+        var order = orders.getFirst();
+        var payment = sources.orderPayment(value(order,"id"));
+        if (payment == null || !value(row,"customer").equals(value(payment,"customer")) ||
+            !"KRW".equals(value(order,"currency")) || !order.get("currency").equals(payment.get("currency")) ||
+            !"CAPTURED".equals(value(payment,"status")))
+            return missing(id,step,arg,"UNAVAILABLE",source(step,arg),"동일 소유자의 같은 주문에 대한 결제 매입 원본을 확인하지 못했습니다.",team(step,arg));
+        long ordered = WorkLedger.integer(order,"amount"), captured = WorkLedger.integer(payment,"amount");
+        VocIntake.require(ordered > 0 && captured > 0,"양쪽 원본의 금액이 필요합니다");
+        var binding = ResolutionWorkflow.json("order_amount", Long.toString(ordered), "payment_amount", Long.toString(captured));
+        binding.addProperty("amount_conflict", ordered != captured);
+        binding.add("order", order);
+        binding.add("payment", payment);
+        binding.add("crm_source", row.get("crm_source"));
+        String finding = "동일 주문의 주문 원본 금액 " + ordered + "원, 결제사 매입 원본 금액 " + captured + "원.";
+        return verified(id,step,arg,finding,binding,ordered == captured ? new String[]{"DRAFT:NONE"} : new String[0]);
     }
 
     private Lookup order(String id, ResolutionAgent.Step step, String arg) throws Exception {
@@ -230,15 +281,21 @@ final class ResolutionInvestigation {
             var order = candidates.getFirst();
             return verified(id, step, arg, note + " 관련 매장 또는 배송 원본을 이어서 조회할 수 있습니다.", order);
         }
+        return orderCandidates(id, step, arg, search, candidates);
+    }
+
+    private Lookup orderCandidates(String id, ResolutionAgent.Step step, String arg, ResolutionSources.Search search,
+                                   List<JsonObject> candidates) {
+        String note = "본인 주문 검색 단서 " + search.clues() + ", 확인 후보 " + candidates.size() + "건.";
         if (candidates.isEmpty()) {
             // Multiple contradictory clues do not justify discarding them in favor of an identifier alone.
             boolean contradictory = search.clues().stream().anyMatch(c -> c.startsWith("서로 다른") || c.startsWith("금액을"));
             return missing(id, step, arg, "NO_MATCH", source(step, arg), note,
-                ResolutionAgent.Team.ORDER, contradictory ? new String[0] : new String[]{"ASK:order_reference"});
+                team(step,arg), contradictory ? new String[0] : new String[]{"ASK:order_reference"});
         }
         List<String> fields = List.of("size", "item", "store").stream().filter(key ->
             candidates.stream().map(order -> value(order, key)).distinct().count() > 1).toList();
-        return missing(id, step, arg, "AMBIGUOUS", source(step, arg), note, ResolutionAgent.Team.ORDER,
+        return missing(id, step, arg, "AMBIGUOUS", source(step, arg), note, team(step,arg),
             fields.stream().map(key -> "ASK:" + key).toArray(String[]::new));
     }
 
@@ -267,7 +324,7 @@ final class ResolutionInvestigation {
             + ", 전산상 가능 시각 " + ResolutionWorkflow.displayTime(earliest) + ", 매장 접수증 "
             + value(pickup, "store_receipt") + ", 픽업 목록 표시 " + (NextAction.bool(pickup, "pickup_visible") ? "확인" : "미확인") + ".";
         return verified(id, step, arg, note, binding,
-            policy != null && stock >= 0 && (reserved || stock > 0) && !earliest.atZone(ResolutionSources.SEOUL).toLocalDate()
+            !row.has("crm_subject") && policy != null && stock >= 0 && (reserved || stock > 0) && !earliest.atZone(ResolutionSources.SEOUL).toLocalDate()
                 .isAfter(Instant.parse(value(row, "received_at")).atZone(ResolutionSources.SEOUL).toLocalDate())
                 ? new String[]{"REQUEST_STORE:NONE"} : new String[0]);
     }
@@ -284,7 +341,7 @@ final class ResolutionInvestigation {
         binding.add("policy", policy == null ? JsonNull.INSTANCE : policy);
         String option = policy == null ? "" : switch (status) {
             case "IN_TRANSIT" -> "DRAFT:NONE";
-            case "OVERDUE" -> NextAction.bool(policy, "allow_trace") ? "REQUEST_CARRIER_TRACE:NONE" : "";
+            case "OVERDUE" -> !row.has("crm_subject") && NextAction.bool(policy, "allow_trace") ? "REQUEST_CARRIER_TRACE:NONE" : "";
             default -> "";
         };
         return verified(id, step, arg, "배송사 상태 " + status + ".", binding, option.isEmpty() ? new String[0] : new String[]{option});
@@ -298,6 +355,10 @@ final class ResolutionInvestigation {
 
     private Lookup refund(String id, ResolutionAgent.Step step, String arg) throws Exception {
         var matches = sources.refunds(value(row, "customer"), value(row, "body"), Instant.parse(value(row, "received_at")));
+        if (row.has("crm_source") && row.getAsJsonObject("crm_source").has("Order_Number__c")) {
+            String order = value(orderSearch(sources,row).orders().getFirst(),"id");
+            matches = matches.stream().filter(refund -> order.equals(value(refund,"order_id"))).toList();
+        }
         if (matches.size() != 1) return missing(id, step, arg, matches.isEmpty() ? "NO_MATCH" : "AMBIGUOUS",
             source(step, arg), "본인 반품 후보 " + matches.size() + "건. 상품과 환불일로 한 건을 특정하지 못했습니다.", team(step, arg));
         var invoice = matches.getFirst();
@@ -314,6 +375,9 @@ final class ResolutionInvestigation {
     }
 
     private Lookup checkout(String id, ResolutionAgent.Step step, String arg) throws Exception {
+        if (row.has("crm_source") && row.getAsJsonObject("crm_source").has("Order_Number__c"))
+            return missing(id,step,arg,"UNAVAILABLE",source(step,arg),
+                "주문이 연결된 문의의 결제 금액은 해당 주문의 결제 원본에서 대조해야 합니다.",team(step,arg));
         String period = row.has("answer") && value(row.getAsJsonObject("answer"), "field").equals("attempt_period")
             ? value(row.getAsJsonObject("answer"), "value") : null;
         var candidates = sources.checkouts(value(row, "customer"), value(row, "body"), Instant.parse(value(row, "received_at")), period);

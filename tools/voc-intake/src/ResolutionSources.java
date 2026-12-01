@@ -65,9 +65,14 @@ final class ResolutionSources {
                 if (published.has(key)) terms.add(value(published, key));
             }
             for (String raw : terms) {
-                boolean present = key.equals("size")
-                    ? Pattern.compile("(?i)(?<![A-Z0-9])" + Pattern.quote(raw) + "(?![A-Z0-9])").matcher(body).find()
-                    : text.contains(normal(raw));
+                boolean present = switch (key) {
+                    case "size", "id" -> {
+                        String allowed = key.equals("id") ? "A-Z0-9-" : "A-Z0-9";
+                        yield Pattern.compile("(?i)(?<![" + allowed + "])" + Pattern.quote(raw) +
+                            "(?![" + allowed + "])").matcher(body).find();
+                    }
+                    default -> text.contains(normal(raw));
+                };
                 if (present) matched.add(raw);
             }
             if (matched.size() > 1) return new Search(List.of(), List.of("서로 다른 주문 단서"));
@@ -153,6 +158,21 @@ final class ResolutionSources {
         if (!order.matches("[A-Za-z0-9-]{3,64}")) return null;
         JsonObject found = unique("orders.json", "id", order.toUpperCase(Locale.ROOT));
         return found != null && customer.equals(value(found, "customer")) ? found : null;
+    }
+
+    String salesforceCustomer(JsonObject source) throws Exception {
+        var file = directory.resolve("salesforce-customer-links.json");
+        VocInboxRunner.noLinks(file);
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS) || !source.has("ContactId") || !source.has("AccountId"))
+            return null;
+        String contact = value(source, "ContactId"), account = value(source, "AccountId");
+        if (!contact.matches("003[A-Za-z0-9]{15}") || !account.matches("001[A-Za-z0-9]{15}")) return null;
+        var link = unique("salesforce-customer-links.json", "contact_id", contact);
+        return link != null && account.equals(value(link, "account_id")) ? value(link, "customer") : null;
+    }
+
+    JsonObject orderPayment(String order) throws Exception {
+        return unique("order-payments.json", "order_id", order);
     }
 
     private static final Pattern CHECKOUT_DATE = Pattern.compile(DAY + "(?:\\s*" + PERIOD + ")?(?=[^.!?]{0,12}(?:결제|카드|인증|시도))");
