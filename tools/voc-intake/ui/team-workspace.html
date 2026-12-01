@@ -39,7 +39,7 @@ function group(title,items){
   return '<section class="panel"><h2>'+title+' <span class="badge">'+items.length+'건</span></h2>'+ (items.map(({r,q})=>'<a class="row" href="'+locationFor(r)+(q?'/'+esc(q.id):'')+'"><small>'+esc(label(r))+' · 담당 '+esc(r.owner)+'</small><strong>'+esc(q?q.body:r.subject)+'</strong>'+esc(q?q.from+' → '+q.target+' · '+q.status:r.headline)+'</a>').join('')||'<p class="meta">표시할 항목이 없습니다.</p>')+'</section>';
 }
 function waitingForPerson(r){
-  return humanStatuses.has(r.status)||r.staff_task?.state==='WAITING'||r.can_accept_transfer||
+  return humanStatuses.has(r.status)||r.collaboration?.mentioned||r.collaboration?.can_accept_transfer||r.staff_task?.state==='WAITING'||r.can_accept_transfer||
     r.threads.some(q=>q.pending??!q.answer);
 }
 function dashboardCases(cases,scope,team){
@@ -138,7 +138,11 @@ function teamWork(){
   const received=all.filter(x=>x.q.target===data.team),sent=all.filter(x=>x.q.from===data.team);
   const transfers=data.cases.filter(r=>r.can_accept_transfer).map(r=>({r}));
   const owned=data.cases.filter(r=>r.my_work).map(r=>({r}));
-  return group('우리 팀에 들어온 질문',received)+group('우리 팀이 보낸 질문',sent)+
+  const mentions=data.cases.filter(r=>r.collaboration?.mentioned).map(r=>({r}));
+  const individualTransfers=data.cases.filter(r=>r.collaboration?.can_accept_transfer).map(r=>({r}));
+  return (mentions.length?group('나 또는 우리 팀이 태그된 문의',mentions):'')+
+    (individualTransfers.length?group('수락할 개인 이관',individualTransfers):'')+
+    group('우리 팀에 들어온 질문',received)+group('우리 팀이 보낸 질문',sent)+
     (transfers.length?group('수락할 부서 인계',transfers):'')+group('담당 문의',owned);
 }
 function list(personal){
@@ -176,6 +180,34 @@ function detail(r,selected){
   (r.my_work?'<p>처리 결과와 남은 확인 항목은 담당 업무에서 확인하세요.</p>'+(r.can_prepare_report && replies.length?replies.map(q=>'<p><button data-report="'+esc(q.id)+'">이 답변으로 처리 결과 보고</button></p>').join(''):'<button data-report="">담당 업무와 검증 결과 열기</button>')+'<hr>':'')+
   (r.can_accept_transfer && !r.threads.length?'':'<form id="ask"><h2>다른 부서에 질문</h2><label for="target">대상 팀</label><select id="target">'+targets.map(t=>'<option value="'+esc(t)+'">@'+esc(t)+'</option>').join('')+'</select><label for="body">질문 본문</label><textarea id="body" name="body" required maxlength="2000"></textarea><button>질문 남기기</button></form>')+'</section></div>';
 }
+function collaborationPanel(r){
+  const c=r.collaboration;
+  if(!c)return '';
+  const people=(c.person_targets||[]).map(p=>
+    '<option value="'+esc(p.account)+'">'+esc(p.display_name+' · '+p.team)+'</option>').join('');
+  const targets=(c.team_targets||[]).map(t=>'<option value="team:'+esc(t)+'">@'+esc(t)+'</option>').join('')+
+    (c.person_targets||[]).map(p=>'<option value="person:'+esc(p.account)+'">@'+esc(p.display_name+' · '+p.team)+'</option>').join('');
+  const comments=(c.comments||[]).map(m=>'<li><strong>'+esc(m.author+' · '+m.team)+'</strong> <small>'+esc(time(m.at))+'</small>'+
+    (m.target_team||m.target_account?'<p class="meta">@'+esc(m.target_team||
+      (c.person_targets||[]).find(p=>p.account===m.target_account)?.display_name||m.target_account)+'</p>':'')+
+    '<p class="quote">'+esc(m.body)+'</p></li>').join('');
+  const attention=c.mentioned?'<p class="blocker">나 또는 우리 팀이 태그된 문의입니다.</p>':'';
+  const transfer=c.transfer;
+  const transferLabels={PENDING:'수락 대기',ACCEPTED:'수락됨',DECLINED:'거절됨',OVERDUE:'기한 경과',EXPIRED:'기한 경과'};
+  return '<section><h3>직원 댓글</h3>'+attention+(comments?'<ol>'+comments+'</ol>':'<p class="meta">아직 등록된 댓글이 없습니다.</p>')+
+    (c.can_comment?'<form data-resolution="comment"><label for="comment-target">태그할 팀 또는 권한자</label>'+
+      '<select id="comment-target" name="target"><option value="">태그 없이 댓글</option>'+targets+'</select>'+
+      '<label for="comment-body">댓글 내용</label><textarea id="comment-body" name="body" required maxlength="2000"></textarea>'+
+      '<button>댓글 등록</button></form>':'')+
+    (transfer?'<h3>담당 이관</h3><p>'+esc(transfer.to_account+' · '+(transferLabels[transfer.status]||transfer.status))+'</p>':'')+
+    (c.can_request_transfer?'<form data-resolution="transfer-request"><label for="case-transfer-target">이관할 직원</label>'+
+      '<select id="case-transfer-target" name="account" required><option value="">직원을 선택하세요</option>'+people+'</select>'+
+      '<label for="case-transfer-due">수락 기한 (한국 시간)</label><input id="case-transfer-due" name="due" type="datetime-local" required>'+
+      '<button>이관 요청</button></form>':'')+
+    (c.can_accept_transfer?'<form data-resolution="transfer-decision"><label for="case-transfer-decision">이관 응답</label>'+
+      '<select id="case-transfer-decision" name="decision" required><option value="">응답을 선택하세요</option>'+
+      '<option value="ACCEPT">수락</option><option value="DECLINE">거절</option></select><button>응답 등록</button></form>':'')+'</section>';
+}
 function resolutionDetail(r){
   const d=r.draft_edit;
   const originalCase=sfCase(r);
@@ -185,6 +217,7 @@ function resolutionDetail(r){
     if(r.question)action='<form data-resolution="answer"><label for="resolution-answer">'+esc(r.question)+'</label><input id="resolution-answer" name="answer" required maxlength="100"> <button>답변 등록</button></form>';
     if(r.guidance)action+='<h2>받은 가상 고객 안내</h2><p class="quote">'+esc(r.guidance)+'</p>';
   }else{
+    action+=collaborationPanel(r);
     if(r.customer_question && r.status==='WAITING_CUSTOMER')action+='<h3>고객에게 확인할 내용</h3><p>'+esc(r.customer_question)+'</p>';
     if(r.task && !r.can_finish)action+='<h3>매장 협업 업무</h3><p>'+esc(r.task.body)+'</p>';
     if(r.staff_task)action+='<h3>담당 팀 확인 업무</h3><p>'+esc(r.staff_task.body)+'</p>';
@@ -228,7 +261,7 @@ function resolutionDetail(r){
       e.data.step+(e.data.argument==='NONE'?'':' · '+e.data.argument)+' · '+(e.data.evidence.join(', ')||'원본 선택 전'):
       e.data.status||e.type)+'</p></li>').join('')+'</ol></details>':'';
   return '<div class="head"><h1>'+esc(r.subject)+'</h1><a href="#personal">작업함으로</a></div><div class="panel detail"><section>'+
-    (data.customer_mode?'':'<span class="badge">담당 '+esc(r.owner)+'</span>')+'<p class="meta">'+esc(label(r))+'</p><h3>문의 원문</h3><p class="quote">'+esc(r.description)+'</p>'+
+    (data.customer_mode?'':'<span class="badge">담당 '+esc(r.owner)+(r.assigned_staff?' · '+esc(r.assigned_staff):'')+'</span>')+'<p class="meta">'+esc(label(r))+'</p><h3>문의 원문</h3><p class="quote">'+esc(r.description)+'</p>'+
     origin+'<h3>현재 진행 상황</h3><p class="blocker">'+esc(r.headline)+'</p>'+
     (comparison?'<h3>고객 확인 항목과 근거</h3><ul>'+comparison+'</ul>':'')+
     (facts.length||observations.length?'<h3>확인한 근거와 조회 상태</h3>'+
@@ -253,6 +286,13 @@ async function resolutionSubmit(form,r){
   }else if(kind==='answer')payload.answer=fields.answer.value.trim();
   else if(kind==='product-report')Object.assign(payload,{task_id:r.staff_task.id,attribute:form.dataset.attribute,
     reference:form.dataset.reference,fingerprint:form.dataset.fingerprint});
+  else if(kind==='comment'){
+    const target=fields.target.value;
+    Object.assign(payload,{id:form.dataset.operationId ||= crypto.randomUUID(),body:fields.body.value.trim(),
+      target_team:target.startsWith('team:')?target.slice(5):'',target_account:target.startsWith('person:')?target.slice(7):''});
+  }else if(kind==='transfer-request')Object.assign(payload,{id:form.dataset.operationId ||= crypto.randomUUID(),
+    to_account:fields.account.value,due_at:new Date(fields.due.value+'+09:00').toISOString()});
+  else if(kind==='transfer-decision')Object.assign(payload,{id:r.collaboration.transfer.id,decision:fields.decision.value});
   else if(kind==='payment-decision')Object.assign(payload,{task_id:r.staff_task.id,
     evidence_fingerprint:r.staff_task.evidence_fingerprint,decision:fields.decision.value});
   else if(kind==='team-report')Object.assign(payload,{task_id:r.staff_task.id,report:fields.report.value.trim()});
@@ -280,8 +320,10 @@ async function load(reuseList=false){
   clearTimeout(pollTimer);
   const ticket=++serial,hash=location.hash;
   const [route,id,selected]=hash.slice(1).split('/'),personal=route==='personal',isCase=route==='case';
-  const keep=reuseList && renderedRoute===hash && route!=='case' && route!=='entry';
-  if(!keep){$('content').replaceChildren();$('notice').textContent='';}
+  const keep=reuseList && renderedRoute===hash && !isCase && route!=='entry';
+  const keepDetail=reuseList && renderedRoute===hash && isCase;
+  const previous=keepDetail?data?.cases.find(x=>x.case_identity===id):null;
+  if(!keep&&!keepDetail){$('content').replaceChildren();$('notice').textContent='';}
   let repeat=keep;
   try{
     const response=await fetch('/api/view',{cache:'no-store'});
@@ -296,8 +338,15 @@ async function load(reuseList=false){
     if($('notice').textContent===loadError)$('notice').textContent='';
     loadError=undefined;
     const r=data.cases.find(x=>x.case_identity===id);
-    repeat=(!data.customer_mode&&!isCase&&route!=='entry')||(isCase&&r?.status==='INVESTIGATING');
+    repeat=(!data.customer_mode&&!isCase&&route!=='entry')||(isCase&&(r?.status==='INVESTIGATING'||!!r?.collaboration));
     if(keep){updateLists();return;}
+    if(keepDetail&&r&&previous){
+      const active=document.activeElement?.closest('form');
+      const permissions=row=>[row.can_payment_decide,row.draft_edit?.editable,row.collaboration?.can_comment,
+        row.collaboration?.can_request_transfer,row.collaboration?.can_accept_transfer].join('|');
+      if(JSON.stringify(r)===JSON.stringify(previous))return;
+      if(active&&permissions(r)===permissions(previous)){data.cases[data.cases.indexOf(r)]=previous;return;}
+    }
     renderedRoute=hash;
     $('identity').textContent=data.team+' · '+data.author+(data.author.startsWith('비로그인')?'':' | 가상 계정');$('crumb').textContent='운영지원　/　'+(isCase?'문의 상세':personal?'내 작업함':'대시보드');
     document.querySelectorAll('aside a').forEach(a=>a.toggleAttribute('aria-current',a.hash===(personal?'#personal':'#dashboard')&&!isCase));
@@ -347,7 +396,7 @@ async function load(reuseList=false){
     });
     document.querySelectorAll('[data-report]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const v=await post('/api/open',{case_identity:r.case_identity});location.assign(v.url+(b.dataset.report?'#team-answer/'+b.dataset.report:''));}catch(err){$('notice').textContent=err.message;b.disabled=false;}});
   }catch(err){if(ticket===serial&&hash===location.hash)$('notice').textContent=loadError=err.message;}
-  finally{if(repeat&&ticket===serial&&hash===location.hash)pollTimer=setTimeout(()=>load(!isCase),1800);}
+  finally{if(repeat&&ticket===serial&&hash===location.hash)pollTimer=setTimeout(()=>load(true),1800);}
 }
 addEventListener('hashchange',()=>load());addEventListener('pageshow',()=>load());
 </script></html>

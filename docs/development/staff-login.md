@@ -52,3 +52,28 @@ bash tools/voc-intake/staff-login.sh --resolution-notifications <자동 접수�
 통합 시험 성공은 수신자가 해당 봇과의 Slack 개인 대화창에서 실제 메시지 한 건을 확인하고, 링크에서 해당 문의 상세가 열렸을 때 기록한다. `staff-notification-attempts/<문의 ID>-<업무 ID>.json`의 `SLACK_ACCEPTED`와 `channel`·`message_ts`는 Slack 접수 응답을 대조하는 데 쓴다. `RESULT_UNKNOWN`이면 기존 개인 대화창부터 확인한다. `NOT_SENT`는 개인 대화창 확인 또는 발송 직전 권한 검사에서 멈췄다는 뜻이다. 시도 기록은 상태와 관계없이 자동 재발송을 막으므로 삭제해서 다시 보내지 않는다.
 
 가상 전송기 검사는 활성 프로필 아래의 새 격리 복제본에서 `bash tools/voc-intake/test-inquiry-portal.sh staff-notifications`로 실행한다.
+
+## 자동 접수 문의의 직원 댓글과 개인 이관
+
+가상 협업 작업함은 자동 접수와 같은 새 가상 처리 폴더를 사용한다. 폴더의 `collaboration-staff.json`에는 아래 형식의 가상 직원 등록 정보를 둔다. 팀 소속과 업무 판단 권한을 별도로 기록한다.
+
+```json
+{
+  "synthetic": true,
+  "staff": [
+    {"account":"staff-order","team":"주문팀","display_name":"가상 주문 담당","permissions":[]},
+    {"account":"staff-payment","team":"결제팀","display_name":"가상 결제 검토자","permissions":["PAYMENT_REVIEW"]}
+  ]
+}
+```
+
+등록된 계정마다 고유한 가상 비밀번호를 설정한다. 실행 환경의 `VOC_COLLABORATION_PASSWORDS`에 직원 계정에서 비밀번호로 연결하는 JSON을 전달하며, 비밀번호를 명령 인수·로그·파일에 기록하지 않는다. 기존 가상 직원 로그인과 단일 슬랙 알림 시험은 기존 실행 옵션을 사용한다.
+
+```bash
+bash tools/voc-intake/staff-login.sh --resolution-collaboration <자동 접수와 같은 새 가상 처리 폴더>
+```
+
+1. 현재 담당자가 자동 접수 문의 상세의 **직원 댓글**에서 팀을 태그한다. 태그된 팀이 같은 문의에서 답할 수 있다.
+2. 댓글창에서 해당 문의에 필요한 권한을 가진 개인을 태그한다. 대상자 작업함에 나 또는 우리 팀이 태그된 문의가 표시되고, 담당은 그대로 유지된다.
+3. **이관 요청**으로 개인과 수락 기한을 지정한다. 대상자가 수락하면 문의 담당이 바뀌고 기존 댓글은 같은 문의에 남는다. 결제 판단은 결제 권한과 해당 문의의 담당 권한을 함께 확인한다.
+4. 태그 작업함 표시는 가상 협업 기능에서 확인한다. 실제 슬랙 대화창에 메시지가 도착하는 시험은 별도의 발송 승인 범위를 사용한다.

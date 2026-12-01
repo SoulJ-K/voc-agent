@@ -36,8 +36,30 @@ public final class StaffTeamApp {
         }
     }
 
+    private static void runCollaboration(Path root, Path tool) throws Exception {
+        Path directory = VocInboxRunner.scratchPath(root);
+        var roster = CaseStaffAccess.load(directory);
+        VocIntake.require(!roster.isEmpty(), "가상 직원 목록이 필요합니다");
+        String configured = System.getenv("VOC_COLLABORATION_PASSWORDS");
+        VocIntake.require(configured != null, "가상 직원별 로그인 비밀번호 설정이 필요합니다");
+        var values = VocIntake.parseObject(configured);
+        VocIntake.require(values.keySet().equals(roster.keySet()), "가상 직원마다 로그인 비밀번호 하나가 필요합니다");
+        Map<String, String> pins = new HashMap<>();
+        for (String account : roster.keySet()) pins.put(account, VocIntake.string(values, account));
+        VocIntake.require(new HashSet<>(pins.values()).size() == pins.size(), "가상 직원별 비밀번호는 서로 달라야 합니다");
+        int port = Integer.parseInt(Objects.requireNonNullElse(System.getenv("VOC_STAFF_PORT"), "0"));
+        try (var login = new StaffLogin(new StaffLogin.Credentials(pins), tool.resolve("ui"),
+            account -> InquiryPortal.forResolution(directory, account, tool), port)) {
+            await(login);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path tool=Path.of(System.getProperty("voc.tool.home"));
+        if (args.length == 2 && args[0].equals("--resolution-collaboration")) {
+            runCollaboration(Path.of(args[1]), tool);
+            return;
+        }
         if(args.length==2 && args[0].equals("--resolution-notifications")) {
             runNotifications(Path.of(args[1]),tool);
             return;

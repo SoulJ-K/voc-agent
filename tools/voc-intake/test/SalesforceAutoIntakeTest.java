@@ -156,6 +156,12 @@ public final class SalesforceAutoIntakeTest {
                 value(rechecked.getAsJsonObject("staff_task"),"id").equals(taskId),"같은 문의에서 읽기 전용으로 결제 충돌 재확인");
             flow.teamReport(paymentReviewer,approval);
             check(stored(root,risk).get("model_phase").getAsInt()==2,"같은 판단 응답은 중복 실행하지 않음");
+            var collaboration = risk.deepCopy();
+            collaboration.addProperty("Id", "500LLLLLLLLLLLLLLL");
+            feed.add(collaboration);
+            restartedWatcher.poll();
+            await(root, collaboration, "WAITING_APPROVAL");
+            verifyStaffCollaboration(root, adapter, caseId(collaboration));
         }
         System.out.println("PASS 혼합 신규 문의 10건, 소유권·원본 검증, 중복, 추가 응답, 결제 승인 대기와 재조사");
     }
@@ -209,6 +215,82 @@ public final class SalesforceAutoIntakeTest {
             check(value(saved.getAsJsonObject("staff_task"), "decision").equals("KEEP_ON_HOLD") && !saved.has("operation"),
                 "판단은 저장하고 실제 금전 조치를 하지 않음");
         }
+    }
+
+    private static void verifyStaffCollaboration(Path root, ResolutionAgent.Adapter adapter, String caseId) throws Exception {
+        String owner = "staff-payment-coordinator", expert = "staff-payment-expert", shipping = "staff-shipping";
+        var roster = new JsonObject();
+        roster.addProperty("synthetic", true);
+        var members = new JsonArray();
+        for (var entry : Map.of(owner, "결제팀", expert, "결제팀", shipping, "배송팀").entrySet()) {
+            var member = ResolutionWorkflow.json("account", entry.getKey(), "team", entry.getValue(), "display_name", entry.getKey());
+            var permissions = new JsonArray();
+            if (entry.getKey().equals(expert)) permissions.add("PAYMENT_REVIEW");
+            member.add("permissions", permissions);
+            members.add(member);
+        }
+        roster.add("staff", members);
+        WorkLifecycle.persist(root.resolve("collaboration-staff.json"), roster);
+        var passwords = new HashMap<String, String>();
+        for (String employee : List.of(owner, expert, shipping)) passwords.put(employee, UUID.randomUUID().toString());
+        var portals = new HashMap<String, InquiryPortal>();
+        var tool = VocWorkflowTest.TOOL;
+        try (var login = new StaffLogin(new StaffLogin.Credentials(passwords), tool.resolve("ui"), employee -> {
+            var portal = InquiryPortal.forResolution(root, employee, tool, adapter);
+            portals.put(employee, portal);
+            return portal;
+        })) {
+            var cookies = new HashMap<String, String>();
+            for (var entry : passwords.entrySet()) {
+                var credentials = ResolutionWorkflow.json("account", entry.getKey(), "password", entry.getValue());
+                var response = StaffSessionTest.request(login.origin(), "/staff/login", null, credentials.toString(), null);
+                check(response.statusCode() == 200, "가상 직원 개인 로그인");
+                cookies.put(entry.getKey(), response.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0]);
+            }
+            check(staffCase(portals.get(shipping), cookies.get(shipping), caseId) == null, "태그 전 다른 팀의 조회 범위 밖");
+            var request = ResolutionWorkflow.json("case_identity", caseId, "id", UUID.randomUUID().toString(),
+                "body", "배송팀 기록을 확인해 주세요", "target_team", "배송팀", "target_account", "");
+            staffPost(portals.get(owner), cookies.get(owner), "comment", request);
+            check(NextAction.bool(staffCase(portals.get(shipping), cookies.get(shipping), caseId).getAsJsonObject("collaboration"),
+                "mentioned"), "팀 태그 후 같은 상세와 수신 표시");
+            var mention = ResolutionWorkflow.json("case_identity", caseId, "id", UUID.randomUUID().toString(),
+                "body", "결제 권한자 확인이 필요합니다", "target_team", "", "target_account", expert);
+            staffPost(portals.get(shipping), cookies.get(shipping), "comment", mention);
+            var reply = ResolutionWorkflow.json("case_identity", caseId, "id", UUID.randomUUID().toString(),
+                "body", "두 매입 건을 함께 확인하겠습니다", "target_team", "", "target_account", "");
+            staffPost(portals.get(expert), cookies.get(expert), "comment", reply);
+            var before = staffCase(portals.get(owner), cookies.get(owner), caseId);
+            check(!NextAction.bool(before, "can_payment_decide") && !before.has("model_history") &&
+                !before.getAsJsonObject("staff_task").has("evidence_fingerprint") &&
+                before.getAsJsonObject("collaboration").getAsJsonArray("comments").size() == 3,
+                "같은 문의 댓글 3건과 일반 담당자의 결제 근거·판단 제한");
+            String id = UUID.randomUUID().toString();
+            staffPost(portals.get(owner), cookies.get(owner), "transfer-request",
+                ResolutionWorkflow.json("case_identity", caseId, "id", id, "to_account", expert,
+                    "due_at", Instant.now().plusSeconds(90).toString()));
+            var pending = staffCase(portals.get(expert), cookies.get(expert), caseId);
+            check(NextAction.bool(pending.getAsJsonObject("collaboration"), "can_accept_transfer") &&
+                !NextAction.bool(pending, "can_payment_decide"), "권한자 수락 전 담당과 결제 판단 권한 유지");
+            var accepted = staffPost(portals.get(expert), cookies.get(expert), "transfer-decision",
+                ResolutionWorkflow.json("case_identity", caseId, "id", id, "decision", "ACCEPT"));
+            check(value(accepted, "assigned_staff").equals(expert) && NextAction.bool(accepted, "can_payment_decide") &&
+                accepted.getAsJsonObject("collaboration").getAsJsonArray("comments").size() == 3,
+                "수락 뒤 같은 문의와 대화 이력을 유지하며 권한자에게 담당 이관");
+        }
+        System.out.println("PASS 같은 VOC 팀 태그·개인 태그·댓글 대화·개인 이관 수락과 판단 권한");
+    }
+
+    private static JsonObject staffCase(InquiryPortal portal, String cookie, String caseId) throws Exception {
+        var view = StaffSessionTest.request(portal.origin(), "/api/view", cookie, null, null);
+        check(view.statusCode() == 200, "직원 작업함 응답");
+        return VocIntake.parseObject(view.body()).getAsJsonArray("cases").asList().stream().map(JsonElement::getAsJsonObject)
+            .filter(row -> caseId.equals(value(row, "case_identity"))).findFirst().orElse(null);
+    }
+
+    private static JsonObject staffPost(InquiryPortal portal, String cookie, String action, JsonObject payload) throws Exception {
+        var response = StaffSessionTest.request(portal.origin(), "/api/resolution-" + action, cookie, payload.toString(), portal.token);
+        check(response.statusCode() == 200, "직원 협업 동작 " + action + " 응답 " + response.statusCode());
+        return VocIntake.parseObject(response.body());
     }
 
     private static void queueOverflow() throws Exception {

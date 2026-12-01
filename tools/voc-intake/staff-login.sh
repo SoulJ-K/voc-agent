@@ -2,7 +2,7 @@
 # Combine with codex/team-questions before launching a team workspace.
 set -euo pipefail
 tool="$(cd "$(dirname "$0")" && pwd -P)"
-if [[ ! -f "$tool/src/TeamQuestions.java" ]] || { [[ $# != 1 ]] && [[ $# != 2 || "${1:-}" != "--resolution-notifications" ]]; }; then
+if [[ ! -f "$tool/src/TeamQuestions.java" ]] || { [[ $# != 1 ]] && [[ $# != 2 || ( "${1:-}" != "--resolution-notifications" && "${1:-}" != "--resolution-collaboration" ) ]]; }; then
   echo '부서 질문 소스와 결합한 폴더에서 합성 장부 경로 한 개를 지정해 주세요.' >&2
   exit 2
 fi

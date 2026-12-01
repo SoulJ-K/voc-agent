@@ -161,7 +161,7 @@ public final class InquiryPortal implements AutoCloseable {
                 }
                 JsonObject view=InquiryDashboard.view(catalog);respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?html(view):view.toString());return;
             }
-            if(!(resolution!=null?Set.of("/api/resolution-sf-list","/api/resolution-sf-import","/api/resolution-submit","/api/resolution-answer","/api/resolution-finish","/api/resolution-recheck","/api/resolution-draft","/api/resolution-team-report","/api/resolution-product-report"):teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
+            if(!(resolution!=null?Set.of("/api/resolution-sf-list","/api/resolution-sf-import","/api/resolution-submit","/api/resolution-answer","/api/resolution-finish","/api/resolution-recheck","/api/resolution-draft","/api/resolution-team-report","/api/resolution-product-report","/api/resolution-comment","/api/resolution-transfer-request","/api/resolution-transfer-decision"):teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
             VocIntake.require(method.equals("POST"),"열기·조회 요청은 POST 필요");
             String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(origin) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"출처·화면 토큰 필요");
             VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 필요");
@@ -175,6 +175,10 @@ public final class InquiryPortal implements AutoCloseable {
                 case "/api/resolution-draft" -> resolution.saveDraft(requestActor(x),payload);
                 case "/api/resolution-team-report" -> resolution.teamReport(requestActor(x),payload);
                 case "/api/resolution-product-report" -> resolution.productReport(requestActor(x),payload);
+                case "/api/resolution-comment", "/api/resolution-transfer-request", "/api/resolution-transfer-decision" -> {
+                    VocIntake.require(staffSession != null, "직원 로그인 후 협업할 수 있습니다");
+                    yield resolution.collaborate(requestActor(x), path.substring("/api/resolution-".length()), payload);
+                }
                 default -> throw new IllegalArgumentException("제공하지 않는 동작입니다.");
             };
             else if(path.equals("/api/open")) {VocIntake.fields(payload,"case_identity");result=new JsonObject();result.addProperty("url",open(VocIntake.string(payload,"case_identity")));}
