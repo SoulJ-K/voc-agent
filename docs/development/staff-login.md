@@ -25,3 +25,30 @@
 - StaffLoginTest, StaffSessionTest, TeamQuestionsTest가 통과했다. 로그아웃 직전 쿠키로 이전 작업함과 상세의 읽기 주소를 다시 요청했을 때 두 서버 모두 401을 반환했다.
 - 기존 작업함 검사 `bash tools/voc-intake/test-inquiry-portal.sh all`이 종료 코드 0으로 통과했다. 검증 범위는 해당 검사와 위 사용자 흐름이다. 전체 제품 회귀 시험과 운영 직원 인증은 범위 밖이다.
 - 로컬 증거는 활성 프로필의 `cache/scratch/staff-login.AZFESN/`에 있다. 파일별 입력·결합 소스 지문은 `source-manifest.tsv`, 브라우저 결과는 `browser-result.txt`, 화면 12장은 `captures/index.html`, 검사 출력은 `final-tests.txt`와 `portal-tests-final.txt`에 보존했다. 계정 비밀번호·쿠키는 검증 자료에 포함하지 않았다.
+
+## 자동 접수 결제 문의의 개인 Slack 알림
+
+Salesforce에서 자동 접수한 가상 문의가 `WAITING_TEAM` 상태에 있고, 담당과 업무 대상이 결제팀이며, 현재 `staff_task`가 조회·판단 대기(`WAITING`, `READ_ONLY_REVIEW`)일 때 보낸다. 기록에 있는 내부 `case_identity`와 업무 ID를 사용한다. Salesforce 원문 번호는 기존 문의 상세에서 그대로 확인한다. 일반 팀 계정은 기존 열람 범위가 유지되며, 자동 접수 결제 문의의 판단 제출에는 해당 문의에 배정된 개인 계정이 필요하다. 기존 수동 접수와 팀 질문·이관 흐름은 기존 권한 경로를 사용한다.
+
+실제 발송 승인을 받은 통합 시험에서는 자동 접수와 같은 **새 가상 처리 폴더**에 `staff-notifications.json`을 준비한다. 아래 값은 형식 예시다. `case_identity`에는 Salesforce 원문 번호 대신 승인된 한 건의 내부 문의 식별자를, `slack_user`에는 수신에 동의한 개인 Slack 사용자 ID를 넣는다. `expires_at`에는 승인 종료 시각을 ISO 8601 형식으로 넣는다. 개인 계정 이름과 비밀번호는 해당 수신자에게만 전달한다.
+
+```json
+{
+  "case_identity": "00000000-0000-0000-0000-000000000000",
+  "staff_account": "staff-payment-reviewer",
+  "slack_user": "U000000001",
+  "expires_at": "2026-12-01T12:00:00Z"
+}
+```
+
+Slack 앱 봇의 `im:write`는 개인 메시지 대화창을 열고, `chat:write`는 그 대화창에 메시지를 보낸다. 봇 토큰과 가상 직원 비밀번호(12자 이상)는 각각 `VOC_STAFF_SLACK_BOT_TOKEN`, `VOC_STAFF_REVIEWER_PASSWORD` 환경 변수로만 전달한다. 로그인 주소를 재시작 뒤에도 유지해야 하면 빈 로컬 포트 번호를 `VOC_STAFF_PORT`에 지정한다. 실행 폴더에는 기존에 사용한 두 고정 라이브러리가 필요하다. [Slack 개인 대화창 열기](https://docs.slack.dev/reference/methods/conversations.open/), [Slack 메시지 보내기](https://docs.slack.dev/reference/methods/chat.postMessage/)
+
+```bash
+bash tools/voc-intake/staff-login.sh --resolution-notifications <자동 접수와 같은 새 가상 처리 폴더>
+```
+
+별도 실행은 가상 처리 폴더의 업무 상태를 10초마다 확인한다. 실행할 때 읽은 단일 문의·계정·Slack 목적지만 사용하며 설정 변경, 만료 또는 처리 폴더의 `stop` 파일을 확인하면 발송을 멈춘다. Slack 메시지에는 고정 안내와 문의 링크가 들어간다. 고객 원문, 초안, 주문·결제 정보, Salesforce 번호와 링크 미리보기는 포함하지 않는다. 링크는 서비스가 실행 중인 Mac에서 열고, 가상 개인 계정으로 로그인한 뒤 기존 문의 상세 화면의 문의 원문과 담당 업무를 확인한다.
+
+통합 시험 성공은 수신자가 해당 봇과의 Slack 개인 대화창에서 실제 메시지 한 건을 확인하고, 링크에서 해당 문의 상세가 열렸을 때 기록한다. `staff-notification-attempts/<문의 ID>-<업무 ID>.json`의 `SLACK_ACCEPTED`와 `channel`·`message_ts`는 Slack 접수 응답을 대조하는 데 쓴다. `RESULT_UNKNOWN`이면 기존 개인 대화창부터 확인한다. `NOT_SENT`는 개인 대화창 확인 또는 발송 직전 권한 검사에서 멈췄다는 뜻이다. 시도 기록은 상태와 관계없이 자동 재발송을 막으므로 삭제해서 다시 보내지 않는다.
+
+가상 전송기 검사는 활성 프로필 아래의 새 격리 복제본에서 `bash tools/voc-intake/test-inquiry-portal.sh staff-notifications`로 실행한다.

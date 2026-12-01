@@ -43,6 +43,8 @@ public final class InquiryPortal implements AutoCloseable {
         return forResolution(directory,account,tool,null);
     }
     static InquiryPortal forResolution(Path directory,String account,Path tool,ResolutionAgent.Adapter fixedTest) throws Exception {
+        VocIntake.require(!account.startsWith("staff-") || StaffLogin.openingSession()!=null,
+            "개인 판단 계정은 직원 로그인으로만 열 수 있습니다");
         return new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,account,new ResolutionWorkflow(directory,fixedTest));
     }
     private InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf,VocIntake.Transport transport,String account) throws Exception {
@@ -136,6 +138,10 @@ public final class InquiryPortal implements AutoCloseable {
         var view=resolution.list(requestActor(exchange));
         if(autoIntake!=null) view.add("auto_intake",autoIntake.view());
         return view;
+    }
+    boolean canOpenStaffNotification(String caseId) throws Exception {
+        return staffSession != null && resolution != null && resolutionActor != null &&
+            resolution.notificationDetail(resolutionActor, caseId);
     }
     synchronized void handle(HttpExchange x) throws java.io.IOException {
         try {

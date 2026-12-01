@@ -106,8 +106,12 @@ final class StaffLogin implements AutoCloseable {
     final Map<String,Session> sessions=new HashMap<>();
     final ScheduledExecutorService cleaner=Executors.newSingleThreadScheduledExecutor();
     StaffLogin(Credentials accounts,Path ui,WorkspaceFactory factory) throws IOException {
+        this(accounts,ui,factory,0);
+    }
+
+    StaffLogin(Credentials accounts,Path ui,WorkspaceFactory factory,int port) throws IOException {
         this.accounts=accounts;this.factory=factory;this.ui=ui;
-        server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),16);
+        server=HttpServer.create(new InetSocketAddress("127.0.0.1",port),16);
         server.createContext("/",this::handle);server.start();
         cleaner.scheduleWithFixedDelay(this::clean,1,1,TimeUnit.MINUTES);
     }
@@ -132,30 +136,41 @@ final class StaffLogin implements AutoCloseable {
         x.getResponseHeaders().set("Location",url);x.getResponseHeaders().set("Cache-Control","no-store");
         try{x.sendResponseHeaders(303,-1);}finally{x.close();}
     }
+    private static String destination(Session session,String caseId) throws Exception {
+        if(caseId == null) return session.workspace.origin()+"/";
+        VocIntake.require(session.workspace.canOpenStaffNotification(caseId),"현재 개인 판단 권한이 필요합니다");
+        return session.workspace.origin()+"/#case/"+caseId;
+    }
+
     private synchronized void handle(HttpExchange x) throws IOException {
         try {
             VocIntake.require(origin().substring(7).equals(x.getRequestHeaders().getFirst("Host")),"호스트 오류");
             String path=x.getRequestURI().toString();
-            if(path.equals("/") && "GET".equals(x.getRequestMethod())){
+            String caseId=path.startsWith(StaffNotifications.CASE_PATH)?path.substring(StaffNotifications.CASE_PATH.length()):null;
+            VocIntake.require(caseId==null || StaffNotifications.uuid(caseId),"문의 링크 확인 필요");
+            if((path.equals("/") || caseId!=null) && "GET".equals(x.getRequestMethod())){
                 var current=sessions.get(cookie(x));
-                if(current!=null && current.active(x)){redirect(x,current.workspace.origin()+"/");return;}
+                if(current!=null && current.active(x)){redirect(x,destination(current,caseId));return;}
                 String nonce=UUID.randomUUID().toString();
                 x.getResponseHeaders().set("Content-Security-Policy","default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
                 send(x,200,"text/html",Files.readString(ui.resolve("staff-login.html")).replace("@@TOKEN@@",nonce));return;
             }
-            VocIntake.require(path.equals("/staff/login") && "POST".equals(x.getRequestMethod()) &&
+            VocIntake.require((path.equals("/staff/login") || caseId!=null) && "POST".equals(x.getRequestMethod()) &&
                 origin().equals(x.getRequestHeaders().getFirst("Origin")) &&
                 "application/json".equals(x.getRequestHeaders().getFirst("Content-Type")),"로그인 요청 오류");
             byte[] body=x.getRequestBody().readNBytes(2049);VocIntake.require(body.length<=2048,"본문 한도");
             JsonObject fields=VocIntake.parseObject(new String(body,StandardCharsets.UTF_8));VocIntake.fields(fields,"account","password");
             String account=VocIntake.string(fields,"account");
             if(!accounts.matches(account,VocIntake.string(fields,"password"))){send(x,401,"text/plain","계정과 비밀번호를 확인해 주세요.");return;}
-            var old=sessions.get(cookie(x));if(old!=null)old.revoke();
             clean();VocIntake.require(sessions.size()<32,"동시 로그인 한도");
             Session session=new Session();OPENING.set(session);
             try{session.workspace=factory.open(account);}finally{OPENING.remove();}
+            String url;
+            try{url=destination(session,caseId);}
+            catch(Exception denied){session.workspace.close();throw denied;}
+            var old=sessions.get(cookie(x));if(old!=null)old.revoke();
             sessions.put(session.id,session);setCookie(x,session.id,3600);
-            send(x,200,"application/json",InquiryServer.object("url",session.workspace.origin()+"/").toString());
+            send(x,200,"application/json",InquiryServer.object("url",url).toString());
         } catch(Exception failure){send(x,403,"text/plain","현재 로그인 요청을 처리할 수 없습니다.");}
     }
     private synchronized void clean(){
