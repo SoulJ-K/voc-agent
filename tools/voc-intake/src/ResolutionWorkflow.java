@@ -381,7 +381,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                     row.remove("blocked_decision");
                     modelEvent(row, turn, "TOOL_OBSERVATION", saved);
                     if (observation.step() == ResolutionAgent.Step.READ_PAYMENT_RECONCILIATION && observation.verified() &&
-                        NextAction.bool(observation.binding(),"amount_conflict")) {
+                        NextAction.bool(observation.binding(), "requires_payment_review")) {
                         final var currentRow = row;
                         final int finalTurn = turn;
                         change(initiator, () -> {
@@ -546,17 +546,17 @@ final class ResolutionWorkflow implements AutoCloseable {
         var previous = row.has("staff_task") ? row.getAsJsonObject("staff_task") : new JsonObject();
         if (new JsonPrimitive(observation.proof()).equals(previous.get("evidence_fingerprint")) &&
             new JsonPrimitive("APPROVED").equals(previous.get("state"))) {
-            status(row,"HELD","원본을 재조회했으며 금액 차이가 남아 있습니다. 결제 조치는 보류 상태입니다.");
+            status(row,"HELD","원본을 다시 조회했으며 결제 확인이 필요합니다. 결제 조치는 보류 상태입니다.");
             return;
         }
         var task = json("id", UUID.randomUUID().toString(), "kind","PAYMENT_APPROVAL",
             "target", ResolutionAgent.Team.PAYMENT.label, "assignee", TeamQuestions.ACCOUNTS.get("payment").reviewer(),
             "state","PENDING_APPROVAL","permission","PAYMENT_REVIEW",
-            "body", observation.finding() + " 결제팀 권한자가 같은 주문의 금액 차이를 확인하고 재조사 여부를 판단해 주세요.",
+            "body", observation.finding() + " 결제팀 권한자가 같은 주문의 매입 기록을 확인하고 재조사 여부를 판단해 주세요.",
             "evidence_fingerprint",observation.proof());
         task.add("evidence",VocIntake.JSON.toJsonTree(List.of(observation.id())));
         row.add("staff_task",task);
-        status(row,"WAITING_APPROVAL","동일 주문의 두 원본에서 금액 차이를 확인해 결제팀 판단을 기다립니다.");
+        status(row,"WAITING_APPROVAL","동일 주문의 매입 기록에 대해 결제팀 판단을 기다립니다.");
     }
 
     private static void handoff(JsonObject row, ResolutionAgent.Decision decision, List<ResolutionInvestigation.Lookup> cited) {
@@ -678,7 +678,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                 "결제팀 판단 대기 상태가 아닙니다");
             var current = new ResolutionInvestigation(sources,row).observe(
                 new ResolutionAgent.Decision(ResolutionAgent.Step.READ_PAYMENT_RECONCILIATION,"NONE",List.of()));
-            VocIntake.require(current.verified() && NextAction.bool(current.binding(),"amount_conflict") &&
+            VocIntake.require(current.verified() && NextAction.bool(current.binding(), "requires_payment_review") &&
                 fingerprint.equals(current.proof()), "조회한 원본이 변경되었습니다. 현재 근거를 확인해 주세요");
             task.addProperty("decision",decision);
             task.addProperty("decided_at",Instant.now().toString());
@@ -688,7 +688,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                 enqueue(row,actor);
             } else {
                 task.addProperty("state","HELD");
-                status(row,"HELD","결제팀이 현재 금액 차이를 확인하고 조치 보류를 결정했습니다.");
+                status(row,"HELD","결제팀이 현재 매입 기록을 확인하고 조치 보류를 결정했습니다.");
                 save(row);
             }
             return project(row,actor);

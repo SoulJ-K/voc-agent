@@ -171,8 +171,9 @@ final class ResolutionSources {
         return link != null && account.equals(value(link, "account_id")) ? value(link, "customer") : null;
     }
 
-    JsonObject orderPayment(String order) throws Exception {
-        return unique("order-payments.json", "order_id", order);
+    List<JsonObject> orderPayments(String order) throws Exception {
+        return records("order-payments.json").asList().stream().map(VocIntake::object)
+            .filter(row -> order.equals(value(row, "order_id"))).toList();
     }
 
     private static final Pattern CHECKOUT_DATE = Pattern.compile(DAY + "(?:\\s*" + PERIOD + ")?(?=[^.!?]{0,12}(?:결제|카드|인증|시도))");

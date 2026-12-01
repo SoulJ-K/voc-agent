@@ -256,20 +256,42 @@ final class ResolutionInvestigation {
         var orders = matchingOrders(sources, row, search);
         if (orders.size() != 1) return orderCandidates(id, step, arg, search, orders);
         var order = orders.getFirst();
-        var payment = sources.orderPayment(value(order,"id"));
-        if (payment == null || !value(row,"customer").equals(value(payment,"customer")) ||
-            !"KRW".equals(value(order,"currency")) || !order.get("currency").equals(payment.get("currency")) ||
-            !"CAPTURED".equals(value(payment,"status")))
-            return missing(id,step,arg,"UNAVAILABLE",source(step,arg),"동일 소유자의 같은 주문에 대한 결제 매입 원본을 확인하지 못했습니다.",team(step,arg));
-        long ordered = WorkLedger.integer(order,"amount"), captured = WorkLedger.integer(payment,"amount");
-        VocIntake.require(ordered > 0 && captured > 0,"양쪽 원본의 금액이 필요합니다");
+        var payments = sources.orderPayments(value(order, "id"));
+        var currency = value(order, "currency");
+        if (payments.isEmpty() || !"KRW".equals(currency) || payments.stream().anyMatch(payment ->
+            !value(row, "customer").equals(value(payment, "customer")) || !currency.equals(value(payment, "currency"))))
+            return missing(id, step, arg, "UNAVAILABLE", source(step, arg),
+                "동일 소유자의 같은 주문에 대한 결제 매입 원본을 확인하지 못했습니다.", team(step, arg));
+        var captures = payments.stream().filter(payment -> "CAPTURED".equals(value(payment, "status")))
+            .sorted(Comparator.comparing(ResolutionInvestigation::captureId)).toList();
+        var captureIds = captures.stream().map(ResolutionInvestigation::captureId).toList();
+        if (captures.isEmpty() || captures.size() > 1 &&
+            (captureIds.stream().anyMatch(String::isBlank) || new HashSet<>(captureIds).size() != captures.size()))
+            return missing(id, step, arg, "UNAVAILABLE", source(step, arg),
+                "서로 다른 매입 기록인지 확인할 수 없습니다.", team(step, arg));
+        long ordered = WorkLedger.integer(order, "amount");
+        long captured = 0;
+        for (var payment : captures) {
+            long amount = WorkLedger.integer(payment, "amount");
+            VocIntake.require(amount > 0, "매입 원본의 양수 금액이 필요합니다");
+            captured = Math.addExact(captured, amount);
+        }
+        VocIntake.require(ordered > 0, "주문 원본의 양수 금액이 필요합니다");
+        boolean review = ordered != captured || captures.size() > 1;
         var binding = ResolutionWorkflow.json("order_amount", Long.toString(ordered), "payment_amount", Long.toString(captured));
         binding.addProperty("amount_conflict", ordered != captured);
+        binding.addProperty("requires_payment_review", review);
         binding.add("order", order);
-        binding.add("payment", payment);
+        binding.add("payments", VocIntake.JSON.toJsonTree(captures));
         binding.add("crm_source", row.get("crm_source"));
         String finding = "동일 주문의 주문 원본 금액 " + ordered + "원, 결제사 매입 원본 금액 " + captured + "원.";
-        return verified(id,step,arg,finding,binding,ordered == captured ? new String[]{"DRAFT:NONE"} : new String[0]);
+        if (captures.size() > 1) finding += " 서로 다른 매입 기록 " + captures.size() + "건을 확인했습니다.";
+        return verified(id, step, arg, finding, binding, review ? new String[0] : new String[]{"DRAFT:NONE"});
+    }
+
+    private static String captureId(JsonObject payment) {
+        var id = payment.get("capture_id");
+        return id != null && id.isJsonPrimitive() && id.getAsJsonPrimitive().isString() ? id.getAsString() : "";
     }
 
     private Lookup order(String id, ResolutionAgent.Step step, String arg) throws Exception {
