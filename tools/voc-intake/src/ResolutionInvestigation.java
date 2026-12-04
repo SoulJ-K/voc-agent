@@ -251,7 +251,6 @@ final class ResolutionInvestigation {
     }
 
     private Lookup reconcile(ResolutionSources sources, JsonObject row, String id, ResolutionAgent.Step step, String arg) throws Exception {
-        VocIntake.require(row.has("crm_subject"), "Salesforce 문의의 결제 대조가 필요합니다");
         var search = orderSearch(sources, row);
         var orders = matchingOrders(sources, row, search);
         if (orders.size() != 1) return orderCandidates(id, step, arg, search, orders);
@@ -313,7 +312,8 @@ final class ResolutionInvestigation {
             // Multiple contradictory clues do not justify discarding them in favor of an identifier alone.
             boolean contradictory = search.clues().stream().anyMatch(c -> c.startsWith("서로 다른") || c.startsWith("금액을"));
             return missing(id, step, arg, "NO_MATCH", source(step, arg), note,
-                team(step,arg), contradictory ? new String[0] : new String[]{"ASK:order_reference"});
+                team(step,arg), contradictory || ResolutionAgent.reportedMissingOrderReference(value(row,"body"))
+                    ? new String[0] : new String[]{"ASK:order_reference"});
         }
         List<String> fields = List.of("size", "item", "store").stream().filter(key ->
             candidates.stream().map(order -> value(order, key)).distinct().count() > 1).toList();
@@ -380,6 +380,12 @@ final class ResolutionInvestigation {
         if (row.has("crm_source") && row.getAsJsonObject("crm_source").has("Order_Number__c")) {
             String order = value(orderSearch(sources,row).orders().getFirst(),"id");
             matches = matches.stream().filter(refund -> order.equals(value(refund,"order_id"))).toList();
+        }
+        if (row.has("portal_order_issue") && "REFUND".equals(value(row,"portal_order_issue"))) {
+            String order = value(boundOrder(), "id");
+            matches = sources.records("returns.json").asList().stream().map(VocIntake::object)
+                .filter(refund -> order.equals(value(refund,"order_id")) &&
+                    value(row,"customer").equals(value(refund,"customer"))).toList();
         }
         if (matches.size() != 1) return missing(id, step, arg, matches.isEmpty() ? "NO_MATCH" : "AMBIGUOUS",
             source(step, arg), "본인 반품 후보 " + matches.size() + "건. 상품과 환불일로 한 건을 특정하지 못했습니다.", team(step, arg));
