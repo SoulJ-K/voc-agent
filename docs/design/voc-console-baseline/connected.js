@@ -32,6 +32,16 @@ function staffTaskHtml(record){
     (task.body?'<details class="staff-task-evidence"><summary>고객 원문 및 조사 근거</summary>'+
       '<p class="staff-task-text">'+esc(task.body)+'</p></details>':'');
 }
+function paymentDecisionHtml(record){
+  if(record.can_payment_decide)return '<form id="payment-decision-form"><label for="payment-decision">결제 판단</label>'+
+    '<select id="payment-decision" name="decision" required><option value="">결정을 선택하세요</option>'+
+    '<option value="KEEP_ON_HOLD">결제 조치 보류</option><option value="REINVESTIGATE">매입 기록 재조사</option></select>'+
+    '<p class="hint">보류는 현재 결제 조치를 멈추고, 재조사는 현재 매입 기록을 다시 확인합니다.</p>'+
+    '<button class="primary" type="submit">결정 등록</button><p id="payment-decision-progress" role="status"></p></form>';
+  const decision=record.staff_task?.decision;
+  const label={KEEP_ON_HOLD:'결제 조치 보류',REINVESTIGATE:'매입 기록 재조사'}[decision];
+  return label?'<p class="recorded">등록한 결제 판단 · '+esc(label)+'</p>':'';
+}
 function collaborationPanel(r){
   const c=r.collaboration;
   if(!c)return '';
@@ -99,10 +109,48 @@ if(window.VOC_TOKEN) {
     const proof=(r.product_answers||[]);
     const headline=r.status==='PRODUCT_ANSWERED'?'공식 상품 사양을 확인했습니다.':r.headline;
     const internalReport=r.staff_report?'<section><h2>내부 협업 · 확인 결과</h2><article class="recorded"><strong>'+esc(r.staff_report.team)+'</strong><p class="quote">'+esc(r.staff_report.report)+'</p></article><p class="hint">담당 팀이 재조사에 참고하는 내부 보고입니다.</p></section>':'';
-    const internalForm=r.can_team_report?'<form id="internal-report-form"><label for="internal-report">내부 확인 결과</label><textarea id="internal-report" required maxlength="600" rows="4"></textarea><p class="hint">같은 문의의 내부 이력에 저장하고 조사를 재개합니다.</p><button type="submit">내부 확인 결과 등록</button><p id="internal-report-progress" role="status"></p></form>':'';
+    const internalForm=paymentDecisionHtml(r)+(r.can_team_report?'<form id="internal-report-form"><label for="internal-report">내부 확인 결과</label><textarea id="internal-report" required maxlength="600" rows="4"></textarea><p class="hint">같은 문의의 내부 이력에 저장하고 조사를 재개합니다.</p><button type="submit">내부 확인 결과 등록</button><p id="internal-report-progress" role="status"></p></form>':'');
 
     container.innerHTML=back+'<div class="detail-head"><div><p class="detail-id">'+esc(id)+' · 연결된 가상 문의</p><h1 id="detail-title" tabindex="-1">'+esc(r.subject)+'</h1><div class="detail-meta"><span class="badge">'+esc(stateOf(r))+'</span><span>'+esc(r.owner)+'</span><span>우선순위 '+esc(r.priority||'보통')+'</span></div></div><button id="live-refresh">최신 진행 확인</button></div><div class="detail-grid"><div class="reading"><section><h2>문의 원문</h2><blockquote class="quote">'+esc(r.description)+'</blockquote><p class="source-line">고객 문의함과 같은 문의 번호 · 원문 보존</p></section>'+intakeClaimsHtml(r.intake_claims)+'<section><h2>AI가 확인한 내용</h2><p class="ai-text">'+esc(headline)+'</p><ul class="evidence-list">'+findings.map(h=>'<li>'+esc(h.text)+'<small>'+esc(new Date(h.at).toLocaleString('ko-KR'))+'</small></li>').join('')+'</ul>'+(proof.length?proof.map(p=>'<p class="ai-text">'+esc(p.answer)+'</p><p class="source-line">근거 · '+esc(p.document)+' · '+esc(p.version)+' · '+esc(p.reference)+'</p>').join(''):'')+'<p class="source-line">'+esc(r.model_mode==='CODEX_EXEC_CHATGPT'?'실제 AI 호출 · 조회 대상은 가상 자료입니다.':'저장된 조사 기록입니다.')+'</p></section>'+internalReport+collaborationPanel(r)+'<section><h2>고객에게 보이는 답변</h2>'+(replies||'<p class="quiet">등록된 답변이 없습니다.</p>')+'</section><details><summary>처리 이력과 확인 시점</summary><ul>'+((r.history||[]).map(h=>'<li>'+esc(h.at)+' · '+esc(h.text)+'</li>').join(''))+'</ul></details></div><div class="detail-side"><section class="action-card"><p class="owner">담당 · '+esc(r.owner+(r.assigned_staff?' · '+r.assigned_staff:''))+'</p><h2>담당자가 해야 할 일</h2>'+staffTaskHtml(r)+internalForm+(r.can_request_order_reference?'<div><button type="button" id="request-order-reference">고객에게 주문번호 요청</button></div>':'')+(r.draft?'<details><summary>저장된 안내 초안</summary><p class="quote">'+esc(r.draft)+'</p></details>':'')+(r.can_public_reply?'<form id="public-reply-form"><label for="public-reply">고객에게 보이는 댓글</label><textarea id="public-reply" required maxlength="2000" rows="7">'+esc(read(draftKey,''))+'</textarea>'+(suggestedReply&&suggestedReply.length<=2000?'<button type="button" id="use-reply-draft">안내 초안 불러오기</button>':'')+'<p class="hint">같은 문의의 고객 화면에 공개됩니다. 댓글 등록은 전체 문의 종결과 별개입니다.</p><button class="primary" type="submit">고객 문의에 답변 등록</button><p id="reply-progress" role="status"></p></form>':'<p class="hint">현재 담당 권한 또는 진행 상태에서는 고객 답변을 등록할 수 없습니다.</p>')+'</section><p class="permission-note">이 화면은 가상 직원용 운영실입니다.</p></div></div>';
     $('live-refresh').onclick=async()=>{await refresh();renderDetail(id);};
+    if($('payment-decision-form')){
+      const form=$('payment-decision-form'),selection=form.elements.decision,button=form.querySelector('button');
+      const progress=$('payment-decision-progress');
+      let submitting=false;
+      form.onsubmit=async event=>{
+        event.preventDefault();if(submitting)return;
+        const decision=selection.value;
+        if(!['KEEP_ON_HOLD','REINVESTIGATE'].includes(decision)){
+          progress.textContent='결정을 선택해 주세요.';return;
+        }
+        const payload={case_identity:id,task_id:r.staff_task.id,
+          evidence_fingerprint:r.staff_task.evidence_fingerprint,decision};
+        submitting=true;selection.disabled=true;button.disabled=true;progress.textContent='결제 판단을 등록하고 있습니다…';
+        try{
+          const updated=await api('/api/resolution-team-report',payload);
+          connectedRows=connectedRows.map(row=>row.case_identity===id?{...row,...updated}:row);
+          originalLoad();fillFilters();if(!$('list-view').hidden)renderRows();
+          if(location.hash==='#case/'+encodeURIComponent(id))renderDetail(id);
+          tell(decision==='KEEP_ON_HOLD'?'결제 조치 보류를 등록했습니다.':'매입 기록 재조사를 요청했습니다.');
+          await refresh();
+        }catch(error){
+          if(error.status>=400&&error.status<500){
+            progress.textContent=error.message+' 최신 진행을 확인한 뒤 다시 판단해 주세요.';
+            selection.disabled=false;button.disabled=false;submitting=false;
+          }else{
+            // Read the original outcome before offering another mutation after a lost response.
+            try{
+              const data=await api('/api/console');connectedRows=data.cases;
+              originalLoad();fillFilters();if(!$('list-view').hidden)renderRows();
+              if(location.hash==='#case/'+encodeURIComponent(id))renderDetail(id);
+              tell('전송 응답을 받지 못해 저장된 최신 진행을 다시 확인했습니다.');
+            }catch{
+              progress.textContent='등록 결과를 확인하지 못했습니다. 최신 진행 확인으로 결과를 확인해 주세요.';
+            }
+          }
+        }
+      };
+    }
     for(const form of container.querySelectorAll('.staff-collaboration form')){
       let request;
       if(form.dataset.resolution==='transfer-request'){
