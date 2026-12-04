@@ -43,13 +43,23 @@ public final class InquiryPortal implements AutoCloseable {
         return forResolution(directory,account,tool,null);
     }
     static InquiryPortal forResolution(Path directory,String account,Path tool,ResolutionAgent.Adapter fixedTest) throws Exception {
+        return forResolution(directory,account,tool,fixedTest,null);
+    }
+    static InquiryPortal forResolution(Path directory,String account,Path tool,ResolutionAgent.Adapter fixedTest,ResolutionAgent.Adapter intakeModel) throws Exception {
         VocIntake.require(!account.startsWith("staff-") || StaffLogin.openingSession()!=null,
             "개인 판단 계정은 직원 로그인으로만 열 수 있습니다");
-        return new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,account,new ResolutionWorkflow(directory,fixedTest));
+        return new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,account,new ResolutionWorkflow(directory,fixedTest,intakeModel));
     }
     private InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf,VocIntake.Transport transport,String account) throws Exception {
         this(registry,reviewer,toolDirectory,reflectionSettings,testSf,transport,account,null);
     }
+    private static int consolePreviewPort(String account) {
+        if ("order".equals(account)) return Integer.getInteger("voc.console.port", 0);
+        if (Set.of("customer-verified", "product", "payment", "shipping", "store-operations", "quality").contains(account))
+            return Integer.getInteger("voc.console." + account + ".port", 0);
+        return 0;
+    }
+
     private InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf,VocIntake.Transport transport,String account,ResolutionWorkflow resolution) throws Exception {
         reviewTransport=Objects.requireNonNull(transport);
         this.resolution=resolution;
@@ -61,11 +71,15 @@ public final class InquiryPortal implements AutoCloseable {
         tool=toolDirectory.toAbsolutePath().normalize();VocInboxRunner.noLinks(tool);
         teams=account==null || resolution!=null?null:new TeamQuestions(catalog,account);
         reflections=reflectionSettings==null?Map.of():loadReflections(reflectionSettings,testSf);
-        server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),16);
-        server.setExecutor(executor);server.createContext("/",x->{
-            var session=staffSession;
-            if(session==null) handle(x);else session.dispatch(x,origin(),token,this::handle);
-        });server.start();
+        if(staffSession!=null && staffSession.sharedWorkspace()) {
+            server=null;
+        } else {
+            server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),resolution!=null ? consolePreviewPort(account) : 0),16);
+            server.setExecutor(executor);server.createContext("/",x->{
+                var session=staffSession;
+                if(session==null) handle(x);else session.dispatch(x,origin(),token,this::handle);
+            });server.start();
+        }
         if ("crm-auto-intake".equals(account) && resolution != null) {
             autoIntake = resolution.autoIntake(resolutionActor);
             displayWorker.scheduleWithFixedDelay(autoIntake::tick,0,20,TimeUnit.SECONDS);
@@ -106,7 +120,7 @@ public final class InquiryPortal implements AutoCloseable {
         }
         return Map.copyOf(result);
     }
-    String origin() {return "http://127.0.0.1:"+server.getAddress().getPort();}
+    String origin() {return server==null ? staffSession.hubOrigin() : "http://127.0.0.1:"+server.getAddress().getPort();}
     synchronized String open(String identity) throws Exception {
         if(teams!=null) VocIntake.require(NextAction.bool(teams.detail(identity),"my_work"),"원 담당 팀만 처리 가능");
         InquiryCatalog.Entry selected=catalog.select(identity);InquiryServer detail=opened.get(identity);
@@ -134,11 +148,41 @@ public final class InquiryPortal implements AutoCloseable {
         exchange.getResponseHeaders().add("Set-Cookie",name+"="+key+"; Path=/; HttpOnly; SameSite=Strict");
         return resolution.actor("guest:"+key);
     }
+    private String workspaceHtml() throws java.io.IOException {
+        boolean customer = resolution != null && (guestPortal || resolutionActor != null && resolutionActor.isCustomer());
+        if(resolution != null && !customer && resolutionActor.store()==null) return InquiryConsole.html(tool,token,staffSession!=null);
+        String navigation = customer
+            ? "<strong>OVREET</strong><small>오브릿</small><a href=\"#shop\">쇼핑</a><a href=\"#orders\">주문내역</a><a href=\"#new\">문의하기</a><a href=\"#personal\">내 문의</a><footer>가상 패션 쇼핑몰</footer>"
+            : "<strong>VOC 운영실</strong><small>작업 공간</small><a href=\"#dashboard\">대시보드</a><a href=\"#personal\">내 작업함</a><footer>주문 · 결제 운영지원</footer>";
+        return Files.readString(tool.resolve("ui/team-workspace.html")).replace("@@TOKEN@@",token)
+            .replace("@@PAGE_TITLE@@",customer ? "OVREET · 고객센터" : "부서 협업 · VOC 운영실")
+            .replace("@@BODY_CLASS@@",customer ? "shop" : "")
+            .replace("/*@@CUSTOMER_STYLE@@*/",customer ? Files.readString(tool.resolve("ui/customer-storefront.css")) : "")
+            .replace("/*@@CUSTOMER_SCRIPT@@*/",customer ? Files.readString(tool.resolve("ui/customer-storefront.js")) : "")
+            .replace("@@NAVIGATION@@",navigation).replace("@@INITIAL_CRUMB@@",customer ? "오브릿 고객센터" : "운영지원");
+    }
+
     private JsonObject resolutionView(HttpExchange exchange) throws Exception {
         var view=resolution.list(requestActor(exchange));
         if(autoIntake!=null) view.add("auto_intake",autoIntake.view());
         return view;
     }
+    private JsonObject consoleView(HttpExchange exchange) throws Exception {
+        var actor=requestActor(exchange);
+        var data = resolution.consoleList(actor);
+        if(staffSession!=null) data.addProperty("viewer_account",actor.key());
+        if (!Boolean.getBoolean("voc.console.fixed-preview") || staffSession!=null) return data;
+        var teamUrls = new JsonObject();
+        var accounts = Map.of("주문팀", "order", "상품팀", "product", "결제팀", "payment",
+            "배송팀", "shipping", "매장운영팀", "store-operations", "품질팀", "quality");
+        for (var entry : accounts.entrySet()) {
+            int port = consolePreviewPort(entry.getValue());
+            if (port > 0) teamUrls.addProperty(entry.getKey(), "http://127.0.0.1:" + port + "/");
+        }
+        data.add("preview_team_urls", teamUrls);
+        return data;
+    }
+
     boolean canOpenStaffNotification(String caseId) throws Exception {
         return staffSession != null && resolution != null && resolutionActor != null &&
             resolution.notificationDetail(resolutionActor, caseId);
@@ -146,28 +190,32 @@ public final class InquiryPortal implements AutoCloseable {
     synchronized void handle(HttpExchange x) throws java.io.IOException {
         try {
             String host=x.getRequestHeaders().getFirst("Host"),origin=x.getRequestHeaders().getFirst("Origin"),site=x.getRequestHeaders().getFirst("Sec-Fetch-Site");
-            VocIntake.require(("127.0.0.1:"+server.getAddress().getPort()).equals(host),"로컬 Host 필요");
+            VocIntake.require(origin().substring(7).equals(host),"로컬 Host 필요");
             VocIntake.require(origin==null || origin.equals(origin()),"다른 출처 차단");
             boolean documentNavigation=origin==null && x.getRequestMethod().equals("GET") && x.getRequestURI().getRawPath().equals("/") && x.getRequestURI().getRawQuery()==null
                 && "navigate".equals(x.getRequestHeaders().getFirst("Sec-Fetch-Mode")) && "document".equals(x.getRequestHeaders().getFirst("Sec-Fetch-Dest"));
             VocIntake.require(site==null || (!site.equals("cross-site") && (!site.equals("same-site") || documentNavigation)),"다른 사이트 차단");
             VocIntake.require(x.getRequestURI().getRawQuery()==null,"URL 옵션 금지");String method=x.getRequestMethod(),path=x.getRequestURI().getRawPath();
+            if(method.equals("GET") && path.equals("/api/console") && resolution!=null) {respond(x,200,"application/json",consoleView(x).toString());return;}
             if(method.equals("GET") && Set.of("/","/api/view").contains(path)) {
                 if(teams!=null || resolution!=null) {
                     boolean html=path.equals("/");
                     if(html&&guestPortal) requestActor(x);
-                    respond(x,200,html?"text/html":"application/json",html?Files.readString(tool.resolve("ui/team-workspace.html")).replace("@@TOKEN@@",token)
+                    respond(x,200,html?"text/html":"application/json",html?workspaceHtml()
                         :(resolution!=null?resolutionView(x):teams.list()).toString());return;
                 }
                 JsonObject view=InquiryDashboard.view(catalog);respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?html(view):view.toString());return;
             }
-            if(!(resolution!=null?Set.of("/api/resolution-sf-list","/api/resolution-sf-import","/api/resolution-submit","/api/resolution-answer","/api/resolution-finish","/api/resolution-recheck","/api/resolution-draft","/api/resolution-team-report","/api/resolution-product-report","/api/resolution-comment","/api/resolution-transfer-request","/api/resolution-transfer-decision"):teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
+            if(!(resolution!=null?Set.of("/api/resolution-request-order-reference","/api/resolution-public-reply","/api/resolution-intake-preview","/api/resolution-intake-confirm","/api/resolution-sf-list","/api/resolution-sf-import","/api/resolution-submit","/api/resolution-answer","/api/resolution-finish","/api/resolution-recheck","/api/resolution-draft","/api/resolution-team-report","/api/resolution-product-report","/api/resolution-comment","/api/resolution-transfer-request","/api/resolution-transfer-decision"):teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
             VocIntake.require(method.equals("POST"),"열기·조회 요청은 POST 필요");
             String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(origin) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"출처·화면 토큰 필요");
             VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 필요");
             byte[] bytes=x.getRequestBody().readNBytes(16385);VocIntake.require(bytes.length<=16384,"요청 크기 한도");JsonObject payload=VocIntake.parseObject(new String(bytes,StandardCharsets.UTF_8)),result;
             if(resolution!=null) result=switch(path) {
                 case "/api/resolution-sf-list", "/api/resolution-sf-import" -> resolution.salesforce(requestActor(x),payload,path.endsWith("-import"));
+                case "/api/resolution-intake-preview", "/api/resolution-intake-confirm" -> resolution.intake(requestActor(x),payload,path.endsWith("-confirm"));
+                case "/api/resolution-public-reply" -> resolution.publicReply(requestActor(x),payload);
+                case "/api/resolution-request-order-reference" -> resolution.requestOrderReference(requestActor(x),payload);
                 case "/api/resolution-submit" -> resolution.submit(requestActor(x),payload);
                 case "/api/resolution-answer" -> resolution.answer(requestActor(x),payload);
                 case "/api/resolution-finish" -> resolution.finish(requestActor(x),payload);
@@ -192,7 +240,7 @@ public final class InquiryPortal implements AutoCloseable {
         finally {x.close();}
     }
     String html(JsonObject view) throws Exception {return InquiryWorkspace.html(view,token,tool);}
-    @Override public synchronized void close() {if(resolution!=null) resolution.close();displayWorker.shutdownNow();for(InquiryServer detail:opened.values())detail.close();opened.clear();server.stop(0);executor.shutdownNow();}
+    @Override public synchronized void close() {if(resolution!=null) resolution.close();displayWorker.shutdownNow();for(InquiryServer detail:opened.values())detail.close();opened.clear();if(server!=null)server.stop(0);executor.shutdownNow();}
     public static void main(String[] args) {
         try {
             Set<String> allowed=Set.of("--registry","--reviewer","--reflection-settings","--review-ai-policy","--team-account","--synthetic-resolution");Map<String,String> options=new HashMap<>();

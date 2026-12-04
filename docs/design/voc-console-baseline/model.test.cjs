@@ -1,0 +1,41 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const M=require('./model.js');
+const seed=require('./data.js');
+test('기존 15건을 초기 전체 목록에 보존',()=>{
+  assert.equal(seed.length,15);
+  assert.equal(M.filter(seed,{}).length,15);
+  assert.equal(new Set(seed.map(x=>x.id)).size,15);
+});
+test('팀·상태·우선순위를 교집합으로 적용하고 초기화',()=>{
+  const filters={team:'결제운영팀',state:'조사 중',priority:'높음'};
+  const rows=M.filter(seed,filters);
+  assert.ok(rows.length>0);
+  assert.ok(rows.every(x=>x.team===filters.team&&x.state===filters.state&&x.priority===filters.priority));
+  assert.equal(M.filter(seed,{q:'존재하지않는문의'}).length,0);
+  assert.equal(M.filter(seed,{}).length,15);
+});
+test('추가는 기존 데이터 불변·중복 방지·원문 보존',()=>{
+  const before=JSON.stringify(seed);
+  const extra=M.create({title:'시험 제목',original:'가상 원문',team:'고객지원팀',priority:'보통'},'TEST-one','2026-12-01T00:00:00Z');
+  const rows=M.combine(seed,[extra,extra]);
+  assert.equal(rows.length,16);
+  assert.equal(JSON.stringify(seed),before);
+  assert.equal(rows.at(-1).original,'가상 원문');
+  assert.equal(M.combine(seed,[{...extra,id:seed[0].id}]).length,15);
+  assert.throws(()=>M.create({title:' ',original:'x',team:'고객지원팀',priority:'보통'},'TEST-two'));
+});
+test('새 문의의 조사 결과를 꾸미지 않음 / 직원별 상세와 행동 구분',()=>{
+  const extra=M.create({title:'시험',original:'원문',team:'고객지원팀',priority:'보통'},'TEST-permission');
+  assert.equal(extra.state,'접수');
+  assert.equal(extra.evidence.length,0);
+  assert.equal(M.canRead(extra,'고객지원팀'),true);
+  assert.equal(M.canRead(extra,'결제운영팀'),false);
+  assert.equal(M.canRespond(extra,'운영 관리자'),false);
+  const waiting={...extra,state:'담당자 응답 대기'};
+  assert.equal(M.canRespond(waiting,'고객지원팀'),true);
+  assert.equal(M.canRespond(waiting,'결제운영팀'),false);
+});
+test('깨진 추가 데이터는 거부하고 기존 레코드는 유지',()=>{
+  assert.equal(M.combine(seed,[null,{}, {id:'TEST-corrupt'}]).length,15);
+});
