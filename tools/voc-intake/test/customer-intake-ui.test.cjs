@@ -79,3 +79,33 @@ assert.ok(replied.includes('&lt;script>공개 댓글')&&!replied.includes('<scri
 
 shop.data.cases=[{...sample,intake_context_ref:'order:F-OWN',public_replies:[{body:'검증된 공개 댓글',team:'상품팀',author:'가상 담당자',at:'2026-12-02T00:00:00Z'}]}];
 assert.ok(shop.shopEntry({entry:'ORDER_DETAIL',product:'플리스',option:'L',ref:'order:F-OWN',order_id:'F-OWN'}).includes('검증된 공개 댓글'));
+
+const test=require('node:test');
+test('수신 확인된 가상 안내는 같은 고객 상세와 주문 문의에 다시 표시한다',()=>{
+ const received={...sample,status:'GUIDANCE_SENT',guidance:'<script>검토 후 보낸 가상 안내',public_replies:[],intake_context_ref:'order:F-OWN'};
+ const detail=shop.shopDetail(received);
+ assert.match(detail,/받은 가상 안내/);assert.match(detail,/&lt;script>검토 후 보낸 가상 안내/);
+ assert.doesNotMatch(detail,/<script>검토 후 보낸 가상 안내|SYNTHETIC-PRODUCT-ANSWER|PRIVATE-DRAFT/);
+ assert.equal(shop.shopStatus(received),'가상 안내 수신');
+ shop.data.cases=[received,{...received,case_identity:'OTHER-ORDER',intake_context_ref:'order:F-OTHER',guidance:'다른 주문의 안내'}];
+ const panel=shop.shopEntry({entry:'ORDER_DETAIL',product:'플리스',option:'L',ref:'order:F-OWN',order_id:'F-OWN'});
+ assert.match(panel,/&lt;script>검토 후 보낸 가상 안내/);assert.match(panel,/data-inquiry-status="answered"/);
+ assert.doesNotMatch(panel,/다른 주문의 안내/);
+ assert.ok(shop.shopCases().includes('가상 안내 수신'));
+});
+test('상품 조사 결과와 수신 미확인 안내를 공개 답변으로 바꾸지 않는다',()=>{
+ for(const status of ['PRODUCT_ANSWERED','READY','RESULT_UNKNOWN','HELD']){
+  const record={...sample,status};
+  assert.doesNotMatch(shop.shopDetail(record),/SYNTHETIC-GUIDANCE|SYNTHETIC-PRODUCT-ANSWER|PRIVATE-DRAFT/);
+  assert.notEqual(shop.shopStatus(record),'가상 안내 수신');
+ }
+ assert.notEqual(shop.shopStatus({...sample,status:'GUIDANCE_SENT',guidance:''}),'가상 안내 수신');
+ const record={...sample,status:'GUIDANCE_SENT',guidance:'수신한 안내',public_replies:[{body:'별도 공개 댓글',team:'주문팀',author:'가상 담당자',at:'2026-12-07T00:00:00Z'}]};
+ assert.match(shop.shopDetail(record),/수신한 안내/);assert.match(shop.shopDetail(record),/별도 공개 댓글/);
+});
+
+test('공개 댓글이 있어도 추가 정보 요청이 있으면 해당 필터에 남는다',()=>{
+ const record={...sample,status:'WAITING_CUSTOMER',intake_context_ref:'order:F-OWN',public_replies:[{body:'주문번호를 알려 주세요.',team:'주문팀',author:'가상 담당자',at:'2026-12-07T00:00:00Z'}]};
+ shop.data.cases=[record];const panel=shop.shopEntry({entry:'ORDER_DETAIL',product:'플리스',option:'L',ref:'order:F-OWN',order_id:'F-OWN'});
+ assert.match(panel,/data-inquiry-status="question"/);assert.doesNotMatch(panel,/data-inquiry-status="answered"/);
+});

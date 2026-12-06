@@ -1185,7 +1185,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             VocIntake.require(shipment != null && VocInboxRunner.digest(shipment).equals(value(row, "facts_basis")),
                 "배송 원본이 변경되었습니다. 최신 근거 확인이 필요합니다");
         } else if (kind.equals("REFUND_READ")) {
-            var matches = sources.refunds(value(row, "customer"), value(row, "body"), Instant.parse(value(row, "received_at")));
+            var matches = ResolutionInvestigation.matchingRefunds(sources, row);
             VocIntake.require(matches.size() == 1, "현재 반품 원본이 변경되었습니다");
             var refund = matches.getFirst();
             var payment = sources.refundPayment(value(refund, "refund_id"));

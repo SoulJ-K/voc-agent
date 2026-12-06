@@ -18,6 +18,7 @@ public final class ConsoleIntakeIntegrationTest {
     }
     public static void main(String[] args) throws Exception {
         manualSalesforceImport();
+        selectedRefundGuidance();
         storeConsultation();
         requestOrderReference();
         paymentOrderReference();
@@ -107,6 +108,58 @@ public final class ConsoleIntakeIntegrationTest {
             call(crm,"POST","/api/resolution-sf-import",obj("id","500BBBBBBBBBBBBBBB"),403);
         }
         System.out.println("PASS manual synthetic Salesforce import: authority, explicit reads, one case, missing source rejection");
+    }
+
+    private static void selectedRefundGuidance() throws Exception {
+        for(String mutation:List.of("none","invoice","payment","ownership","ambiguous")) {
+            Path root=ResolutionPortalTest.fixture();
+            var orders=VocInboxRunner.read(root.resolve("systems/orders.json"));
+            var selected=orders.getAsJsonArray("records").get(0).getAsJsonObject().deepCopy();
+            selected.addProperty("id","F-REFUND-22");selected.addProperty("item","바지");
+            orders.getAsJsonArray("records").add(selected);WorkLifecycle.persist(root.resolve("systems/orders.json"),orders);
+            var calls=new java.util.concurrent.atomic.AtomicInteger();
+            var model=new ResolutionAgent.Adapter(ResolutionAgent.FIXED,input->{
+                var decision=obj("step",calls.getAndIncrement()==0?"READ_REFUND":"SEARCH_OWN_ORDER","argument","NONE");
+                decision.add("evidence",new JsonArray());
+                if(input.has("scope_segments")) {
+                    var scope=new JsonArray();
+                    for(var raw:input.getAsJsonArray("scope_segments")) {
+                        var segment=raw.getAsJsonObject();scope.add(obj("segment",segment.get("segment").getAsString(),
+                            "quote",segment.get("text").getAsString(),"need","REFUND_BREAKDOWN","role","REQUEST"));
+                    }
+                    decision.add("scope",scope);
+                }
+                return decision;
+            });
+            try(var flow=new ResolutionWorkflow(root,model)) {
+                var customer=flow.actor("customer-verified");var payment=flow.actor("payment");
+                var created=flow.submit(customer,obj("submission_id",UUID.randomUUID().toString(),
+                    "body","반품한 주문의 환불 금액과 수수료 내역을 알려주세요."));
+                String id=created.get("case_identity").getAsString();Path file=root.resolve("cases/"+id+".json");
+                check(awaitStored(file,1).get("status").getAsString().equals("WAITING_CUSTOMER"),"refund asks for order");
+                flow.answer(customer,obj("case_identity",id,"answer","F-REFUND-22"));
+                check(awaitStored(file,2).get("status").getAsString().equals("READY"),"selected refund ready");
+                var view=flow.list(payment).getAsJsonArray("cases").get(0).getAsJsonObject();
+                var payload=obj("case_identity",id,"task_id",id,"basis",view.get("basis").getAsString());
+                payload.add("pickup_at",JsonNull.INSTANCE);payload.add("draft_version",view.getAsJsonObject("draft_edit").get("version"));
+                if(!mutation.equals("none")) {
+                    String name=mutation.equals("payment")?"refund-payment":mutation.equals("ownership")?"orders":"returns";
+                    Path source=root.resolve("systems/"+name+".json");var data=VocInboxRunner.read(source);var records=data.getAsJsonArray("records");
+                    if(mutation.equals("invoice"))records.get(0).getAsJsonObject().addProperty("return_fee",4000);
+                    if(mutation.equals("payment"))records.get(0).getAsJsonObject().addProperty("amount",38000);
+                    if(mutation.equals("ownership"))records.get(records.size()-1).getAsJsonObject().addProperty("customer","customer-other");
+                    if(mutation.equals("ambiguous"))records.add(records.get(0).deepCopy());
+                    WorkLifecycle.persist(source,data);
+                    boolean rejected=false;try{flow.finish(payment,payload);}catch(IllegalArgumentException expected){rejected=true;}
+                    check(rejected && Files.notExists(root.resolve("systems/customer-inbox/"+id+".json")),"changed source blocks guidance: "+mutation);
+                } else {
+                    var finished=flow.finish(payment,payload);check(finished.get("status").getAsString().equals("GUIDANCE_SENT"),"same selected refund can finish");
+                    var receipt=VocInboxRunner.read(root.resolve("systems/customer-inbox/"+id+".json"));
+                    check(receipt.get("text").getAsString().contains("38,500원"),"received selected refund explanation");
+                }
+            }
+        }
+        System.out.println("PASS selected refund guidance: unchanged source accepted, invoice/payment/ownership/ambiguity changes blocked");
     }
 
     private static final String STORE_CASE="결제는 완료됐는데 점포 주문 목록에 보이지 않아요. 접수된 건지 확인 부탁드립니다.";
