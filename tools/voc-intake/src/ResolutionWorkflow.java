@@ -15,6 +15,8 @@ final class ResolutionWorkflow implements AutoCloseable {
     private final ResolutionAgent.Adapter adapter;
     private final ResolutionProduct products;
     private final CustomerIntake customerIntake;
+    @FunctionalInterface interface CaseReader { JsonArray query(String selected) throws Exception; }
+    private final CaseReader caseReader;
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(12));
 
     ResolutionWorkflow(Path directory) throws Exception { this(directory, null); }
@@ -22,6 +24,12 @@ final class ResolutionWorkflow implements AutoCloseable {
     ResolutionWorkflow(Path directory, ResolutionAgent.Adapter fixedTest) throws Exception { this(directory, fixedTest, null); }
 
     ResolutionWorkflow(Path directory, ResolutionAgent.Adapter fixedTest, ResolutionAgent.Adapter intakeModel) throws Exception {
+        this(directory,fixedTest,intakeModel,FashionCaseReader::query);
+    }
+
+    /** Trusted host test seam; no browser parameter can replace the Salesforce reader. */
+    ResolutionWorkflow(Path directory, ResolutionAgent.Adapter fixedTest, ResolutionAgent.Adapter intakeModel, CaseReader reader) throws Exception {
+        caseReader=Objects.requireNonNull(reader);
         root = VocInboxRunner.scratchPath(directory);
         var scope = VocInboxRunner.read(root.resolve("resolution-scope.json"));
         VocIntake.fields(scope, "schema_version", "synthetic", "customers", "stores");
@@ -230,11 +238,11 @@ final class ResolutionWorkflow implements AutoCloseable {
         VocIntake.fields(payload, importCase ? new String[]{"id"} : new String[]{});
         if (!importCase) {
             var out = new JsonObject();
-            out.add("records", FashionCaseReader.query(null));
+            out.add("records", caseReader.query(null));
             return out;
         }
         String sourceId = value(payload,"id");
-        var found = FashionCaseReader.query(sourceId);
+        var found = caseReader.query(sourceId);
         VocIntake.require(found.size()==1,"승인된 패션 문의를 찾지 못했습니다");
         return ingestSalesforce(actor,found.get(0).getAsJsonObject(),false);
     }
@@ -1589,6 +1597,7 @@ final class ResolutionWorkflow implements AutoCloseable {
     JsonObject consoleList(Actor actor) throws Exception {
         current(actor);VocIntake.require(!actor.isCustomer() && actor.store()==null,"직원 목록 권한 필요");
         var out=json("team",actor.team(),"author",actor.author());var rows=new JsonArray();
+        out.addProperty("crm_intake",actor.key().equals("crm-intake"));
         Path dir=root.resolve("cases");VocInboxRunner.noLinks(dir);
         if(Files.isDirectory(dir,NOFOLLOW_LINKS)) try(var paths=Files.list(dir)) {
             for(var path:paths.sorted().toList()) {

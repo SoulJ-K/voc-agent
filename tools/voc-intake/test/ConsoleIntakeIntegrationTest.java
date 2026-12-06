@@ -17,6 +17,7 @@ public final class ConsoleIntakeIntegrationTest {
         throw new AssertionError("same inquiry missing");
     }
     public static void main(String[] args) throws Exception {
+        manualSalesforceImport();
         storeConsultation();
         requestOrderReference();
         paymentOrderReference();
@@ -76,6 +77,36 @@ public final class ConsoleIntakeIntegrationTest {
                 "송장이 며칠째 그대로입니다. 어제 카드 결제한 울 베스트 69,500원 건의 배송 위치를 알아봐 주세요.",
                 "WAITING_EXTERNAL",null,"배송사에 위치 확인을 요청했습니다. 현재 위치와 도착 시각은 아직 확인 중입니다.");
         }
+    }
+
+    private static void manualSalesforceImport() throws Exception {
+        Path root=ResolutionPortalTest.fixture(),tool=WorkflowTest.ROOT.resolve("tools/voc-intake");
+        var original=obj("Id","500AAAAAAAAAAAAAAA","Subject","[FASHION-VOC-001] 가상 반품 규정",
+            "CaseNumber","LOCAL-001","Description","반품 신청 기간이 며칠인지 규정이 궁금합니다.","Origin","Web");
+        var reads=new java.util.concurrent.atomic.AtomicInteger();
+        ResolutionWorkflow.CaseReader reader=selected->{
+            reads.incrementAndGet();var rows=new JsonArray();
+            if(selected==null||selected.equals(original.get("Id").getAsString()))rows.add(original.deepCopy());
+            return rows;
+        };
+        try(var crm=InquiryPortal.forResolution(root,"crm-intake",tool,ResolutionPortalTest.fixed(),null,reader);
+            var order=InquiryPortal.forResolution(root,"order",tool,ResolutionPortalTest.fixed(),null,reader)){
+            check(reads.get()==0,"opening a console does not query Salesforce");
+            check(call(crm,"GET","/api/console",null,200).get("crm_intake").getAsBoolean(),"manual import authority projected");
+            check(!call(order,"GET","/api/console",null,200).get("crm_intake").getAsBoolean(),"other team has no import authority");
+            call(order,"POST","/api/resolution-sf-list",new JsonObject(),403);
+            check(reads.get()==0,"denied request does not invoke even the synthetic reader");
+            check(call(crm,"POST","/api/resolution-sf-list",new JsonObject(),200).getAsJsonArray("records").size()==1,"explicit synthetic list");
+            var request=obj("id",original.get("Id").getAsString());
+            var first=call(crm,"POST","/api/resolution-sf-import",request,200);
+            var repeat=call(crm,"POST","/api/resolution-sf-import",request,200);
+            check(first.get("case_identity").equals(repeat.get("case_identity")),"same source inquiry is imported once");
+            awaitStored(root.resolve("cases/"+first.get("case_identity").getAsString()+".json"),1);
+            try(var files=Files.list(root.resolve("cases"))){check(files.filter(file->file.getFileName().toString().matches("[0-9a-f-]{36}\\.json")).count()==1,"one saved inquiry after duplicate import");}
+            check(reads.get()==3,"one explicit list and two detail reads, all synthetic");
+            call(crm,"POST","/api/resolution-sf-import",obj("id","500BBBBBBBBBBBBBBB"),403);
+        }
+        System.out.println("PASS manual synthetic Salesforce import: authority, explicit reads, one case, missing source rejection");
     }
 
     private static final String STORE_CASE="결제는 완료됐는데 점포 주문 목록에 보이지 않아요. 접수된 건지 확인 부탁드립니다.";
