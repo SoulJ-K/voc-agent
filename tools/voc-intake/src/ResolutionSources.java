@@ -179,8 +179,11 @@ final class ResolutionSources {
     private static final Pattern CHECKOUT_DATE = Pattern.compile(DAY + "(?:\\s*" + PERIOD + ")?(?=[^.!?]{0,12}(?:결제|카드|인증|시도))");
 
     static boolean hasCheckoutClues(String body) {
-        return CHECKOUT_DATE.matcher(body).find() && amounts(body).size() == 1;
+        return hasCheckoutDate(body) && hasSingleAmount(body);
     }
+
+    static boolean hasCheckoutDate(String body) { return CHECKOUT_DATE.matcher(body).find(); }
+    static boolean hasSingleAmount(String body) { return amounts(body).size() == 1; }
 
     List<JsonObject> checkouts(String customer, String body, Instant reference, String period) throws Exception {
         var statedAmounts = amounts(body);

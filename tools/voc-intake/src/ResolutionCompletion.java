@@ -15,6 +15,7 @@ final class ResolutionCompletion {
         PRODUCT_DIMENSIONS("선택 옵션 치수와 측정 대상"), PRODUCT_CAPACITY("선택 옵션 용량과 그 기준"),
         PRODUCT_CARE("선택 옵션 관리 방법과 적용 기준"),
         RETURN_POLICY("일반 반품·교환 규정"), PAYMENT_GUIDANCE("일반 결제 규정 안내"),
+        PRODUCT_DEFECT("받은 상품의 파손·누락·봉제 등 실물 품질 확인"),
         OTHER("연결된 원본에서 확인해야 할 다른 요청 또는 주장"), CONTEXT("인사·배경 등 별도 사실 확인을 요구하지 않는 문구");
 
         final String label;

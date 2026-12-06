@@ -40,6 +40,8 @@ final class StaffLogin implements AutoCloseable {
         final Instant expires=Instant.now().plus(Duration.ofHours(1));
         Instant revokedAt;
         InquiryPortal workspace;
+        boolean sharedWorkspace(){return sharedWorkspace;}
+        String hubOrigin(){return origin();}
         synchronized boolean active(HttpExchange x) {
             return revokedAt==null && Instant.now().isBefore(expires) && id.equals(cookie(x));
         }
@@ -103,6 +105,8 @@ final class StaffLogin implements AutoCloseable {
     final Credentials accounts;
     final WorkspaceFactory factory;
     final Path ui;
+    final boolean sharedWorkspace;
+    private final List<HttpServer> aliases=new ArrayList<>();
     final Map<String,Session> sessions=new HashMap<>();
     final ScheduledExecutorService cleaner=Executors.newSingleThreadScheduledExecutor();
     StaffLogin(Credentials accounts,Path ui,WorkspaceFactory factory) throws IOException {
@@ -110,12 +114,28 @@ final class StaffLogin implements AutoCloseable {
     }
 
     StaffLogin(Credentials accounts,Path ui,WorkspaceFactory factory,int port) throws IOException {
-        this.accounts=accounts;this.factory=factory;this.ui=ui;
+        this(accounts,ui,factory,port,false);
+    }
+
+    StaffLogin(Credentials accounts,Path ui,WorkspaceFactory factory,int port,boolean sharedWorkspace) throws IOException {
+        this.accounts=accounts;this.factory=factory;this.ui=ui;this.sharedWorkspace=sharedWorkspace;
         server=HttpServer.create(new InetSocketAddress("127.0.0.1",port),16);
         server.createContext("/",this::handle);server.start();
         cleaner.scheduleWithFixedDelay(this::clean,1,1,TimeUnit.MINUTES);
     }
     String origin(){return "http://127.0.0.1:"+server.getAddress().getPort();}
+    void addSharedAlias(int port) throws IOException {
+        if(!sharedWorkspace || port<=0 || port==server.getAddress().getPort())return;
+        var alias=HttpServer.create(new InetSocketAddress("127.0.0.1",port),8);
+        alias.createContext("/",x->{
+            if(("127.0.0.1:"+port).equals(x.getRequestHeaders().getFirst("Host")) &&
+               "/".equals(x.getRequestURI().toString()) && "GET".equals(x.getRequestMethod()))
+                redirect(x,origin()+"/");
+            else send(x,404,"text/plain","고정 운영실에서 로그인해 주세요.");
+        });
+        alias.start();aliases.add(alias);
+    }
+
     private String cookie(HttpExchange x){
         for(String header:x.getRequestHeaders().getOrDefault("Cookie",List.of()))
             for(String pair:header.split(";")) if(pair.strip().startsWith(cookieName+"=")) return pair.strip().substring(cookieName.length()+1);
@@ -148,8 +168,14 @@ final class StaffLogin implements AutoCloseable {
             String path=x.getRequestURI().toString();
             String caseId=path.startsWith(StaffNotifications.CASE_PATH)?path.substring(StaffNotifications.CASE_PATH.length()):null;
             VocIntake.require(caseId==null || StaffNotifications.uuid(caseId),"문의 링크 확인 필요");
+            var current=sessions.get(cookie(x));
+            if(sharedWorkspace && !path.equals("/staff/login") && caseId==null &&
+               (current!=null && current.active(x) || !path.equals("/"))) {
+                if(current==null){send(x,401,"text/plain","다시 로그인해 주세요.");return;}
+                current.dispatch(x,origin(),current.workspace.token,current.workspace::handle);
+                return;
+            }
             if((path.equals("/") || caseId!=null) && "GET".equals(x.getRequestMethod())){
-                var current=sessions.get(cookie(x));
                 if(current!=null && current.active(x)){redirect(x,destination(current,caseId));return;}
                 String nonce=UUID.randomUUID().toString();
                 x.getResponseHeaders().set("Content-Security-Policy","default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
@@ -177,7 +203,7 @@ final class StaffLogin implements AutoCloseable {
         sessions.values().removeIf(s->{if(!s.disposable())return false;s.workspace.close();return true;});
     }
     @Override public synchronized void close(){
-        cleaner.shutdownNow();server.stop(0);
+        cleaner.shutdownNow();for(var alias:aliases)alias.stop(0);server.stop(0);
         for(var session:sessions.values()){session.revoke();session.workspace.close();}sessions.clear();
     }
 }
