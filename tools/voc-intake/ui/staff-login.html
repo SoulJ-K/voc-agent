@@ -7,6 +7,12 @@ const form=document.getElementById('login');
 form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('button');button.disabled=true;
  try{const endpoint=location.pathname.startsWith('/staff/case/')?location.pathname:'/staff/login';
  const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:form.account.value,password:form.password.value})});
- if(!response.ok)throw Error(response.status===403?'현재 계정으로 요청한 문의를 열 수 없습니다.':'계정과 비밀번호를 확인해 주세요.');form.reset();location.replace((await response.json()).url);}
+ if(!response.ok)throw Error(response.status===403?'현재 계정으로 요청한 문의를 열 수 없습니다.':'계정과 비밀번호를 확인해 주세요.');form.reset();
+ const destination=new URL((await response.json()).url);
+ if(location.pathname==='/' && destination.origin===location.origin && location.hash.startsWith('#case/'))
+   destination.hash=location.hash;
+ if(destination.origin===location.origin && destination.pathname===location.pathname){
+   history.replaceState(null,'',destination);location.reload();
+ }else location.replace(destination);}
  catch(error){document.getElementById('error').textContent=error.message;}finally{button.disabled=false;}};
 </script></body></html>

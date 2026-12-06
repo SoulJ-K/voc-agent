@@ -19,7 +19,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 /** Synthetic staff directory and per-case collaboration visibility. */
 final class CaseStaffAccess {
-    private static final String PAYMENT_REVIEW = "PAYMENT_REVIEW";
+    static final String PAYMENT_REVIEW = "PAYMENT_REVIEW";
     private static final int MAX_ROSTER_BYTES = 131072;
 
     record Member(String account, String team, String displayName, Set<String> permissions) {
@@ -109,6 +109,7 @@ final class CaseStaffAccess {
             target.addProperty("account", account);
             target.addProperty("team", member.team());
             target.addProperty("display_name", member.displayName());
+            if(member.permissions().contains(PAYMENT_REVIEW))target.addProperty("payment_review", true);
             result.add(target);
         }
         return result;

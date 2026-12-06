@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>VOC 운영실 · 기준 화면</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="data.js"></script><script defer src="model.js"></script><script defer src="app.js"></script><script defer src="connected.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">본문으로 건너뛰기</a>
+  <header class="topbar"><a class="brand" href="#list" aria-label="VOC 운영실 전체 목록"><span class="brandmark" aria-hidden="true">V</span>VOC 운영실</a><nav aria-label="주 메뉴"><a id="all-nav" href="#list">전체 문의</a><span id="current-view" class="current-view" aria-current="page" hidden>문의 화면</span></nav><label class="role">직원 역할 · 시연<select id="role" aria-label="직원 역할 시연"></select></label></header>
+  <div class="notice"><span class="demo-dot" aria-hidden="true"></span><span>가상 데이터로 보는 운영실 <span class="notice-divider">/</span> 실제 AI 조사·업무 처리·메시지 발송은 연결 전입니다.</span></div>
+  <main id="main" tabindex="-1">
+    <section id="list-view">
+      <div class="pagehead"><div><p class="eyebrow">VOC WORKSPACE</p><h1>모든 문의, 한곳에서.</h1><p class="subtitle">진행 상황을 살피고, 필요한 일부터 이어가세요.</p></div><button class="primary" id="add-open"><span aria-hidden="true">＋</span> 가상 문의 추가</button></div>
+      <section id="crm-intake-panel" class="queue" aria-label="Salesforce 문의 가져오기" hidden></section>
+      <section class="metrics" aria-label="전체 문의 현황" id="metrics"></section>
+      <section class="queue" aria-labelledby="queue-heading">
+        <div class="sectionhead"><div class="sectiontitle"><h2 id="queue-heading">전체 VOC 목록</h2><span id="result-count" class="count" role="status"></span></div><span class="quiet">기존 문의 보존 · 추가 문의 누적</span></div>
+        <form id="filters" class="filterbar" role="search"><label class="searchfield">검색<input type="search" id="search" placeholder="문의 제목 또는 번호" autocomplete="off"></label><label>담당 팀<select id="team"></select></label><label>처리 상태<select id="state"></select></label><label>우선순위<select id="priority"></select></label><button type="button" id="reset" class="textbutton">필터 초기화</button></form>
+        <div class="list-meta"><p id="filter-description">모든 팀의 문의를 보여줍니다.</p><label>정렬<select id="sort"><option value="original">기존 문의 순</option><option value="newest">추가 문의 먼저</option><option value="priority">우선순위 순</option></select></label></div>
+        <div class="table-wrap"><table><thead><tr><th scope="col">문의 내용</th><th scope="col">담당 팀</th><th scope="col">처리 상태</th><th scope="col">우선순위</th><th scope="col">현재 할 일</th></tr></thead><tbody id="rows"></tbody></table></div>
+        <div id="empty" class="empty" hidden><h3>조건에 맞는 문의가 없습니다.</h3><p>검색어나 필터를 바꾸면 다른 문의를 볼 수 있습니다.</p><button id="empty-reset">전체 문의 보기</button></div>
+        <div class="list-foot"><span id="data-count"></span><span>문의 제목을 누르면 상세로 이동합니다.</span></div>
+      </section>
+    </section>
+    <section id="detail-view" hidden></section>
+    <footer>VOC 운영실 <span>기준 시안 v1 · 이 브라우저에 추가 문의와 응답을 저장합니다.</span></footer>
+  </main>
+  <div id="message" role="status" hidden></div>
+  <dialog id="add-dialog" aria-labelledby="add-title"><form id="add-form"><div class="dialog-head"><div><p class="eyebrow">새 시험 문의</p><h2 id="add-title">가상 문의 추가</h2></div><button type="button" id="add-close" aria-label="가상 문의 추가 닫기" class="iconbutton">×</button></div><p class="subtitle">기존 문의는 유지하고 새 문의 한 건을 더합니다.</p><label>문의 제목<input name="title" required maxlength="120" placeholder="예: 픽업 준비 문자는 왔는데 매장에 없어요"></label><div class="form-grid"><label>담당 팀<select name="team" id="add-team"></select></label><label>우선순위<select name="priority" id="add-priority"></select></label></div><label>문의 원문<textarea name="original" required maxlength="3000" rows="6" placeholder="실제 고객 정보 없이, 시험할 가상 상황을 입력하세요."></textarea></label><p class="form-hint">접수 상태로 추가됩니다. 확인하지 않은 조사 결과는 채우지 않습니다.</p><p id="add-error" role="alert" class="error" hidden></p><div class="dialog-actions"><button type="button" id="add-cancel">취소</button><button type="submit" class="primary">가상 문의 추가</button></div></form></dialog>
+  <noscript>이 시안은 JavaScript를 켠 브라우저에서 사용할 수 있습니다.</noscript>
+</body>
+</html>
