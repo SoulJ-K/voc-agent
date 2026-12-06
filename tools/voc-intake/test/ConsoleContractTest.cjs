@@ -25,7 +25,7 @@ test('접수 관계·요청·미확인을 근거와 구분하고 HTML을 이스�
  assert.equal(ctx.intakeClaimsHtml(null),'');
 });
 
-async function paymentConsole(overrides={},respond,productReferences=[]){
+async function paymentConsole(overrides={},respond,productReferences=[],consoleData={}){
  const vm=require('node:vm');
  const record={case_identity:'payment-case',accessible:true,subject:'가상 결제 문의',description:'같은 금액이 두 번 결제됐어요.',
    owner:'결제팀',status:'WAITING_APPROVAL',history:[],can_payment_decide:true,can_public_reply:false,
@@ -37,8 +37,13 @@ async function paymentConsole(overrides={},respond,productReferences=[]){
   return nodes.get(id);
  }
  const select=node('payment-decision'),button=node('payment-submit'),status=node('payment-decision-progress');
+ node('list-view').hidden=true;
  const form=node('payment-decision-form');form.elements={decision:select};
  form.querySelector=selector=>selector==='button'?button:status;
+ for(const id of ['draft-edit-form','guidance-finish-form','receipt-recheck-form','crm-import-form']){
+  const f=node(id);f.elements={text:node('draft-edit-text'),pickup_at:node('finish-pickup-at'),source:node('crm-choice')};
+  f.querySelector=selector=>selector==='button'?node(id+'-button'):node(id+'-status');
+ }
  const productForms=productReferences.map((ref,index)=>{
   const button={disabled:false},status={textContent:''};
   return{dataset:{referenceIndex:String(index)},button,status,
@@ -47,23 +52,24 @@ async function paymentConsole(overrides={},respond,productReferences=[]){
  node('detail-view').querySelectorAll=selector=>selector==='[data-product-reference]'&&
   node('detail-view').innerHTML.includes('data-product-reference')?productForms:[];
  function lookup(id){
-  if(['payment-decision-form','public-reply-form','internal-report-form','request-order-reference','use-reply-draft'].includes(id) &&
+  if(['payment-decision-form','public-reply-form','internal-report-form','request-order-reference','use-reply-draft','draft-edit-form','guidance-finish-form','receipt-recheck-form'].includes(id) &&
      !node('detail-view').innerHTML.includes('id="'+id+'"'))return null;
   return node(id);
  }
- const ctx={window:{VOC_TOKEN:'test-csrf',VOC_STAFF_SESSION:true},document:{querySelector:node},$:lookup,
+ const storage=new Map();let sequence=0;
+ const ctx={window:{VOC_TOKEN:'test-csrf',VOC_STAFF_SESSION:true},document:{querySelector:node},$:lookup,crypto:{randomUUID:()=>`request-${++sequence}`},
   esc:value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),
-  renderDetail(){},loadRows(){ctx.rows=[];},rows:[],lastList:'#list',options:()=>'',renderRows(){},tell(){},read:(_key,fallback)=>fallback,write:()=>true,
+  renderDetail(){},loadRows(){ctx.rows=[];},rows:[],lastList:'#list',options:()=>'',renderRows(){},tell(){},read:(key,fallback)=>storage.has(key)?storage.get(key):fallback,write:(key,value)=>{storage.set(key,value);return true;},
   location:{hash:'#case/payment-case'},setInterval(){},
   fetch:async(route,options)=>{
    if(options.method==='POST'){
     const payload=JSON.parse(options.body);requests.push({route,payload,headers:options.headers});
-    if(respond)return respond(payload,record);
+    if(respond)return respond(payload,record,route);
     Object.assign(record,{status:'HELD',can_payment_decide:false,
       staff_task:{...record.staff_task,decision:payload.decision,decided_at:'2026-12-04T04:00:00Z'}});
     return {ok:true,json:async()=>record};
    }
-   reads.push(route);return {ok:true,json:async()=>({cases:[record],team:'결제팀',author:'가상 검토자'})};
+   reads.push(route);return {ok:true,json:async()=>({cases:[record],team:'결제팀',author:'가상 검토자',...consoleData})};
   }};
  ctx.route=()=>ctx.renderDetail(record.case_identity);
  vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(ui,'connected.js'),'utf8'),ctx);
@@ -166,4 +172,85 @@ test('상품 근거 거부와 응답 유실은 성공으로 표시하지 않고 
  const lost=await paymentConsole(productRecord(),()=>{throw Error('response lost');},[productReference]);
  await lost.productForms[0].onsubmit({preventDefault(){}});
  assert.equal(lost.requests.length,1);assert.deepEqual(lost.reads,['/api/console','/api/console']);
+});
+
+const draftRecord=()=>({status:'READY',can_payment_decide:false,draft:'원래 초안',basis:'current-basis',
+ draft_edit:{editable:true,workflow_id:'payment-case',version:0,basis:'current-basis',text:'원래 초안'}});
+test('초안 수정·저장은 현재 버전과 근거를 보내고 저장본을 다시 표시한다',async()=>{
+ const screen=await paymentConsole(draftRecord(),(payload,record)=>{
+  record.draft_edit={...record.draft_edit,text:payload.text,version:1};return{ok:true,json:async()=>({saved_version:1})};
+ });
+ assert.match(screen.html(),/id="draft-edit-form"/);screen.node('draft-edit-text').value='수정한 가상 안내';
+ await screen.node('draft-edit-form').onsubmit({preventDefault(){}});
+ const sent=screen.requests[0];assert.equal(sent.route,'/api/resolution-draft');
+ assert.deepEqual(sent.payload,{workflow_id:'payment-case',version:0,basis:'current-basis',text:'수정한 가상 안내',save_id:'request-1'});
+ assert.match(screen.html(),/수정한 가상 안내/);assert.match(screen.html(),/버전 1/);
+ assert.doesNotMatch(screen.html(),/<p class="quote">원래 초안/,'저장된 초안 구역도 새 버전을 표시');
+ const denied=await paymentConsole({...draftRecord(),draft_edit:{...draftRecord().draft_edit,editable:false}});
+ assert.doesNotMatch(denied.html(),/id="draft-edit-form"/);
+});
+test('초안 버전 충돌은 입력을 보존하고 성공으로 표시하지 않는다',async()=>{
+ const screen=await paymentConsole(draftRecord(),()=>({ok:false,status:409,json:async()=>({error:'초안 버전 변경'})}));
+ screen.node('draft-edit-text').value='보존할 수정본';await screen.node('draft-edit-form').onsubmit({preventDefault(){}});
+ assert.equal(screen.node('draft-edit-text').value,'보존할 수정본');assert.match(screen.node('draft-edit-form-status').textContent,/버전 변경/);
+});
+test('결과 재확인은 권한이 있을 때 같은 문의만 보내고 현재 결과를 표시한다',async()=>{
+ const screen=await paymentConsole({status:'RESULT_UNKNOWN',can_payment_decide:false,can_recheck:true},(_payload,record)=>{
+  record.status='WAITING_EXTERNAL';record.can_recheck=false;return{ok:true,json:async()=>record};
+ });
+ assert.match(screen.html(),/id="receipt-recheck-form"/);
+ await screen.node('receipt-recheck-form').onsubmit({preventDefault(){}});
+ assert.deepEqual(screen.requests[0].payload,{case_identity:'payment-case'});assert.equal(screen.requests[0].route,'/api/resolution-recheck');
+ assert.doesNotMatch(screen.html(),/id="receipt-recheck-form"/);
+ assert.match(screen.html(),/외부 확인 대기/);
+ const denied=await paymentConsole({can_payment_decide:false,can_recheck:false});assert.doesNotMatch(denied.html(),/id="receipt-recheck-form"/);
+});
+test('가상 안내 마감은 저장 버전과 근거를 전송하고 Salesforce 문의에는 표시하지 않는다',async()=>{
+ const screen=await paymentConsole({...draftRecord(),can_finish:true},(_payload,record)=>{
+  record.status='GUIDANCE_SENT';record.can_finish=false;return{ok:true,json:async()=>record};
+ });
+ screen.node('draft-edit-text').value='원래 초안';assert.match(screen.html(),/id="guidance-finish-form"/);
+ await screen.node('guidance-finish-form').onsubmit({preventDefault(){}});
+ assert.equal(screen.requests[0].route,'/api/resolution-finish');assert.deepEqual(screen.requests[0].payload,
+  {case_identity:'payment-case',task_id:'payment-case',basis:'current-basis',draft_version:0,pickup_at:null});
+ assert.match(screen.html(),/가상 안내 수신 확인/);
+ const sf=await paymentConsole({...draftRecord(),can_finish:true,origin_context:{entry:'SALESFORCE_CASE'}});
+ assert.doesNotMatch(sf.html(),/id="guidance-finish-form"/);
+});
+test('저장하지 않은 초안을 마감에 사용하지 않고 안내 저장을 요구한다',async()=>{
+ const screen=await paymentConsole({...draftRecord(),can_finish:true});screen.node('draft-edit-text').value='아직 저장 안 함';
+ await screen.node('guidance-finish-form').onsubmit({preventDefault(){}});assert.equal(screen.requests.length,0);
+ assert.match(screen.node('guidance-finish-form-status').textContent,/저장/);
+});
+test('수동 Salesforce 목록은 권한자만 명시적으로 조회하고 선택한 한 건을 가져온다',async()=>{
+ const sfCase={Id:'500AAAAAAAAAAAAAAA',Subject:'가상 정책 문의',CaseNumber:'TEST-001'};
+ const screen=await paymentConsole({can_payment_decide:false},(payload,record,route)=>{
+  if(route.endsWith('sf-list'))return{ok:true,json:async()=>({records:[sfCase]})};
+  record.case_identity='imported-case';return{ok:true,json:async()=>record};
+ },[],{crm_intake:true});
+ assert.equal(screen.requests.length,0);assert.match(screen.node('crm-intake-panel').innerHTML,/Salesforce 문의 가져오기/);
+ await screen.node('crm-read').onclick();assert.match(screen.node('crm-choice').innerHTML,/TEST-001/);
+ screen.node('crm-choice').value=sfCase.Id;await screen.node('crm-import-form').onsubmit({preventDefault(){}});
+ assert.equal(screen.requests[0].route,'/api/resolution-sf-list');assert.deepEqual(screen.requests[0].payload,{});
+ assert.equal(screen.requests[1].route,'/api/resolution-sf-import');assert.deepEqual(screen.requests[1].payload,{id:sfCase.Id});
+ assert.equal(screen.ctx.location.hash,'#case/imported-case');
+ const denied=await paymentConsole({},null,[],{crm_intake:false});assert.equal(denied.node('crm-intake-panel').hidden,true);assert.equal(denied.requests.length,0);
+});
+
+test('초안 저장 중복 클릭은 한 번만 보내고 유실된 응답은 저장 이력으로 확인한다',async()=>{
+ let release;const screen=await paymentConsole(draftRecord(),(payload,record)=>new Promise(resolve=>{
+  release=()=>{record.draft_edit={...record.draft_edit,version:1,text:payload.text,history:[{save_id:payload.save_id}]};resolve({ok:true,json:async()=>({saved_version:1})});};
+ }));
+ screen.node('draft-edit-text').value='중복 없이 저장';const first=screen.node('draft-edit-form').onsubmit({preventDefault(){}});
+ await screen.node('draft-edit-form').onsubmit({preventDefault(){}});assert.equal(screen.requests.length,1);release();await first;
+ const lost=await paymentConsole(draftRecord(),(payload,record)=>{
+  record.draft_edit={...record.draft_edit,version:1,text:payload.text,history:[{save_id:payload.save_id}]};throw Error('lost');
+ });
+ lost.node('draft-edit-text').value='저장은 성공한 수정본';await lost.node('draft-edit-form').onsubmit({preventDefault(){}});
+ assert.equal(lost.requests.length,1);assert.deepEqual(lost.reads,['/api/console','/api/console']);assert.match(lost.html(),/버전 1/);
+});
+test('결과불명 유지와 응답 유실을 안내 성공으로 바꾸거나 자동 재전송하지 않는다',async()=>{
+ const screen=await paymentConsole({status:'RESULT_UNKNOWN',can_payment_decide:false,can_recheck:true},()=>{throw Error('lost');});
+ await screen.node('receipt-recheck-form').onsubmit({preventDefault(){}});assert.equal(screen.requests.length,1);
+ assert.deepEqual(screen.reads,['/api/console','/api/console']);assert.match(screen.html(),/결과 확인 필요/);
 });
