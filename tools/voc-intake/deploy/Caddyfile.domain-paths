@@ -1,0 +1,23 @@
+http://ohwhatif.fun {
+    @voc path /voc /voc/* /support /support/*
+    redir @voc https://ohwhatif.fun{uri} 308
+    root * /srv/ohwhatif
+    encode gzip
+    file_server
+}
+
+https://ohwhatif.fun {
+    encode gzip
+    @voc path /voc /voc/* /support /support/*
+    handle @voc {
+        reverse_proxy 127.0.0.1:48760 {
+            header_up Host ohwhatif.fun
+            header_up X-Forwarded-Host ohwhatif.fun
+            header_up X-Forwarded-Proto https
+        }
+    }
+    handle {
+        root * /srv/ohwhatif
+        file_server
+    }
+}
