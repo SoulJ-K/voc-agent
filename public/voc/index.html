@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="VOC 업무 처리 자동화 프로젝트. 가상 문의를 통해 조사 근거와 사람의 후속 처리를 살펴보는 공개 미리보기입니다.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>VOC 운영실 · 공개 미리보기</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="preview.css">
+  <script defer src="cases.js"></script>
+  <script defer src="preview.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">본문으로 건너뛰기</a>
+  <header class="topbar">
+    <a class="brand" href="#list"><span class="brandmark" aria-hidden="true">V</span>VOC 운영실<span class="public-label">공개 미리보기</span></a>
+    <!--VOC_CUSTOMER_ENTRY-->
+    <nav aria-label="주 메뉴"><a id="list-nav" href="#list">작업함</a><a id="about-nav" href="#about">프로젝트</a></nav>
+  </header>
+  <div class="notice"><span class="demo-dot" aria-hidden="true"></span><span>모든 문의와 기록은 가상 예시입니다. 실제 AI·Salesforce·메시지 발송은 연결하지 않습니다.</span></div>
+  <main id="main" tabindex="-1">
+    <div id="screen"></div>
+    <noscript><section class="empty"><h1>JavaScript를 켜 주세요.</h1><p>가상 문의 목록과 상세 화면을 보려면 브라우저의 JavaScript가 필요합니다. 이 화면은 외부 업무 시스템에 연결하지 않습니다.</p></section></noscript>
+    <footer><span>VOC 업무 처리 자동화 프로젝트</span><span>가상 자료 5건 · 읽기 전용 미리보기</span></footer>
+  </main>
+</body>
+</html>
