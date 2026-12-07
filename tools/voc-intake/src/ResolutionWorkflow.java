@@ -17,6 +17,7 @@ final class ResolutionWorkflow implements AutoCloseable {
     private final CustomerIntake customerIntake;
     @FunctionalInterface interface CaseReader { JsonArray query(String selected) throws Exception; }
     private final CaseReader caseReader;
+    private final SalesforcePortalIntake portalIntake;
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(12));
 
     ResolutionWorkflow(Path directory) throws Exception { this(directory, null); }
@@ -29,7 +30,13 @@ final class ResolutionWorkflow implements AutoCloseable {
 
     /** Trusted host test seam; no browser parameter can replace the Salesforce reader. */
     ResolutionWorkflow(Path directory, ResolutionAgent.Adapter fixedTest, ResolutionAgent.Adapter intakeModel, CaseReader reader) throws Exception {
+        this(directory,fixedTest,intakeModel,reader,SalesforcePortalIntake.fromHost(directory));
+    }
+
+    ResolutionWorkflow(Path directory, ResolutionAgent.Adapter fixedTest, ResolutionAgent.Adapter intakeModel,
+                       CaseReader reader, SalesforcePortalIntake portalConnection) throws Exception {
         caseReader=Objects.requireNonNull(reader);
+        portalIntake=portalConnection;
         root = VocInboxRunner.scratchPath(directory);
         var scope = VocInboxRunner.read(root.resolve("resolution-scope.json"));
         VocIntake.fields(scope, "schema_version", "synthetic", "customers", "stores");
@@ -221,6 +228,10 @@ final class ResolutionWorkflow implements AutoCloseable {
                 if (value(pending, "status").equals("RECEIVED")) enqueue(pending, actor);
                 return project(pending, actor);
             }
+            if(portalIntake!=null) {
+                var receipt=portalIntake.submit(actor,payload,context,review);
+                return receiveSalesforce(actor,receipt.original(),false,receipt);
+            }
             Files.createDirectories(file.getParent());
             var row = json("id", id, "customer", actor.customer(), "body", body, "owner", "주문팀",
                 "received_at", Instant.now().toString());
@@ -254,52 +265,76 @@ final class ResolutionWorkflow implements AutoCloseable {
 
     JsonObject ingestSalesforce(Actor actor, JsonObject original, boolean auto) throws Exception {
         VocIntake.require(actor.key().equals("crm-intake"),"고객운영 문의함 권한 필요");
+        return change(actor, () -> receiveSalesforce(actor,original,auto,null));
+    }
+
+    /** Shared receive, deduplication and investigation path; portal ownership comes from the host journal. */
+    private JsonObject receiveSalesforce(Actor actor,JsonObject original,boolean auto,SalesforcePortalIntake.Receipt receipt) throws Exception {
         String sourceId=value(original,"Id");
         String id = crmIdentity(sourceId);
-        return change(actor, () -> {
-            VocInboxRunner.noLinks(file(id));
-            if (Files.exists(file(id))) return project(read(id),actor);
-            Files.createDirectories(file(id).getParent());
-            var source=json("Id",sourceId,"CaseNumber",value(original,"CaseNumber"));
-            for (var field : List.of("ContactId","AccountId","Order_Number__c")) {
-                if (original.has(field) && !original.get(field).isJsonNull()) source.add(field,original.get(field));
-            }
-            String customer = "guest:"+id.replace("-","");
-            try {
-                String linked = sources.salesforceCustomer(source);
-                if (linked != null && linked.startsWith("customer-")) customer = actor(linked).customer();
-            } catch (java.io.IOException | IllegalArgumentException | IllegalStateException unavailable) {
-                // A missing or invalid independent link leaves the Case eligible only for public investigation.
-            }
-            String received = auto ? SalesforceAutoIntake.created(original).toString() : Instant.now().toString();
-            String body = original.has("Description") && !original.get("Description").isJsonNull()
-                ? original.get("Description").getAsString() : "";
-            var row=json("id",id,"customer",customer,"owner","주문팀",
-                "body",body,"received_at",received);
-            row.add("crm_source",source);
-            var origin=json("entry","SALESFORCE_CASE","case_number",value(original,"CaseNumber"));
-            if (original.has("Origin") && !original.get("Origin").isJsonNull()) origin.add("channel",original.get("Origin"));
-            for (String field:List.of("Product__c","Order_Number__c","ContactId","AccountId","AssetId"))
-                origin.addProperty(field+"_linked",original.has(field) && !original.get(field).isJsonNull());
-            origin.addProperty("customer_verified_at_intake", !customer.startsWith("guest:"));
-            row.add("origin_context",origin);
-            row.addProperty("crm_subject",value(original,"Subject"));
+        VocInboxRunner.noLinks(file(id));
+        if (Files.exists(file(id))) {
+            var existing=read(id);
+            if(receipt!=null) VocIntake.require(existing.has("salesforce_case") &&
+                value(existing,"customer").equals(actor.customer()) &&
+                value(existing,"body").equals(value(original,"Description")),"동일 Salesforce 문의의 수신 기록이 다릅니다");
+            return project(existing,actor);
+        }
+        Files.createDirectories(file(id).getParent());
+        if(receipt!=null) {
+            var binding=receipt.binding();
+            VocIntake.require(actor.isCustomer() && value(binding,"customer").equals(actor.customer()),"접수 고객 연결 확인 필요");
+            var row=json("id",id,"customer",actor.customer(),"owner","주문팀","body",value(original,"Description"),
+                "received_at",SalesforceAutoIntake.created(original).toString());
+            row.add("origin_context",binding.get("origin_context").deepCopy());
+            if(binding.has("intake_review"))row.add("intake_review",binding.get("intake_review").deepCopy());
+            row.add("salesforce_case",json("Id",sourceId,"CaseNumber",value(original,"CaseNumber"),
+                "Subject",value(original,"Subject"),"verified_at",Instant.now().toString()));
             row.add("history",new JsonArray());
-            if(auto) {
-                row.addProperty("auto_intake",true);
-                event(row,"AUTO_RECEIVED","Salesforce 새 문의를 자동으로 접수했습니다.");
-            }
-            event(row,"CRM_READ","Salesforce 문의 원문과 연결 필드를 접수했습니다.");
-            if (body.isBlank() || body.length() > 16000) {
-                assignTeam(row, actor.team());
-                status(row,"HELD","본문이 비어 있거나 조사 입력 한도를 넘었습니다. Salesforce 원문을 확인해 주세요.");
-                save(row);
-                return project(row,actor);
-            }
-            status(row,"RECEIVED","문의 원문을 접수했습니다. 자동 조사 순서를 기다립니다.");
+            event(row,"CRM_READ","고객 홈페이지에서 등록한 Salesforce 문의의 원문과 저장 결과를 확인했습니다.");
+            status(row,"RECEIVED","Salesforce에 저장된 문의를 접수했습니다.");
             enqueue(row,actor);
             return project(row,actor);
-        });
+        }
+        var source=json("Id",sourceId,"CaseNumber",value(original,"CaseNumber"));
+        for (var field : List.of("ContactId","AccountId","Order_Number__c")) {
+            if (original.has(field) && !original.get(field).isJsonNull()) source.add(field,original.get(field));
+        }
+        String customer = "guest:"+id.replace("-","");
+        try {
+            String linked = sources.salesforceCustomer(source);
+            if (linked != null && linked.startsWith("customer-")) customer = actor(linked).customer();
+        } catch (java.io.IOException | IllegalArgumentException | IllegalStateException unavailable) {
+            // A missing or invalid independent link leaves the Case eligible only for public investigation.
+        }
+        String received = auto ? SalesforceAutoIntake.created(original).toString() : Instant.now().toString();
+        String body = original.has("Description") && !original.get("Description").isJsonNull()
+            ? original.get("Description").getAsString() : "";
+        var row=json("id",id,"customer",customer,"owner","주문팀",
+            "body",body,"received_at",received);
+        row.add("crm_source",source);
+        var origin=json("entry","SALESFORCE_CASE","case_number",value(original,"CaseNumber"));
+        if (original.has("Origin") && !original.get("Origin").isJsonNull()) origin.add("channel",original.get("Origin"));
+        for (String field:List.of("Product__c","Order_Number__c","ContactId","AccountId","AssetId"))
+            origin.addProperty(field+"_linked",original.has(field) && !original.get(field).isJsonNull());
+        origin.addProperty("customer_verified_at_intake", !customer.startsWith("guest:"));
+        row.add("origin_context",origin);
+        row.addProperty("crm_subject",value(original,"Subject"));
+        row.add("history",new JsonArray());
+        if(auto) {
+            row.addProperty("auto_intake",true);
+            event(row,"AUTO_RECEIVED","Salesforce 새 문의를 자동으로 접수했습니다.");
+        }
+        event(row,"CRM_READ","Salesforce 문의 원문과 연결 필드를 접수했습니다.");
+        if (body.isBlank() || body.length() > 16000) {
+            assignTeam(row, actor.team());
+            status(row,"HELD","본문이 비어 있거나 조사 입력 한도를 넘었습니다. Salesforce 원문을 확인해 주세요.");
+            save(row);
+            return project(row,actor);
+        }
+        status(row,"RECEIVED","문의 원문을 접수했습니다. 자동 조사 순서를 기다립니다.");
+        enqueue(row,actor);
+        return project(row,actor);
     }
 
     private void enqueue(JsonObject row, Actor actor) throws Exception {
@@ -1447,6 +1482,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         }
         result.add("public_replies",replies);
         result.addProperty("can_public_reply",canPublicReply(row,actor));
+        if(row.has("salesforce_case"))result.add("case_number",row.getAsJsonObject("salesforce_case").get("CaseNumber"));
         result.addProperty("can_request_order_reference",canRequestOrderReference(row,actor));
         if(row.has("auto_intake")) result.addProperty("auto_intake",true);
         if (row.has("crm_subject")) {

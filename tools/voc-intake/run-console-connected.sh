@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# Local synthetic data only. --live explicitly enables the existing AI model for NEW inquiries.
+# --salesforce requires a host-issued synthetic intake policy; never silently falls back.
 set -euo pipefail
-[[ "${1:-}" == --live || "${1:-}" == --synthetic || "${1:-}" == --fixed ]] || { printf '%s\n' '사용: HERMES_HOME=<활성 프로필> bash run-console-connected.sh --synthetic|--live|--fixed [진행 중 시험 자료 경로]'; exit 2; }
+SALESFORCE_ENABLED=false
+if [[ "${1:-}" == --fixed && "${2:-}" == --salesforce && $# -eq 2 ]]; then
+    SALESFORCE_ENABLED=true
+    set -- --fixed
+fi
+[[ "${1:-}" == --live || "${1:-}" == --synthetic || "${1:-}" == --fixed ]] || { printf '%s\n' '사용: HERMES_HOME=<활성 프로필> bash run-console-connected.sh --synthetic|--live|--fixed [진행 중 시험 자료 경로]; Salesforce 연결: --fixed --salesforce'; exit 2; }
 : "${HERMES_HOME:?활성 프로필 경로 필요}"
 TOOL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd "$TOOL/../.." && pwd -P)"
@@ -11,6 +16,11 @@ if [[ "$1" == --fixed ]]; then
     FIXED_DATA="$SCRATCH/voc-fixed-preview-data"
     [[ "${2:-}" == '' ]] || { printf '%s\n' '--fixed는 고정 자료 폴더를 사용합니다.' >&2; exit 2; }
     [[ -d "$FIXED_DATA" && ! -L "$FIXED_DATA" ]] || { printf '%s\n' "고정 가상 자료 폴더가 필요합니다: $FIXED_DATA" >&2; exit 2; }
+    if [[ "$SALESFORCE_ENABLED" == true ]]; then
+        [[ -f "$FIXED_DATA/salesforce-portal-policy.json" && ! -L "$FIXED_DATA/salesforce-portal-policy.json" ]] || {
+            printf '%s\n' '가상 문의의 Salesforce 저장·조회 승인 설정이 필요합니다.' >&2; exit 2;
+        }
+    fi
     set -- --fixed "$FIXED_DATA"
     PORT_OPTIONS=(-Dvoc.console.port=48765 -Dvoc.console.customer-verified.port=48766
         -Dvoc.console.product.port=48770 -Dvoc.console.payment.port=48771
@@ -30,4 +40,4 @@ JDK="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 ARGS=("$BUILD_ROOT/preview-urls.json"); [[ -z "${2:-}" ]] || ARGS+=("$2")
 [[ "$1" == --live ]] || ARGS+=("--synthetic-preview")
 printf '실행 복제본: %s\n' "$BUILD_ROOT"
-exec "$JDK/bin/java" --add-modules jdk.httpserver "${PORT_OPTIONS[@]}" -Dvoc.root="$BUILD_ROOT" -cp "$BUILD_ROOT/build:$JAR:$ANNOTATIONS" ConsoleConnectedTest "${ARGS[@]}"
+exec "$JDK/bin/java" --add-modules jdk.httpserver "${PORT_OPTIONS[@]}" "-Dvoc.portal.salesforce=$SALESFORCE_ENABLED" -Dvoc.root="$BUILD_ROOT" -cp "$BUILD_ROOT/build:$JAR:$ANNOTATIONS" ConsoleConnectedTest "${ARGS[@]}"
