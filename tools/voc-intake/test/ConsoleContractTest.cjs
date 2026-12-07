@@ -49,8 +49,16 @@ async function paymentConsole(overrides={},respond,productReferences=[],consoleD
   return{dataset:{referenceIndex:String(index)},button,status,
    querySelector:selector=>selector==='button'?button:status};
  });
+ const managementForms=['ASSIGN','TRANSFER'].map(action=>{
+  const prefix='management-'+action.toLowerCase();
+  const form={dataset:{management:action},elements:{account:node(prefix+'-target'),reason:node(prefix+'-reason')},
+   querySelector:selector=>node(prefix+(selector==='button'?'-button':'-status'))};
+  if(action==='TRANSFER')form.elements.due=node(prefix+'-due');
+  return form;
+ });
  node('detail-view').querySelectorAll=selector=>selector==='[data-product-reference]'&&
-  node('detail-view').innerHTML.includes('data-product-reference')?productForms:[];
+  node('detail-view').innerHTML.includes('data-product-reference')?productForms:
+  selector==='[data-management]'?managementForms.filter(form=>node('detail-view').innerHTML.includes('data-management="'+form.dataset.management+'"')):[];
  function lookup(id){
   if(['payment-decision-form','public-reply-form','internal-report-form','request-order-reference','use-reply-draft','draft-edit-form','guidance-finish-form','receipt-recheck-form'].includes(id) &&
      !node('detail-view').innerHTML.includes('id="'+id+'"'))return null;
@@ -74,8 +82,46 @@ async function paymentConsole(overrides={},respond,productReferences=[],consoleD
  ctx.route=()=>ctx.renderDetail(record.case_identity);
  vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(ui,'connected.js'),'utf8'),ctx);
  await new Promise(resolve=>setImmediate(resolve));
- return{ctx,record,node,form,select,button,status,requests,reads,productForms,html:()=>node('detail-view').innerHTML};
+ return{ctx,record,node,form,select,button,status,requests,reads,productForms,managementForms,html:()=>node('detail-view').innerHTML};
 }
+
+const managementFixture=()=>({role:'TEAM_LEAD',role_label:'팀장',basis:'current-management-basis',can_assign:true,can_transfer:false,
+ assign_targets:[{account:'staff-product',team:'상품팀',display_name:'<가상 담당>',role_label:'담당자'}],transfer_targets:[],history:[]});
+
+test('서버가 관리 권한을 준 경우에만 배정 폼을 표시하고 이름과 이력을 안전하게 표시한다',async()=>{
+ const ordinary=await paymentConsole();assert.doesNotMatch(ordinary.html(),/data-management=/);
+ const m=managementFixture();m.history.push({author:'<관리자>',action:'ASSIGN',from_team:'상품팀',to_team:'상품팀',to_account:'staff-product',reason:'<script>배정',at:new Date().toISOString()});
+ const lead=await paymentConsole({management:m});
+ assert.match(lead.html(),/data-management="ASSIGN"/);assert.doesNotMatch(lead.html(),/data-management="TRANSFER"/);
+ assert.match(lead.html(),/label for="management-assign-target"/);assert.match(lead.html(),/&lt;가상 담당&gt;/);assert.match(lead.html(),/&lt;script&gt;배정/);
+});
+
+test('팀장 배정은 현재 근거와 이유를 보내고 중복 클릭은 한 번만 등록한다',async()=>{
+ let complete;const waiting=new Promise(resolve=>{complete=resolve;});
+ const screen=await paymentConsole({management:managementFixture()},async(payload,record,route)=>{
+  assert.equal(route,'/api/resolution-management');await waiting;
+  record.management.history.push({id:payload.id,author:'가상 팀장',action:'ASSIGN',from_team:'상품팀',to_team:'상품팀',to_account:payload.to_account,reason:payload.reason,at:new Date().toISOString()});
+  return{ok:true,json:async()=>record};
+ });
+ const form=screen.managementForms[0];form.elements.account.value='staff-product';form.elements.reason.value='업무량 조정';
+ const first=form.onsubmit({preventDefault(){}});await form.onsubmit({preventDefault(){}});
+ assert.equal(screen.requests.length,1);complete();await first;
+ assert.deepEqual(screen.requests[0].payload,{case_identity:'payment-case',id:'request-1',basis:'current-management-basis',action:'ASSIGN',to_account:'staff-product',reason:'업무량 조정'});
+ assert.match(screen.html(),/관리 변경 이력/);
+});
+
+test('관리 응답 유실은 이력을 먼저 확인하고 권한 거절은 입력을 보존한다',async()=>{
+ const recovered=await paymentConsole({management:managementFixture()},async(payload,record)=>{
+  record.management.history.push({id:payload.id,author:'가상 팀장',action:'ASSIGN',from_team:'상품팀',to_team:'상품팀',to_account:payload.to_account,reason:payload.reason,at:new Date().toISOString()});
+  throw Error('synthetic response loss');
+ });
+ let form=recovered.managementForms[0];form.elements.account.value='staff-product';form.elements.reason.value='확인된 배정';await form.onsubmit({preventDefault(){}});
+ assert.equal(recovered.requests.length,1);assert.match(recovered.html(),/확인된 배정/);assert.ok(recovered.reads.length>=2);
+ const denied=await paymentConsole({management:managementFixture()},async()=>({ok:false,status:403,json:async()=>({error:'관리 권한 변경'})}));
+ form=denied.managementForms[0];form.elements.account.value='staff-product';form.elements.reason.value='보존할 입력';await form.onsubmit({preventDefault(){}});
+ assert.equal(form.elements.reason.value,'보존할 입력');assert.equal(form.elements.account.disabled,false);
+ assert.match(denied.node('management-assign-status').textContent,/권한 변경/);
+});
 
 test('현재 결제 권한자에게만 보류·재조사 입력을 표시한다',async()=>{
  const allowed=await paymentConsole();

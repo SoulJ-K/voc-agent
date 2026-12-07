@@ -96,8 +96,9 @@ final class CaseStaffAccessTest {
         candidates = CaseStaffAccess.mentionTargets(row, members);
         check(candidates.size() == 1, "only permission holders are suggested for payment approval");
         var candidate = candidates.get(0).getAsJsonObject();
-        check(candidate.keySet().equals(Set.of("account", "team", "display_name")) &&
-            VocIntake.string(candidate, "account").equals("staff-payment-expert"), "candidate contains only screen fields");
+        check(candidate.keySet().equals(Set.of("account", "team", "display_name", "payment_review")) &&
+            candidate.get("payment_review").getAsBoolean() &&
+            VocIntake.string(candidate, "account").equals("staff-payment-expert"), "candidate contains only screen fields and the existing payment badge");
         check(members.get("staff-shipping").permissions().isEmpty(), "participation does not change individual permissions");
         System.out.println("PASS candidate permissions, exclusions and public fields");
     }

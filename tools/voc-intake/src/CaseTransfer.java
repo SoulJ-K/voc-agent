@@ -16,6 +16,18 @@ final class CaseTransfer {
 
     static JsonObject request(JsonObject row, String actorAccount, String actorTeam,
             String recipientAccount, String recipientTeam, JsonObject payload, Instant now) {
+        return request(row,actorAccount,actorTeam,recipientAccount,recipientTeam,payload,now,false);
+    }
+
+    /** The caller has already checked current global-manager authority and locks the case. Recipient acceptance stays required. */
+    static JsonObject requestManaged(JsonObject row,String manager,String managerTeam,String recipient,String team,JsonObject payload) {
+        var result=request(row,manager,VocIntake.string(row,"owner"),recipient,team,payload,Instant.now(),true);
+        result.addProperty("requested_by_team",managerTeam);
+        row.add(CURRENT,result.deepCopy());return result;
+    }
+
+    private static JsonObject request(JsonObject row,String actorAccount,String actorTeam,String recipientAccount,
+                                      String recipientTeam,JsonObject payload,Instant now,boolean managed) {
         VocIntake.fields(payload, "case_identity", "id", "to_account", "due_at");
         String caseId = caseIdentity(row, payload);
         String id = VocIntake.string(payload, "id");
@@ -38,7 +50,7 @@ final class CaseTransfer {
 
         String ownerAccount = ownerAccount(row, "owner_account");
         VocIntake.require(actorTeam.equals(VocIntake.string(row, "owner"))
-            && (ownerAccount == null || actorAccount.equals(ownerAccount)), "현재 문의 담당권 필요");
+            && (managed || ownerAccount == null || actorAccount.equals(ownerAccount)), "현재 문의 담당권 필요");
         VocIntake.require(due.isAfter(now), "미래 이관 기한 필요");
         VocIntake.require(active == null || !"PENDING".equals(VocIntake.string(active, "status")),
             "이 문의에 응답 대기 중인 이관 요청이 있습니다");

@@ -69,6 +69,25 @@ function completionActionsHtml(record){
     (record.can_recheck?'<form id="receipt-recheck-form"><button type="submit">같은 조치의 수신 결과 다시 확인</button>'+
     '<p class="hint">기존 조치의 수신 기록을 읽습니다. 조치를 새로 보내지 않습니다.</p><p role="status"></p></form>':'');
 }
+function managementPanel(r){
+  const m=r.management;if(!m)return '';
+  const choices=targets=>(targets||[]).map(p=>'<option value="'+esc(p.account)+'">'+esc(p.display_name+' · '+p.team+' · '+p.role_label)+'</option>').join('');
+  const reason=(prefix)=>'<label for="'+prefix+'-reason">배정·이관 이유</label><textarea id="'+prefix+'-reason" name="reason" required maxlength="500" rows="3"></textarea>';
+  const due=new Date(Date.now()+(24+9)*60*60*1000).toISOString().slice(0,16);
+  const assign=m.can_assign?'<form data-management="ASSIGN"><label for="management-assign-target">같은 팀의 담당 직원</label>'+
+    '<select id="management-assign-target" name="account" required><option value="">담당자를 선택하세요</option>'+choices(m.assign_targets)+'</select>'+
+    reason('management-assign')+'<button type="submit">담당자 배정</button><p role="status"></p></form>':'';
+  const transfer=m.can_transfer?'<form data-management="TRANSFER"><label for="management-transfer-target">이관을 요청할 다른 팀 직원</label>'+
+    '<select id="management-transfer-target" name="account" required><option value="">이관할 직원을 선택하세요</option>'+choices(m.transfer_targets)+'</select>'+
+    '<label for="management-transfer-due">수락 기한 (한국 시간)</label><input id="management-transfer-due" name="due" type="datetime-local" value="'+esc(due)+'" required>'+
+    reason('management-transfer')+'<p class="hint">받는 직원이 수락할 때까지 현재 담당 팀과 담당자는 유지됩니다.</p><button type="submit">다른 팀에 이관 요청</button><p role="status"></p></form>':'';
+  const history=(m.history||[]).map(h=>'<li><strong>'+esc(h.author)+'</strong> · '+esc(h.action==='ASSIGN'?'담당자 배정':'다른 팀 이관 요청')+
+    '<p>'+esc(h.from_team+' → '+h.to_team+' · '+(h.to_name||h.to_account))+'</p><p>'+esc(h.reason)+'</p><small>'+esc(new Date(h.at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}))+'</small></li>').join('');
+  return '<section class="staff-management"><h2>문의 관리</h2><p class="source-line">'+esc(m.role_label)+' · '+
+    esc(m.role==='ADMIN'?'모든 팀의 진행과 배정을 관리합니다.':'내 팀의 문의와 담당자 배정을 관리합니다.')+'</p>'+assign+transfer+
+    (!assign&&!transfer?'<p class="hint">조사 중이거나 이관 응답 대기 중이면 배정을 변경할 수 없습니다.</p>':'')+
+    (history?'<details><summary>관리 변경 이력</summary><ol>'+history+'</ol></details>':'')+'</section>';
+}
 function collaborationPanel(r){
   const c=r.collaboration;
   if(!c)return '';
@@ -150,7 +169,7 @@ if(window.VOC_TOKEN) {
     if(busy)return;busy=true;
     try{const data=await api('/api/console');teamUrls=data.preview_team_urls||{};viewerAccount=data.viewer_account||'';importControls(data);const changed=JSON.stringify(data.cases)!==JSON.stringify(connectedRows);if(!initial&&!changed)return;connectedRows=data.cases;originalLoad();fillFilters();
       document.querySelector('.notice').textContent=window.VOC_STAFF_SESSION
-        ?'로그인 · '+data.author+' · '+data.team
+        ?'로그인 · '+data.author+' · '+data.team+(data.viewer_role&&data.viewer_role!=='STAFF'?' · '+data.role_label:'')
         :'가상 문의 시험 · '+data.author+' / 서버가 담당 권한을 확인합니다. 기존 시안 기록과 새 접수 기록을 함께 표시합니다.';
       $('role').setAttribute('aria-label',window.VOC_STAFF_SESSION?'내 소속 팀':'연결된 담당 팀');$('role').disabled=true;$('role').innerHTML=options([data.team]);$('role').closest('label').firstChild.textContent=window.VOC_STAFF_SESSION?'내 소속 팀 ':'연결된 담당 팀 ';
       if(initial)route();else if(!$('list-view').hidden)renderRows();else if(changed&&!$('detail-view').querySelector('form'))renderDetail(decodeURIComponent(location.hash.slice(6)));
@@ -175,8 +194,37 @@ if(window.VOC_TOKEN) {
     const internalReport=r.staff_report?'<section><h2>내부 협업 · 확인 결과</h2><article class="recorded"><strong>'+esc(r.staff_report.team)+'</strong><p class="quote">'+esc(r.staff_report.report)+'</p></article><p class="hint">담당 팀이 재조사에 참고하는 내부 보고입니다.</p></section>':'';
     const internalForm=paymentDecisionHtml(r)+productReferenceHtml(r)+draftEditorHtml(r,ownStorageKey)+completionActionsHtml(r)+(r.can_team_report?'<form id="internal-report-form"><label for="internal-report">내부 확인 결과</label><textarea id="internal-report" required maxlength="600" rows="4"></textarea><p class="hint">같은 문의의 내부 이력에 저장하고 조사를 재개합니다.</p><button type="submit">내부 확인 결과 등록</button><p id="internal-report-progress" role="status"></p></form>':'');
 
-    container.innerHTML=back+'<div class="detail-head"><div><p class="detail-id">'+esc(id)+' · 연결된 가상 문의</p><h1 id="detail-title" tabindex="-1">'+esc(r.subject)+'</h1><div class="detail-meta"><span class="badge">'+esc(stateOf(r))+'</span><span>'+esc(r.owner)+'</span><span>우선순위 '+esc(r.priority||'보통')+'</span></div></div><button id="live-refresh">최신 진행 확인</button></div><div class="detail-grid"><div class="reading"><section><h2>문의 원문</h2><blockquote class="quote">'+esc(r.description)+'</blockquote><p class="source-line">고객 문의함과 같은 문의 번호 · 원문 보존</p></section>'+intakeClaimsHtml(r.intake_claims)+'<section><h2>AI가 확인한 내용</h2><p class="ai-text">'+esc(headline)+'</p><ul class="evidence-list">'+findings.map(h=>'<li>'+esc(h.text)+'<small>'+esc(new Date(h.at).toLocaleString('ko-KR'))+'</small></li>').join('')+'</ul>'+(proof.length?proof.map(p=>'<p class="ai-text">'+esc(p.answer)+'</p><p class="source-line">근거 · '+esc(p.document)+' · '+esc(p.version)+' · '+esc(p.reference)+'</p>').join(''):'')+'<p class="source-line">'+esc(r.model_mode==='CODEX_EXEC_CHATGPT'?'실제 AI 호출 · 조회 대상은 가상 자료입니다.':'저장된 조사 기록입니다.')+'</p></section>'+internalReport+collaborationPanel(r)+'<section><h2>고객에게 보이는 답변</h2>'+(replies||'<p class="quiet">등록된 답변이 없습니다.</p>')+'</section><details><summary>처리 이력과 확인 시점</summary><ul>'+((r.history||[]).map(h=>'<li>'+esc(h.at)+' · '+esc(h.text)+'</li>').join(''))+'</ul></details></div><div class="detail-side"><section class="action-card"><p class="owner">담당 · '+esc(r.owner+(r.assigned_staff?' · '+r.assigned_staff:''))+'</p><h2>담당자가 해야 할 일</h2>'+staffTaskHtml(r)+internalForm+(r.can_request_order_reference?'<div><button type="button" id="request-order-reference">고객에게 주문번호 요청</button></div>':'')+(r.draft?'<details><summary>저장된 안내 초안</summary><p class="quote">'+esc(suggestedReply)+'</p></details>':'')+(r.can_public_reply?'<form id="public-reply-form"><label for="public-reply">고객에게 보이는 댓글</label><textarea id="public-reply" required maxlength="2000" rows="7">'+esc(read(draftKey,''))+'</textarea>'+(suggestedReply&&suggestedReply.length<=2000?'<button type="button" id="use-reply-draft">안내 초안 불러오기</button>':'')+'<p class="hint">같은 문의의 고객 화면에 공개됩니다. 댓글 등록은 전체 문의 종결과 별개입니다.</p><button class="primary" type="submit">고객 문의에 답변 등록</button><p id="reply-progress" role="status"></p></form>':'<p class="hint">현재 담당 권한 또는 진행 상태에서는 고객 답변을 등록할 수 없습니다.</p>')+'</section><p class="permission-note">이 화면은 가상 직원용 운영실입니다.</p></div></div>';
+    container.innerHTML=back+'<div class="detail-head"><div><p class="detail-id">'+esc(id)+' · 연결된 가상 문의</p><h1 id="detail-title" tabindex="-1">'+esc(r.subject)+'</h1><div class="detail-meta"><span class="badge">'+esc(stateOf(r))+'</span><span>'+esc(r.owner)+'</span><span>우선순위 '+esc(r.priority||'보통')+'</span></div></div><button id="live-refresh">최신 진행 확인</button></div><div class="detail-grid"><div class="reading"><section><h2>문의 원문</h2><blockquote class="quote">'+esc(r.description)+'</blockquote><p class="source-line">고객 문의함과 같은 문의 번호 · 원문 보존</p></section>'+intakeClaimsHtml(r.intake_claims)+'<section><h2>AI가 확인한 내용</h2><p class="ai-text">'+esc(headline)+'</p><ul class="evidence-list">'+findings.map(h=>'<li>'+esc(h.text)+'<small>'+esc(new Date(h.at).toLocaleString('ko-KR'))+'</small></li>').join('')+'</ul>'+(proof.length?proof.map(p=>'<p class="ai-text">'+esc(p.answer)+'</p><p class="source-line">근거 · '+esc(p.document)+' · '+esc(p.version)+' · '+esc(p.reference)+'</p>').join(''):'')+'<p class="source-line">'+esc(r.model_mode==='CODEX_EXEC_CHATGPT'?'실제 AI 호출 · 조회 대상은 가상 자료입니다.':'저장된 조사 기록입니다.')+'</p></section>'+internalReport+collaborationPanel(r)+managementPanel(r)+'<section><h2>고객에게 보이는 답변</h2>'+(replies||'<p class="quiet">등록된 답변이 없습니다.</p>')+'</section><details><summary>처리 이력과 확인 시점</summary><ul>'+((r.history||[]).map(h=>'<li>'+esc(h.at)+' · '+esc(h.text)+'</li>').join(''))+'</ul></details></div><div class="detail-side"><section class="action-card"><p class="owner">담당 · '+esc(r.owner+(r.assigned_staff?' · '+r.assigned_staff:''))+'</p><h2>담당자가 해야 할 일</h2>'+staffTaskHtml(r)+internalForm+(r.can_request_order_reference?'<div><button type="button" id="request-order-reference">고객에게 주문번호 요청</button></div>':'')+(r.draft?'<details><summary>저장된 안내 초안</summary><p class="quote">'+esc(suggestedReply)+'</p></details>':'')+(r.can_public_reply?'<form id="public-reply-form"><label for="public-reply">고객에게 보이는 댓글</label><textarea id="public-reply" required maxlength="2000" rows="7">'+esc(read(draftKey,''))+'</textarea>'+(suggestedReply&&suggestedReply.length<=2000?'<button type="button" id="use-reply-draft">안내 초안 불러오기</button>':'')+'<p class="hint">같은 문의의 고객 화면에 공개됩니다. 댓글 등록은 전체 문의 종결과 별개입니다.</p><button class="primary" type="submit">고객 문의에 답변 등록</button><p id="reply-progress" role="status"></p></form>':'<p class="hint">현재 담당 권한 또는 진행 상태에서는 고객 답변을 등록할 수 없습니다.</p>')+'</section><p class="permission-note">이 화면은 가상 직원용 운영실입니다.</p></div></div>';
     $('live-refresh').onclick=async()=>{await refresh();renderDetail(id);};
+    for(const form of container.querySelectorAll('[data-management]')){
+      const action=form.dataset.management,fields=form.elements,button=form.querySelector('button'),progress=form.querySelector('[role=status]');
+      const key='management-request:'+ownStorageKey+':'+action;let submitting=false;
+      const saved=read(key,null);
+      if(saved){fields.account.value=saved.to_account;fields.reason.value=saved.reason;if(fields.due&&saved.due_at)fields.due.value=new Date(Date.parse(saved.due_at)+9*60*60*1000).toISOString().slice(0,16);}
+      form.onsubmit=async event=>{
+        event.preventDefault();if(submitting)return;
+        const reason=fields.reason.value.trim(),account=fields.account.value;
+        if(!reason||!account){progress.textContent='담당 직원과 배정·이관 이유를 입력해 주세요.';return;}
+        const pending=read(key,null),request={case_identity:id,id:pending?.id||crypto.randomUUID(),basis:pending?.basis||r.management.basis,action,to_account:account,reason};
+        if(action==='TRANSFER'){
+          const due=new Date(fields.due.value+'+09:00');
+          if(!Number.isFinite(due.getTime())||due.getTime()<=Date.now()){progress.textContent='수락 기한을 현재보다 늦게 선택해 주세요.';return;}
+          request.due_at=due.toISOString();
+        }
+        if(pending&&JSON.stringify(pending)!==JSON.stringify(request)){progress.textContent='이전 요청의 저장 결과를 먼저 확인해 주세요. 입력 내용은 보존했습니다.';return;}
+        if(!write(key,request))return;
+        submitting=true;button.disabled=true;fields.account.disabled=true;fields.reason.readOnly=true;progress.textContent='관리 요청을 등록하고 있습니다…';
+        try{await api('/api/resolution-management',request);write(key,null);await reread(id);tell(action==='ASSIGN'?'담당자를 배정했습니다.':'이관 요청을 등록했습니다. 받는 직원의 수락을 기다립니다.');}
+        catch(error){
+          if(error.status){write(key,null);progress.textContent=error.message+' 최신 진행 확인 후 다시 시도해 주세요. 입력은 보존했습니다.';}
+          else try{
+            const latest=await api('/api/console'),record=latest.cases.find(row=>row.case_identity===id);
+            if(record?.management?.history?.some(entry=>entry.id===request.id)){write(key,null);applyConsole(latest,id);tell('저장된 관리 변경 이력을 확인했습니다.');}
+            else progress.textContent='저장 결과를 조회했습니다. 같은 요청으로 다시 확인할 수 있습니다.';
+          }catch{progress.textContent='등록 결과를 확인하지 못했습니다. 같은 요청을 보존했습니다. 최신 진행을 확인해 주세요.';}
+        }finally{submitting=false;button.disabled=false;fields.account.disabled=false;fields.reason.readOnly=false;}
+      };
+    }
     if($('draft-edit-form')){
       const form=$('draft-edit-form'),field=$('draft-edit-text'),button=form.querySelector('button'),progress=form.querySelector('[role=status]');
       const draft=r.draft_edit,key='draft-edit:'+ownStorageKey,requestKey='draft-save-request:'+ownStorageKey;let busy=false;
