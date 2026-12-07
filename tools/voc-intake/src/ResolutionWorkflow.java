@@ -1313,10 +1313,12 @@ final class ResolutionWorkflow implements AutoCloseable {
     }
 
     private CaseStaffAccess.Member collaborationMember(JsonObject row, Actor actor) throws Exception {
+        if(!actor.isPersonalReviewer())return null;
+        var member=CaseStaffAccess.load(root).get(actor.key());
+        if(member!=null && member.role()!=CaseStaffAccess.Role.STAFF)return member;
         boolean crmIntake = row.has("auto_intake") && NextAction.bool(row, "auto_intake") && row.has("crm_subject");
         boolean portalIntake = Boolean.getBoolean("voc.console.staff-collaboration") && !row.has("crm_subject");
-        return actor.isPersonalReviewer() && (crmIntake || portalIntake)
-            ? CaseStaffAccess.load(root).get(actor.key()) : null;
+        return crmIntake || portalIntake ? member : null;
     }
 
     private static void assignTeam(JsonObject row, String team) {
@@ -1334,7 +1336,69 @@ final class ResolutionWorkflow implements AutoCloseable {
     }
 
     private static boolean eligibleStaff(JsonObject row, CaseStaffAccess.Member member) {
+        if(member.administrator())return false;
         return !value(row, "status").equals("WAITING_APPROVAL") || member.permissions().contains("PAYMENT_REVIEW");
+    }
+
+    private JsonObject managementView(JsonObject row,CaseStaffAccess.Member manager) throws Exception {
+        var result=json("role",manager.role().name(),"role_label",manager.role().label,"basis",basis(row));
+        var assigned=new JsonArray();var transferred=new JsonArray();
+        for(var target:CaseStaffAccess.load(root).values().stream().sorted(Comparator.comparing(CaseStaffAccess.Member::account)).toList()) {
+            if(!eligibleStaff(row,target))continue;
+            var option=json("account",target.account(),"team",target.team(),"display_name",target.displayName(),"role_label",target.role().label);
+            if(target.team().equals(value(row,"owner")))assigned.add(option);
+            else if(manager.administrator())transferred.add(option);
+        }
+        var transfer=CaseTransfer.current(row);
+        boolean editable=collaborationEditable(row) && (transfer==null || !value(transfer,"status").equals("PENDING"));
+        result.addProperty("can_assign",editable && !assigned.isEmpty());
+        result.addProperty("can_transfer",editable && !transferred.isEmpty());
+        result.add("assign_targets",assigned);result.add("transfer_targets",transferred);
+        result.add("history",row.has("management_history")?row.get("management_history").deepCopy():new JsonArray());
+        return result;
+    }
+
+    JsonObject manage(Actor actor,JsonObject payload) throws Exception {
+        String action=value(payload,"action");
+        VocIntake.fields(payload,action.equals("TRANSFER")?new String[]{"case_identity","id","basis","action","to_account","reason","due_at"}:
+            new String[]{"case_identity","id","basis","action","to_account","reason"});
+        VocIntake.require(Set.of("ASSIGN","TRANSFER").contains(action),"관리 동작 확인 필요");
+        String request=value(payload,"id"),reason=value(payload,"reason").strip();
+        VocIntake.require(UUID.fromString(request).toString().equals(request) && !reason.isEmpty() && reason.length()<=500,"배정 이유와 요청 식별자 필요");
+        return change(actor,()->{
+            var row=read(value(payload,"case_identity"));
+            var manager=collaborationMember(row,actor);
+            VocIntake.require(manager!=null && manager.manages(row),"현재 관리자 또는 해당 팀장 권한이 필요합니다");
+            var history=row.has("management_history")?row.getAsJsonArray("management_history"):new JsonArray();
+            String signature=VocInboxRunner.digest(payload);
+            for(var raw:history) {
+                var old=raw.getAsJsonObject();
+                if(value(old,"id").equals(request)) {
+                    VocIntake.require(value(old,"account").equals(actor.key()) && value(old,"request_digest").equals(signature),"기존 관리 요청과 내용이 다릅니다");
+                    return project(row,actor);
+                }
+            }
+            VocIntake.require(value(payload,"basis").equals(basis(row)),"문의 진행이 바뀌었습니다. 최신 진행 확인 후 다시 배정해 주세요");
+            var access=managementView(row,manager);
+            var recipient=CaseStaffAccess.load(root).get(value(payload,"to_account"));
+            VocIntake.require(recipient!=null && eligibleStaff(row,recipient),"현재 문의를 담당할 권한이 있는 직원이 필요합니다");
+            String oldTeam=value(row,"owner"),oldAccount=optional(row,"owner_account");
+            if(action.equals("ASSIGN")) {
+                VocIntake.require(NextAction.bool(access,"can_assign") && recipient.team().equals(oldTeam),"같은 팀의 배정 가능한 직원이 필요합니다");
+                row.addProperty("owner_account",recipient.account());
+            } else {
+                VocIntake.require(manager.administrator() && NextAction.bool(access,"can_transfer") && !recipient.team().equals(oldTeam),"전체 관리자만 다른 팀에 이관을 요청할 수 있습니다");
+                CaseTransfer.requestManaged(row,manager.account(),manager.team(),recipient.account(),recipient.team(),
+                    json("case_identity",value(row,"id"),"id",request,"to_account",recipient.account(),"due_at",value(payload,"due_at")));
+            }
+            var entry=json("id",request,"account",actor.key(),"author",actor.author(),"role",manager.role().name(),
+                "action",action,"from_team",oldTeam,"from_account",oldAccount,"to_team",recipient.team(),"to_account",recipient.account(),
+                "to_name",recipient.displayName(),
+                "reason",reason,"at",Instant.now().toString(),"request_digest",signature);
+            history.add(entry);row.add("management_history",history);
+            event(row,"MANAGEMENT",manager.role().label+" "+actor.author()+" · "+(action.equals("ASSIGN")?"담당자 배정":"다른 팀 이관 요청")+" · "+reason);
+            save(row);return project(row,actor);
+        });
     }
 
     private static boolean listedTarget(JsonArray targets, String account) {
@@ -1497,6 +1561,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         result.addProperty("my_work", member == null ? actor.store() == null : collaborationOwner(row, member));
         if (member != null) {
             result.add("collaboration", collaborationView(row, member));
+            if(member.manages(row))result.add("management",managementView(row,member));
             var assignee = CaseStaffAccess.load(root).get(optional(row, "owner_account"));
             if (assignee != null) result.addProperty("assigned_staff", assignee.displayName());
         }
@@ -1519,6 +1584,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             return result;
         }
         boolean restrictPayment = member != null && row.has("staff_task") &&
+            member.role()==CaseStaffAccess.Role.STAFF &&
             optional(row.getAsJsonObject("staff_task"), "kind").equals("PAYMENT_APPROVAL") &&
             !member.permissions().contains("PAYMENT_REVIEW");
         if (!restrictPayment) {
@@ -1633,6 +1699,10 @@ final class ResolutionWorkflow implements AutoCloseable {
     JsonObject consoleList(Actor actor) throws Exception {
         current(actor);VocIntake.require(!actor.isCustomer() && actor.store()==null,"직원 목록 권한 필요");
         var out=json("team",actor.team(),"author",actor.author());var rows=new JsonArray();
+        if(actor.isPersonalReviewer()) {
+            var member=CaseStaffAccess.load(root).get(actor.key());
+            if(member!=null) {out.addProperty("viewer_role",member.role().name());out.addProperty("role_label",member.role().label);}
+        }
         out.addProperty("crm_intake",actor.key().equals("crm-intake"));
         Path dir=root.resolve("cases");VocInboxRunner.noLinks(dir);
         if(Files.isDirectory(dir,NOFOLLOW_LINKS)) try(var paths=Files.list(dir)) {
