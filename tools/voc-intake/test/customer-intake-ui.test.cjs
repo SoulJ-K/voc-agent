@@ -109,3 +109,11 @@ test('공개 댓글이 있어도 추가 정보 요청이 있으면 해당 필터
  shop.data.cases=[record];const panel=shop.shopEntry({entry:'ORDER_DETAIL',product:'플리스',option:'L',ref:'order:F-OWN',order_id:'F-OWN'});
  assert.match(panel,/data-inquiry-status="question"/);assert.doesNotMatch(panel,/data-inquiry-status="answered"/);
 });
+
+require('node:test').test('고객 문의 목록은 답변 등록과 해결·미해결·철회 마감을 구분한다',()=>{
+ const source=fs.readFileSync(require('node:path').join(__dirname,'../ui/customer-storefront.js'),'utf8');
+ const context={};vm.createContext(context);vm.runInContext(source,context);
+ for(const [case_state,label] of Object.entries({CLOSED_RESOLVED:'해결 마감',CLOSED_UNRESOLVED:'미해결 마감',CLOSED_WITHDRAWN:'철회 마감'}))
+   assert.equal(context.shopStatus({case_state,status:'READY',public_replies:[{}]}),label);
+ assert.equal(context.shopStatus({case_state:'OPEN',status:'READY',public_replies:[{}]}),'답변 등록');
+});
