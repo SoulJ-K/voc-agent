@@ -16,6 +16,8 @@ public final class InquiryServer implements AutoCloseable {
     final InquiryReflection reflection;
     final InquiryPortal workspace;
     final VocIntake.Transport reviewTransport;
+    final VisibilityFollowup.Step accessGuard, afterChange;
+    java.util.concurrent.Callable<ResolutionRunLease> mutationLease;
     static final VocIntake.Transport NO_MODEL=(command,directory,timeout)->{throw new IllegalArgumentException("호스트가 승인한 조사 transport가 연결되지 않았습니다. 수신·검증 기록을 확인하며 자동 재시도하지 않습니다.");};
     InquiryServer(Path directory,String actor,Path toolDirectory) throws Exception {this(directory,actor,toolDirectory,null);}
     InquiryServer(Path directory,String actor,Path toolDirectory,InquiryReflection bridge) throws Exception {
@@ -26,6 +28,11 @@ public final class InquiryServer implements AutoCloseable {
     }
     /** Host-injected transport only. Browser cannot select it; CLI opt-in requires a scoped host policy. */
     InquiryServer(Path directory,String actor,Path toolDirectory,InquiryReflection bridge,InquiryPortal portal,VocIntake.Transport transport) throws Exception {
+        this(directory,actor,toolDirectory,bridge,portal,transport,()->{},()->{});
+    }
+    InquiryServer(Path directory,String actor,Path toolDirectory,InquiryReflection bridge,InquiryPortal portal,VocIntake.Transport transport,
+                  VisibilityFollowup.Step guard,VisibilityFollowup.Step changed) throws Exception {
+        accessGuard=Objects.requireNonNull(guard);afterChange=Objects.requireNonNull(changed);accessGuard.run();
         root=directory.toAbsolutePath().normalize();tool=toolDirectory.toAbsolutePath().normalize();reviewer=actor;reflection=bridge;workspace=portal;
         reviewTransport=Objects.requireNonNull(transport);
         if(reflection!=null) {VocIntake.require(reviewer!=null,"CRM 응답 연결에는 명시 검토자 필요");reflection.requireFlow(root);}
@@ -42,6 +49,7 @@ public final class InquiryServer implements AutoCloseable {
         VocIntake.require(NextAction.bool(row,"my_work"),"현재 담당 팀 권한이 필요합니다");return row;
     }
     JsonObject view() throws Exception {
+        accessGuard.run();
         var teamCase=teamCase();
         var before=InquiryCloseoutAssessment.fingerprint(root);
         JsonObject view=InquirySummary.view(root,reviewer);CustomerDraft.attach(root,reviewer,view);
@@ -59,7 +67,9 @@ public final class InquiryServer implements AutoCloseable {
         byte[] bytes=text.getBytes(StandardCharsets.UTF_8);x.getResponseHeaders().set("Content-Type",type+"; charset=utf-8");x.getResponseHeaders().set("Cache-Control","no-store");x.getResponseHeaders().set("X-Content-Type-Options","nosniff");x.getResponseHeaders().set("Referrer-Policy","no-referrer");x.getResponseHeaders().set("Content-Security-Policy","default-src 'none'; script-src 'nonce-"+token+"'; style-src 'nonce-"+token+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");x.sendResponseHeaders(status,bytes.length);x.getResponseBody().write(bytes);
     }
     synchronized void handle(HttpExchange x) throws java.io.IOException {
+        ResolutionRunLease lease=null;
         try {
+            accessGuard.run();
             String host=x.getRequestHeaders().getFirst("Host"),originHeader=x.getRequestHeaders().getFirst("Origin"),site=x.getRequestHeaders().getFirst("Sec-Fetch-Site");
             VocIntake.require(("127.0.0.1:"+server.getAddress().getPort()).equals(host),"허용되지 않은 로컬 Host");
             VocIntake.require(originHeader==null || originHeader.equals(origin()),"다른 출처의 접근 차단");
@@ -83,6 +93,8 @@ public final class InquiryServer implements AutoCloseable {
             String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(originHeader) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"현재 화면의 출처·요청 토큰 필요");
             VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 요청만 받습니다.");
             byte[] bytes=x.getRequestBody().readNBytes(16385);VocIntake.require(bytes.length<=16384,"응답 본문 한도 초과");JsonObject payload=VocIntake.parseObject(new String(bytes,StandardCharsets.UTF_8));
+            if(mutationLease!=null){lease=mutationLease.call();accessGuard.run();}
+            VocWorkflow.HOST_GUARD.set(accessGuard);
             teamCase();
             if(path.equals("/api/draft")) {respond(x,200,"application/json",CustomerDraft.save(root,reviewer,payload).toString());return;}
             JsonObject current=InquirySummary.view(root,reviewer);VocIntake.require(!NextAction.bool(current.getAsJsonObject("summary"),"stop_requested"),"현재 문의의 자동 진행이 중지됐습니다.");
@@ -99,6 +111,7 @@ public final class InquiryServer implements AutoCloseable {
                     : VocWorkflow.acceptReview(root,reviewer,payload.get("request_id"));
             } else {receipt=VocWorkflow.handleReview(root,reviewer,payload,tool,reviewTransport);String state=VocIntake.string(receipt,"receipt_state");newResponse=state.equals("RECORDED_AND_VERIFICATION_ATTEMPTED") || (new JsonPrimitive("PAYMENT_CONSISTENCY_REVIEW_ONLY").equals(receipt.get("handler_kind")) && Set.of("WAITING_REMAINING_CONDITIONS","READ_ONLY_NEXT_ACTION_RECORDED","RECORDED_FOLLOWUP_HELD_NO_RETRY").contains(state));}
             if(reflection!=null && newResponse) reflection.afterResponse();
+            try {afterChange.run();} catch(Exception syncFailure) { /* Committed reply remains committed; explicit refresh retries only the read. */ }
             JsonObject out=new JsonObject();out.add("receipt",receipt);
             // Once the response is committed, a later display/read failure is not a rejected response.
             try {out.add("view",view());} catch(Exception displayFailure) {out.add("view",JsonNull.INSTANCE);out.addProperty("view_refresh_required",true);out.addProperty("message","응답은 수신됐지만 최신 화면을 확인하지 못했습니다. 다시 제출하지 말고 기록을 확인하세요.");}
@@ -106,7 +119,7 @@ public final class InquiryServer implements AutoCloseable {
         } catch(CustomerDraft.Conflict conflict) {respond(x,409,"application/json",object("error","초안 버전 또는 확인 근거가 변경되었습니다.").toString());}
         catch(CustomerDraft.LedgerUnavailable unavailable) {respond(x,503,"application/json",object("code","DRAFT_LEDGER_UNAVAILABLE").toString());}
         catch(Exception failure) {respond(x,403,"application/json",object("error","표시·수신을 완료로 확인하지 못했습니다: "+failure.getMessage()).toString());}
-        finally {x.close();}
+        finally {VocWorkflow.HOST_GUARD.remove();if(lease!=null)lease.close();x.close();}
     }
     @Override public void close() {server.stop(0);executor.shutdownNow();}
 }

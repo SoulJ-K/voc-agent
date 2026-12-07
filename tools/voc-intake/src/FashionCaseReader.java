@@ -23,7 +23,7 @@ final class FashionCaseReader {
         var allowed = cohort();
         boolean detail = selected != null;
         if (detail) VocIntake.require(selected.matches("500[A-Za-z0-9]{15}"), "Case 식별자 오류");
-        String fields = "Id,Subject,CaseNumber" + (detail ? ",Description,Origin,Product__c,Order_Number__c,ContactId,AccountId,AssetId" : "");
+        String fields = "Id,Subject,CaseNumber" + (detail ? ",CreatedDate,SystemModstamp,LastModifiedDate,OwnerId,Status,Description,Origin,Product__c,Order_Number__c,ContactId,AccountId,AssetId" : "");
         String filter = detail ? "Id = '" + selected + "'" : "(Subject LIKE '[FASHION-VOC-%' OR Subject LIKE '[FASHION-DEMO-%')";
         var result = readQuery("SELECT "+fields+" FROM Case WHERE "+filter+" ORDER BY Subject LIMIT 2000");
         var rows = new JsonArray();

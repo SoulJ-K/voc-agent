@@ -47,7 +47,7 @@ function waitingForPerson(r){
 function dashboardCases(cases,scope,team){
   const scoped=cases.filter(r=>scope==='all'||r.owner===(scope==='mine'?team:scope));
   const assigned=scoped.filter(r=>r.owner);
-  const open=scoped.filter(r=>!finishedStatuses.has(r.status));
+  const open=scoped.filter(r=>!(r.case_state||'').startsWith('CLOSED_')&&!finishedStatuses.has(r.status));
   return {assigned,open,human:open.filter(waitingForPerson)};
 }
 function oldestFirst(a,b){
@@ -431,9 +431,12 @@ async function load(reuseList=false){
   const [route,id,selected]=hash.slice(1).split('/'),personal=route==='personal',isCase=route==='case';
   const keep=reuseList && renderedRoute===hash && !isCase && route!=='entry';
   const keepDetail=reuseList && renderedRoute===hash && isCase;
+  const keepEntry=reuseList && renderedRoute===hash && data?.customer_mode && route==='entry';
+  const keepCustomerList=keep && data?.customer_mode && personal;
+  const previousCases=data?.cases;
   const previous=keepDetail?data?.cases.find(x=>x.case_identity===id):null;
-  if(!keep&&!keepDetail){$('content').replaceChildren();$('notice').textContent='';}
-  let repeat=keep;
+  if(!keep&&!keepDetail&&!keepEntry){$('content').replaceChildren();$('notice').textContent='';}
+  let repeat=keep||keepDetail||keepEntry;
   try{
     const response=await fetch('/api/view',{cache:'no-store'});
     if(ticket!==serial||hash!==location.hash)return;
@@ -447,8 +450,15 @@ async function load(reuseList=false){
     if($('notice').textContent===loadError)$('notice').textContent='';
     loadError=undefined;
     const r=data.cases.find(x=>x.case_identity===id);
-    repeat=(!data.customer_mode&&!isCase&&route!=='entry')||(isCase&&(r?.status==='INVESTIGATING'||!!r?.collaboration));
-    if(keep){updateLists();return;}
+    const entry=route==='entry' && data.customer_mode?(data.entry_contexts||[]).find(x=>x.ref===decodeURIComponent(id||'')):null;
+    repeat=data.customer_mode?(personal||isCase&&!!r||!!entry):(!isCase&&route!=='entry')||(isCase&&(r?.status==='INVESTIGATING'||!!r?.collaboration));
+    if(keepCustomerList){if(JSON.stringify(data.cases)===JSON.stringify(previousCases))return;}
+    else if(keep){updateLists();return;}
+    if(keepEntry&&entry){
+      const scoped=rows=>rows?.filter(x=>x.intake_context_ref===entry.ref);
+      if(JSON.stringify(scoped(data.cases))===JSON.stringify(scoped(previousCases)))return;
+      if(updateCustomerEntry(entry))return;
+    }
     if(keepDetail&&r&&previous){
       const active=document.activeElement?.closest('form');
       const permissions=row=>[row.can_payment_decide,row.draft_edit?.editable,row.collaboration?.can_comment,
@@ -459,7 +469,6 @@ async function load(reuseList=false){
     renderedRoute=hash;
     $('identity').textContent=data.customer_mode?(data.author.startsWith('비로그인')?'방문 고객 · 가상 쇼핑몰':'로그인한 고객 · 가상 계정'):data.team+' · '+data.author+(data.author.startsWith('비로그인')?'':' | 가상 계정');$('crumb').textContent=data.customer_mode?'OVREET　/　'+(isCase?'문의 상세':route==='entry'||route==='new'?'문의하기':personal?'내 문의':route==='orders'?'주문내역':'쇼핑'):'운영지원　/　'+(isCase?'문의 상세':personal?'내 작업함':'대시보드');
     document.querySelectorAll('aside a').forEach(a=>a.toggleAttribute('aria-current',a.hash===(data.customer_mode?(route==='new'||route==='entry'?'#new':personal?'#personal':route==='orders'?'#orders':'#shop'):(personal?'#personal':'#dashboard'))&&!isCase));
-    const entry=route==='entry' && data.customer_mode?(data.entry_contexts||[]).find(x=>x.ref===decodeURIComponent(id||'')):null;
     $('content').innerHTML=entry?entryDetail(entry):isCase?(r?(r.resolution?resolutionDetail(r):detail(r,selected)):'<h1>문의 접근 제한</h1><section class="panel">현재 계정으로 열람할 수 있는 문의가 없습니다.</section>'):list(personal);
     updateLists();
     if(entry)bindProductInquiry();

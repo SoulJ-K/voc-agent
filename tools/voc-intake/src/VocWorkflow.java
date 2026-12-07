@@ -6,12 +6,17 @@ import java.util.*;
 
 /** 문의 하나의 기존 분류·조사·조치·화면 조사를 자동 연결하는 로컬 통합 진입점. */
 public final class VocWorkflow {
+    static final ThreadLocal<VisibilityFollowup.Step> HOST_GUARD=new ThreadLocal<>();
     public static void main(String[] args) {System.exit(cli(args,System.out,System.err,VocIntake::callHermes));}
     static JsonObject load(Path root) throws Exception {
         VocIntake.require(!Files.isSymbolicLink(root) && !Files.isSymbolicLink(root.resolve("state.json")),"문의 실행 링크 금지");JsonObject s=read(root.resolve("state.json"));VocIntake.require(WorkLedger.integer(s,"schema_version")==1 && NextAction.bool(s,"synthetic") && VocIntake.string(s,"workflow_id").matches("WF-[0-9a-f-]{36}") && (VocIntake.string(s,"status").equals("RUNNING") || TERMINAL.contains(VocIntake.string(s,"status"))),"문의 실행 상태 형식 오류");int calls=0;for(JsonElement item:s.getAsJsonArray("events")) if(item.getAsJsonObject().getAsJsonObject("evidence").has("directory")) calls++;VocIntake.require(calls==WorkLedger.integer(s,"ai_calls") && calls<=6,"문의 AI 호출 이력 불일치");for(String key:List.of("work_record","classification_run","investigation_run","latest_snapshot","human_request","screen_report")) if(s.has(key) && !s.get(key).isJsonNull()) {Path p=Path.of(VocIntake.string(s,key));VocIntake.require(p.isAbsolute() && p.normalize().startsWith(root.toAbsolutePath().normalize()) && !Files.isSymbolicLink(p),"문의 증거 경로 범위 오류");}ExecutionSafety.rights(root.resolve("safety-policy.json"),s.getAsJsonObject("target"),VocIntake.string(s,"actor"),"READ_SAFETY");return s;
     }
+    private static void provider(JsonObject state,VocIntake.Transport transport) {
+        VocIntake.require(!new JsonPrimitive("CODE_RULES").equals(state.get("decision_provider")) || transport instanceof CodeWorkflowTransport,
+            "코드 규칙으로 시작한 문의는 승인 없이 실제 AI로 전환하지 않습니다");
+    }
     static Path resume(Path directory,Path tool,Hooks hooks) throws Exception {
-        Path root=directory.toAbsolutePath().normalize();load(root);VocIntake.require(!Files.isSymbolicLink(root.resolve(".workflow.lock")),"문의 잠금 링크 금지");try(FileChannel channel=FileChannel.open(root.resolve(".workflow.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);FileLock lock=WorkLedger.acquire(channel)) {VocIntake.require(lock.isValid(),"문의 복구 잠금 필요");JsonObject s=load(root);
+        Path root=directory.toAbsolutePath().normalize();provider(load(root),hooks.model());VocIntake.require(!Files.isSymbolicLink(root.resolve(".workflow.lock")),"문의 잠금 링크 금지");try(FileChannel channel=FileChannel.open(root.resolve(".workflow.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);FileLock lock=WorkLedger.acquire(channel)) {VocIntake.require(lock.isValid(),"문의 복구 잠금 필요");JsonObject s=load(root);
             try {
                 if(DisplayPolicyRouting.resume(root,s)) return root;
                 if(Set.of("WAITING_HUMAN","WAITING_EXTERNAL","READY_FOR_CLOSEOUT").contains(VocIntake.string(s,"status"))) return root;
@@ -79,7 +84,7 @@ public final class VocWorkflow {
         }
     }
     static JsonObject handleReview(Path directory,String actor,JsonObject reply,Path tool,VocIntake.Transport transport) throws Exception {
-        Path root=directory.toAbsolutePath().normalize();JsonObject initial=load(root);JsonObject selected=requestById(root,initial,reply.get("request_id"));
+        Path root=directory.toAbsolutePath().normalize();JsonObject initial=load(root);provider(initial,transport);JsonObject selected=requestById(root,initial,reply.get("request_id"));
         if(ScreenReview.connected(root) && selected.get("request_id").equals(ScreenReview.request(root,initial).get("request_id"))) return ScreenReview.handle(root,actor,reply,ScreenReview.DEFAULT,transport);
         VocIntake.require(!Files.isSymbolicLink(root.resolve(".workflow.lock")),"문의 잠금 링크 금지");try(FileChannel c=FileChannel.open(root.resolve(".workflow.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);FileLock lock=WorkLedger.acquire(c)) {
             VocIntake.require(lock.isValid(),"사람 응답 진행 잠금 필요");JsonObject s=load(root),request=requestById(root,s,reply.get("request_id"));validateReviewActor(root,s,request,actor,"RESPOND_REVIEW",reply);boolean duplicate=false,report=false;
@@ -125,6 +130,7 @@ public final class VocWorkflow {
     static String digest(Path p) throws Exception {return ReviewLedger.hash(Files.readString(p));}
     static Path resolve(Path config,String value) {Path p=Path.of(value);return (p.isAbsolute()?p:config.toAbsolutePath().getParent().resolve(p)).normalize();}
     static void active(Path root,JsonObject s) throws Exception {
+        var guard=HOST_GUARD.get();if(guard!=null)guard.run();
         VocIntake.require(!Files.exists(root.resolve("stop.json")),"문의 자동 진행 중지 요청");VocIntake.require(digest(root.resolve("input.json")).equals(VocIntake.string(s,"input_digest")) && digest(root.resolve("config.json")).equals(VocIntake.string(s,"config_digest")),"실행 중 문의 입력/통합 설정 변경");
     }
     static void event(Path root,JsonObject s,String stage,JsonObject evidence) throws Exception {
@@ -134,6 +140,9 @@ public final class VocWorkflow {
     static void save(Path root,JsonObject s) throws Exception {WorkLifecycle.persist(root.resolve("state.json"),s);WorkLifecycle.persist(root.resolve("summary.json"),summary(root,s));}
     static JsonObject summary(Path root,JsonObject s) throws Exception {
         JsonObject r=new JsonObject();for(String key:List.of("workflow_id","status","stage","inquiry_id","work_id","work_record","action_id","ai_calls","next_action","initial_symptom_status")) r.add(key,s.get(key)==null?JsonNull.INSTANCE:s.get(key).deepCopy());if(s.has("read_only_followup_status")) r.add("read_only_followup_status",s.get("read_only_followup_status").deepCopy());
+        if(s.has("decision_provider") && VocIntake.string(s,"decision_provider").equals("CODE_RULES")) {
+            r.add("decision_calls",s.get("ai_calls").deepCopy());r.addProperty("ai_calls",0);r.addProperty("actual_ai_calls",0);r.addProperty("decision_provider","CODE_RULES");
+        }
         r.addProperty("resolved",false);r.addProperty("customer_response_status","NOT_SENT");r.addProperty("crm_reflection_status","NOT_CONNECTED");r.addProperty("history_is_not_current_verification",true);r.addProperty("scope","SYNTHETIC_SINGLE_INQUIRY_LOCAL_WORKFLOW");
         if(s.has("reinvestigation")) {
             JsonObject investigation=s.getAsJsonObject("reinvestigation").deepCopy();
@@ -243,7 +252,7 @@ public final class VocWorkflow {
         VocIntake.require(WorkLedger.integer(c,"schema_version")==1 && NextAction.bool(c,"synthetic") && Set.of("FILTER","FAILURE","PENDING","MISSING").contains(VocIntake.string(c,"screen_fixture")),"합성 통합 설정 범위 오류");VocIntake.string(c,"version");int cap=WorkLedger.integer(c,"max_model_calls"),seconds=WorkLedger.integer(c,"timeout_seconds");VocIntake.require(cap>=1 && cap<=6 && seconds>=1 && seconds<=600,"통합 시험 호출/대기 한도 오류");
         JsonObject wp=read(resolve(config,VocIntake.string(c,"read_policy"))),sp=read(resolve(config,VocIntake.string(c,"safety_policy"))),rp=read(resolve(config,VocIntake.string(c,"review_policy")));VocIntake.require(c.get("actor").equals(wp.get("actor")) && raw.get("reported_order_id").equals(wp.get("order_id")) && raw.getAsJsonObject("reporter").get("store_id").equals(wp.get("store_id")),"문의/조회 정책/실행 계정 연결 불일치");JsonObject target=ExecutionSafety.target(VocIntake.string(wp,"order_id"),VocIntake.string(wp,"store_id"));ReviewLedger.validatePolicy(rp);JsonObject screenPolicy=null;if(c.has("screen_review_policy")) {screenPolicy=read(resolve(config,VocIntake.string(c,"screen_review_policy")));ScreenReview.validatePolicy(screenPolicy);VocIntake.require(screenPolicy.get("service_actor").equals(c.get("actor")) && NextAction.strings(screenPolicy,"service_permissions").contains("READ_SCREEN_REVIEW"),"화면 검토 기본 읽기 권한·서비스 계정 필요");}
         Path root=directory.toAbsolutePath().normalize();VocIntake.require(!Files.exists(root,LinkOption.NOFOLLOW_LINKS),"기존 문의 실행 폴더 재초기화 금지");Files.createDirectories(root.getParent());Files.createDirectory(root);WorkLifecycle.persist(root.resolve("input.json"),raw);WorkLifecycle.persist(root.resolve("config.json"),c);WorkLifecycle.persist(root.resolve("read-policy.json"),wp);WorkLifecycle.persist(root.resolve("safety-policy.json"),sp);WorkLifecycle.persist(root.resolve("review-policy-template.json"),rp);if(screenPolicy!=null) WorkLifecycle.persist(root.resolve("screen-review-policy-template.json"),screenPolicy);Files.createDirectories(root.resolve("runs"));
-        JsonObject s=new JsonObject();s.addProperty("schema_version",1);s.addProperty("synthetic",true);s.addProperty("workflow_id","WF-"+UUID.randomUUID());s.addProperty("status","RUNNING");s.addProperty("stage","CREATED");s.addProperty("ai_calls",0);s.addProperty("input_digest",digest(root.resolve("input.json")));s.addProperty("config_digest",digest(root.resolve("config.json")));s.add("target",target);s.add("actor",c.get("actor").deepCopy());s.addProperty("order_scope",orderScope);Path source=backend(root,s);ExecutionSafety.rights(root.resolve("safety-policy.json"),target,VocIntake.string(s,"actor"),"READ_SAFETY");s.add("backend_instance",SyntheticOrderService.openShared(source,target,resolve(config,VocIntake.string(c,"origins")),()->checkLegacyOrders(source,orderScope,target)));s.add("events",new JsonArray());for(String name:List.of("work_id","work_record","inquiry_id","action_id")) s.add(name,JsonNull.INSTANCE);s.addProperty("next_action","CLASSIFY");save(root,s);
+        JsonObject s=new JsonObject();s.addProperty("schema_version",1);s.addProperty("synthetic",true);s.addProperty("workflow_id","WF-"+UUID.randomUUID());s.addProperty("status","RUNNING");s.addProperty("stage","CREATED");s.addProperty("ai_calls",0);if(hooks.model() instanceof CodeWorkflowTransport)s.addProperty("decision_provider","CODE_RULES");s.addProperty("input_digest",digest(root.resolve("input.json")));s.addProperty("config_digest",digest(root.resolve("config.json")));s.add("target",target);s.add("actor",c.get("actor").deepCopy());s.addProperty("order_scope",orderScope);Path source=backend(root,s);ExecutionSafety.rights(root.resolve("safety-policy.json"),target,VocIntake.string(s,"actor"),"READ_SAFETY");s.add("backend_instance",SyntheticOrderService.openShared(source,target,resolve(config,VocIntake.string(c,"origins")),()->checkLegacyOrders(source,orderScope,target)));s.add("events",new JsonArray());for(String name:List.of("work_id","work_record","inquiry_id","action_id")) s.add(name,JsonNull.INSTANCE);s.addProperty("next_action","CLASSIFY");save(root,s);
         return driveLocked(root,tool,hooks);
     }
     static Path driveLocked(Path root,Path tool,Hooks hooks) throws Exception {
@@ -322,6 +331,7 @@ public final class VocWorkflow {
         event(root,s,"PREPARED");
     }
     static void advance(Path root,Path tool,JsonObject s,Hooks hooks) throws Exception {
+        provider(s,hooks.model());
         JsonObject c=read(root.resolve("config.json"));Duration timeout=Duration.ofSeconds(WorkLedger.integer(c,"timeout_seconds"));var model=bounded(root,s,hooks.model());
         for(int transitions=0;transitions<16;transitions++) {
             active(root,s);String stage=VocIntake.string(s,"stage");
