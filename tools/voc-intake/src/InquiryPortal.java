@@ -137,6 +137,20 @@ public final class InquiryPortal implements AutoCloseable {
         if(detail==null) {detail=new InquiryServer(selected.flow(),catalog.reviewer,tool,reflections.get(identity),this,reviewTransport);opened.put(identity,detail);}
         VocIntake.require(detail.root.equals(selected.flow()),"기존 상세 연결 변경");detail.view();return detail.origin();
     }
+    synchronized JsonObject openEngine(ResolutionWorkflow.Actor actor,JsonObject payload) throws Exception {
+        VocIntake.fields(payload,"case_identity");String id=VocIntake.string(payload,"case_identity");
+        Path flow=resolution.engineDirectory(actor,id);resolution.checkEngineAccess(actor,id);
+        InquiryServer detail=opened.get(id);
+        if(detail==null || !detail.root.equals(flow)) {
+            if(detail!=null)detail.close();
+            VisibilityFollowup.Step guard=()->resolution.checkEngineAccess(actor,id,flow);
+            detail=new InquiryServer(flow,actor.key(),tool,null,this,new CodeWorkflowTransport(guard),guard,()->resolution.syncEngine(actor,id));
+            detail.mutationLease=()->resolution.engineMutationLease(actor,id,flow);
+            opened.put(id,detail);
+        }
+        VocIntake.require(detail.root.equals(flow) && detail.reviewer.equals(actor.key()),"담당자 처리 연결 불일치");detail.view();
+        var result=new JsonObject();result.addProperty("url",detail.origin());return result;
+    }
     void respond(HttpExchange x,int status,String type,String text) throws java.io.IOException {
         var session=staffSession;
         if(session!=null && type.equals("text/html")) text=session.decorate(text,token);
@@ -216,12 +230,20 @@ public final class InquiryPortal implements AutoCloseable {
                 }
                 JsonObject view=InquiryDashboard.view(catalog);respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?html(view):view.toString());return;
             }
-            if(!(resolution!=null?Set.of("/api/resolution-management","/api/resolution-request-order-reference","/api/resolution-public-reply","/api/resolution-intake-preview","/api/resolution-intake-confirm","/api/resolution-sf-list","/api/resolution-sf-import","/api/resolution-submit","/api/resolution-answer","/api/resolution-finish","/api/resolution-recheck","/api/resolution-draft","/api/resolution-team-report","/api/resolution-product-report","/api/resolution-comment","/api/resolution-transfer-request","/api/resolution-transfer-decision"):teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
+            if(!(resolution!=null?Set.of("/api/resolution-management","/api/resolution-correct-order","/api/resolution-engine-open","/api/resolution-engine-sync","/api/resolution-related","/api/resolution-recover","/api/resolution-lifecycle","/api/resolution-request-order-reference","/api/resolution-public-reply","/api/resolution-intake-preview","/api/resolution-intake-confirm","/api/resolution-sf-list","/api/resolution-sf-import","/api/resolution-submit","/api/resolution-answer","/api/resolution-finish","/api/resolution-recheck","/api/resolution-draft","/api/resolution-team-report","/api/resolution-product-report","/api/resolution-comment","/api/resolution-transfer-request","/api/resolution-transfer-decision"):teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
             VocIntake.require(method.equals("POST"),"열기·조회 요청은 POST 필요");
             String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(origin) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"출처·화면 토큰 필요");
             VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 필요");
             byte[] bytes=x.getRequestBody().readNBytes(16385);VocIntake.require(bytes.length<=16384,"요청 크기 한도");JsonObject payload=VocIntake.parseObject(new String(bytes,StandardCharsets.UTF_8)),result;
             if(resolution!=null) result=switch(path) {
+                case "/api/resolution-engine-open" -> openEngine(requestActor(x),payload);
+                case "/api/resolution-engine-sync" -> {
+                    VocIntake.fields(payload,"case_identity");yield resolution.syncEngine(requestActor(x),VocIntake.string(payload,"case_identity"));
+                }
+                case "/api/resolution-correct-order" -> resolution.correctOrder(requestActor(x),payload);
+                case "/api/resolution-related" -> resolution.related(requestActor(x),payload);
+                case "/api/resolution-recover" -> resolution.recover(requestActor(x),payload);
+                case "/api/resolution-lifecycle" -> resolution.lifecycle(requestActor(x),payload);
                 case "/api/resolution-sf-list", "/api/resolution-sf-import" -> resolution.salesforce(requestActor(x),payload,path.endsWith("-import"));
                 case "/api/resolution-intake-preview", "/api/resolution-intake-confirm" -> resolution.intake(requestActor(x),payload,path.endsWith("-confirm"));
                 case "/api/resolution-public-reply" -> resolution.publicReply(requestActor(x),payload);

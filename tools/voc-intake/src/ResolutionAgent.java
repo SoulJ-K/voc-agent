@@ -10,6 +10,7 @@ final class ResolutionAgent {
     static final String LIVE = "CODEX_EXEC_CHATGPT";
     static final String INTAKE_LIVE = "CODEX_APP_SERVER_CHATGPT";
     static final String MODEL = "gpt-6.1-sol";
+    static final String CODE = "CODE_RULES";
     static final String FIXED = "FIXED_TEST_RESPONSE";
     private static final Pattern CARD_LIKE = Pattern.compile("(?<![0-9])[0-9](?:[ -]?[0-9]){12,18}(?![0-9])");
 
@@ -70,7 +71,7 @@ final class ResolutionAgent {
 
     record Adapter(String mode, Model model) {
         Adapter {
-            VocIntake.require(Set.of(LIVE, INTAKE_LIVE, FIXED).contains(mode), "검증한 모델 실행 종류 필요");
+            VocIntake.require(Set.of(LIVE, INTAKE_LIVE, FIXED, CODE).contains(mode), "검증한 모델 실행 종류 필요");
             Objects.requireNonNull(model);
         }
     }

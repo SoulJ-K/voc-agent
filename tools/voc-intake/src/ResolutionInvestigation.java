@@ -219,13 +219,19 @@ final class ResolutionInvestigation {
 
     static ResolutionSources.Search orderSearch(ResolutionSources sources,JsonObject row) throws Exception {
         var context=ResolutionProduct.origin(row);
+        if(row.has("order_correction")){
+            if(row.has("crm_subject"))VocIntake.require(salesforceOwner(sources,row),"정정한 주문의 현재 고객 연결 확인 필요");
+            var correction=row.getAsJsonObject("order_correction");var order=sources.ownOrder(value(row,"customer"),value(correction,"order_id"));
+            VocIntake.require(order!=null&&VocInboxRunner.digest(order).equals(value(correction,"basis")),"정정한 주문의 원본·소유권이 변경되었습니다");
+            return new ResolutionSources.Search(List.of(order),List.of("담당자가 사유를 남기고 현재 본인 주문 원본으로 정정"));
+        }
         if (row.has("crm_subject")) {
             VocIntake.require(salesforceOwner(sources, row), "Salesforce 연결의 현재 소유권을 확인해야 합니다");
             var crm = row.getAsJsonObject("crm_source");
             if (crm.has("Order_Number__c")) {
                 var order = sources.ownOrder(value(row, "customer"), value(crm, "Order_Number__c"));
                 VocIntake.require(order != null, "Salesforce 연결 주문의 현재 소유권을 확인해야 합니다");
-                var original = sources.search(value(row,"customer"), value(row,"body"), Instant.parse(value(row,"received_at")));
+                var original = sources.search(value(row,"customer"), value(row,"body"), ResolutionRevisions.asOf(row));
                 VocIntake.require(!original.clues().contains("서로 다른 주문 단서") &&
                     (!original.clues().contains(ResolutionSources.CLUES.get("id")) || original.orders().contains(order)),
                     "Salesforce 주문 연결과 원문의 주문 단서가 일치해야 합니다");
@@ -234,7 +240,7 @@ final class ResolutionInvestigation {
             if (row.has("answer") && value(row.getAsJsonObject("answer"), "field").equals("order_reference")) {
                 String reference = value(row.getAsJsonObject("answer"), "value");
                 return sources.search(value(row,"customer"), value(row,"body") + "\n" + reference,
-                    Instant.parse(value(row,"received_at")));
+                    ResolutionRevisions.asOf(row));
             }
         }
         if (context.has("order_id")) {
@@ -242,7 +248,7 @@ final class ResolutionInvestigation {
             VocIntake.require(order!=null,"접수 당시 소유한 주문의 현재 읽기 권한이 필요합니다");
             return new ResolutionSources.Search(List.of(order),List.of("서버가 확인한 본인 주문 상세"));
         }
-        return sources.search(value(row,"customer"),value(row,"body"),Instant.parse(value(row,"received_at")));
+        return sources.search(value(row,"customer"),value(row,"body"),ResolutionRevisions.asOf(row));
     }
 
     static boolean salesforceOwner(ResolutionSources sources, JsonObject row) throws Exception {
@@ -347,7 +353,7 @@ final class ResolutionInvestigation {
             + value(pickup, "store_receipt") + ", 픽업 목록 표시 " + (NextAction.bool(pickup, "pickup_visible") ? "확인" : "미확인") + ".";
         return verified(id, step, arg, note, binding,
             !row.has("crm_subject") && policy != null && stock >= 0 && (reserved || stock > 0) && !earliest.atZone(ResolutionSources.SEOUL).toLocalDate()
-                .isAfter(Instant.parse(value(row, "received_at")).atZone(ResolutionSources.SEOUL).toLocalDate())
+                .isAfter(ResolutionRevisions.asOf(row).atZone(ResolutionSources.SEOUL).toLocalDate())
                 ? new String[]{"REQUEST_STORE:NONE"} : new String[0]);
     }
 
@@ -376,7 +382,7 @@ final class ResolutionInvestigation {
     }
 
     static List<JsonObject> matchingRefunds(ResolutionSources sources, JsonObject row) throws Exception {
-        var matches = sources.refunds(value(row, "customer"), value(row, "body"), Instant.parse(value(row, "received_at")));
+        var matches = sources.refunds(value(row, "customer"), value(row, "body"), ResolutionRevisions.asOf(row));
         if (row.has("crm_source") && row.getAsJsonObject("crm_source").has("Order_Number__c")) {
             String order = value(orderSearch(sources,row).orders().getFirst(),"id");
             matches = matches.stream().filter(refund -> order.equals(value(refund,"order_id"))).toList();
@@ -416,7 +422,7 @@ final class ResolutionInvestigation {
                 "주문이 연결된 문의의 결제 금액은 해당 주문의 결제 원본에서 대조해야 합니다.",team(step,arg));
         String period = row.has("answer") && value(row.getAsJsonObject("answer"), "field").equals("attempt_period")
             ? value(row.getAsJsonObject("answer"), "value") : null;
-        var candidates = sources.checkouts(value(row, "customer"), value(row, "body"), Instant.parse(value(row, "received_at")), period);
+        var candidates = sources.checkouts(value(row, "customer"), value(row, "body"), ResolutionRevisions.asOf(row), period);
         if (candidates.size() != 1) return missing(id, step, arg, candidates.isEmpty() ? "NO_MATCH" : "AMBIGUOUS",
             source(step, arg), "최근 48시간의 본인 결제 시도 후보 " + candidates.size() + "건.", team(step, arg),
             candidates.size() > 1 ? new String[]{"ASK:attempt_period"} : new String[0]);
