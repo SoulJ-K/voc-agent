@@ -50,9 +50,15 @@ public final class InquiryPortal implements AutoCloseable {
     }
     /** Explicit host-only reader injection for isolated, network-free integration tests. */
     static InquiryPortal forResolution(Path directory,String account,Path tool,ResolutionAgent.Adapter fixedTest,ResolutionAgent.Adapter intakeModel,ResolutionWorkflow.CaseReader reader) throws Exception {
+        var portalConnection=account.startsWith("customer-") || account.equals("guest")
+            ? SalesforcePortalIntake.fromHost(directory) : null;
+        return forResolution(directory,account,tool,fixedTest,intakeModel,reader,portalConnection);
+    }
+    static InquiryPortal forResolution(Path directory,String account,Path tool,ResolutionAgent.Adapter fixedTest,ResolutionAgent.Adapter intakeModel,
+                                       ResolutionWorkflow.CaseReader reader,SalesforcePortalIntake portalConnection) throws Exception {
         VocIntake.require(!account.startsWith("staff-") || StaffLogin.openingSession()!=null,
             "개인 판단 계정은 직원 로그인으로만 열 수 있습니다");
-        return new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,account,new ResolutionWorkflow(directory,fixedTest,intakeModel,reader));
+        return new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,account,new ResolutionWorkflow(directory,fixedTest,intakeModel,reader,portalConnection));
     }
     private InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf,VocIntake.Transport transport,String account) throws Exception {
         this(registry,reviewer,toolDirectory,reflectionSettings,testSf,transport,account,null);
