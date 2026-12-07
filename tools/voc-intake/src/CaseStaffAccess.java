@@ -22,8 +22,16 @@ final class CaseStaffAccess {
     static final String PAYMENT_REVIEW = "PAYMENT_REVIEW";
     private static final int MAX_ROSTER_BYTES = 131072;
 
-    record Member(String account, String team, String displayName, Set<String> permissions) {
+    enum Role {
+        STAFF("담당자"), TEAM_LEAD("팀장"), ADMIN("전체 관리자");
+        final String label;
+        Role(String value) {label=value;}
+    }
+
+    record Member(String account, String team, String displayName, Set<String> permissions, Role role) {
         Member { permissions = Set.copyOf(permissions); }
+        boolean administrator() {return role==Role.ADMIN;}
+        boolean manages(JsonObject row) {return administrator() || role==Role.TEAM_LEAD && team.equals(text(row,"owner"));}
     }
 
     static Map<String, Member> load(Path root) throws Exception {
@@ -44,12 +52,15 @@ final class CaseStaffAccess {
         var members = new HashMap<String, Member>();
         for (JsonElement raw : roster.getAsJsonArray("staff")) {
             JsonObject entry = VocIntake.object(raw);
-            VocIntake.fields(entry, "account", "team", "display_name", "permissions");
+            if(entry.has("role"))VocIntake.fields(entry,"account","team","display_name","permissions","role");
+            else VocIntake.fields(entry, "account", "team", "display_name", "permissions");
             String account = VocIntake.string(entry, "account");
             String team = VocIntake.string(entry, "team");
             String displayName = VocIntake.string(entry, "display_name");
             VocIntake.require(account.matches("staff-[a-z0-9-]{2,36}"), "가상 직원 계정 형식 확인 필요");
-            VocIntake.require(Arrays.stream(ResolutionAgent.Team.values()).anyMatch(allowed -> allowed.label.equals(team)),
+            Role role=entry.has("role")?Role.valueOf(VocIntake.string(entry,"role")):Role.STAFF;
+            VocIntake.require(role==Role.ADMIN ? team.equals("운영 관리자") :
+                Arrays.stream(ResolutionAgent.Team.values()).anyMatch(allowed -> allowed.label.equals(team)),
                 "등록 가능한 담당 팀이 필요합니다");
             VocIntake.require(entry.get("permissions").isJsonArray(), "직원 권한 배열이 필요합니다");
             var permissions = new HashSet<String>();
@@ -59,7 +70,7 @@ final class CaseStaffAccess {
                     "담당 팀에 허용된 직원 권한이 필요합니다");
                 VocIntake.require(permissions.add(name), "중복 직원 권한");
             }
-            VocIntake.require(members.putIfAbsent(account, new Member(account, team, displayName, permissions)) == null,
+            VocIntake.require(members.putIfAbsent(account, new Member(account, team, displayName, permissions,role)) == null,
                 "중복 가상 직원 계정");
         }
         return Map.copyOf(members);
@@ -67,6 +78,7 @@ final class CaseStaffAccess {
 
     static boolean participant(JsonObject row, Member member) {
         if (member == null) return false;
+        if (member.administrator()) return true;
         if (member.team().equals(text(row, "owner"))) return true;
 
         JsonElement comments = row.get("collaboration_comments");
@@ -103,7 +115,7 @@ final class CaseStaffAccess {
         var result = new JsonArray();
         for (Member member : members.values().stream().sorted(Comparator.comparing(Member::account)).toList()) {
             String account = member.account();
-            if (account.equals(owner) || account.equals(author) || account.equals(customer) ||
+            if (member.administrator() || account.equals(owner) || account.equals(author) || account.equals(customer) ||
                 (paymentReview && !member.permissions().contains(PAYMENT_REVIEW))) continue;
             var target = new JsonObject();
             target.addProperty("account", account);

@@ -216,7 +216,7 @@ public final class InquiryPortal implements AutoCloseable {
                 }
                 JsonObject view=InquiryDashboard.view(catalog);respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?html(view):view.toString());return;
             }
-            if(!(resolution!=null?Set.of("/api/resolution-request-order-reference","/api/resolution-public-reply","/api/resolution-intake-preview","/api/resolution-intake-confirm","/api/resolution-sf-list","/api/resolution-sf-import","/api/resolution-submit","/api/resolution-answer","/api/resolution-finish","/api/resolution-recheck","/api/resolution-draft","/api/resolution-team-report","/api/resolution-product-report","/api/resolution-comment","/api/resolution-transfer-request","/api/resolution-transfer-decision"):teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
+            if(!(resolution!=null?Set.of("/api/resolution-management","/api/resolution-request-order-reference","/api/resolution-public-reply","/api/resolution-intake-preview","/api/resolution-intake-confirm","/api/resolution-sf-list","/api/resolution-sf-import","/api/resolution-submit","/api/resolution-answer","/api/resolution-finish","/api/resolution-recheck","/api/resolution-draft","/api/resolution-team-report","/api/resolution-product-report","/api/resolution-comment","/api/resolution-transfer-request","/api/resolution-transfer-decision"):teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
             VocIntake.require(method.equals("POST"),"열기·조회 요청은 POST 필요");
             String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(origin) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"출처·화면 토큰 필요");
             VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 필요");
@@ -225,6 +225,10 @@ public final class InquiryPortal implements AutoCloseable {
                 case "/api/resolution-sf-list", "/api/resolution-sf-import" -> resolution.salesforce(requestActor(x),payload,path.endsWith("-import"));
                 case "/api/resolution-intake-preview", "/api/resolution-intake-confirm" -> resolution.intake(requestActor(x),payload,path.endsWith("-confirm"));
                 case "/api/resolution-public-reply" -> resolution.publicReply(requestActor(x),payload);
+                case "/api/resolution-management" -> {
+                    VocIntake.require(staffSession!=null,"직원 로그인 후 관리할 수 있습니다");
+                    yield resolution.manage(requestActor(x),payload);
+                }
                 case "/api/resolution-request-order-reference" -> resolution.requestOrderReference(requestActor(x),payload);
                 case "/api/resolution-submit" -> resolution.submit(requestActor(x),payload);
                 case "/api/resolution-answer" -> resolution.answer(requestActor(x),payload);
