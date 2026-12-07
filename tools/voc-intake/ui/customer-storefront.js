@@ -44,6 +44,20 @@ function bindProductInquiry(){
   document.getElementById('pdp-write')?.addEventListener('click',e=>{const composer=document.getElementById('pdp-composer');composer.hidden=!composer.hidden;e.currentTarget.setAttribute('aria-expanded',String(!composer.hidden));e.currentTarget.textContent=composer.hidden?'문의 작성':'작성 닫기';if(!composer.hidden)composer.querySelector('textarea').focus();});
   document.getElementById('pdp-filter')?.addEventListener('change',e=>{let shown=0;for(const row of document.querySelectorAll('[data-inquiry-status]')){row.hidden=e.target.value!=='all'&&row.dataset.inquiryStatus!==e.target.value;if(!row.hidden)shown++;}document.getElementById('pdp-no-match').hidden=shown>0||!document.querySelector('[data-inquiry-status]');});
 }
+// Refresh only inquiry rows; keep the customer's composer, selected tab and filter intact.
+function updateCustomerEntry(entry){
+  const current=document.querySelector('.pdp-inquiries');if(!current)return false;
+  const open=new Map([...current.querySelectorAll('details')].map(row=>[row.querySelector('a')?.hash,row.open]));
+  const next=document.createElement('div');next.innerHTML=shopEntry(entry);
+  const rows=next.querySelector('.pdp-inquiries');if(!rows)return false;
+  for(const row of rows.querySelectorAll('details')){const key=row.querySelector('a')?.hash;if(open.has(key))row.open=open.get(key);}
+  current.replaceChildren(...rows.childNodes);
+  for(const selector of ['#pdp-inquiry-tab span','.pdp-title h2 span']){
+    const old=document.querySelector(selector),fresh=next.querySelector(selector);if(old&&fresh)old.textContent=fresh.textContent;
+  }
+  document.getElementById('pdp-filter')?.dispatchEvent(new Event('change'));
+  return true;
+}
 function shopDetail(r){
   const origin=r.origin_context||{};
   return '<a class="shop-back" href="#personal">← 내 문의 목록</a>'+shopHeading('MY INQUIRY','문의 상세','접수하신 내용과 필요한 추가 정보를 확인하세요.')+'<div class="shop-case-layout"><section class="shop-case-main"><div class="shop-case-meta"><span class="shop-pill">'+shopStatus(r)+'</span><small>문의번호 '+esc(r.case_identity)+'</small></div><h2>'+esc(r.subject)+'</h2>'+(origin.product?'<div class="shop-case-order">'+shopArt(origin.product)+'<div><small>문의한 '+(origin.entry==='ORDER_DETAIL'?'주문':'상품')+'</small><strong>'+esc(origin.product)+'</strong><span>'+esc(origin.option)+'</span></div></div>':'')+'<h3>내가 남긴 내용</h3><p class="shop-original">'+esc(r.original_description||r.description)+'</p>'+(r.original_description&&r.original_description!==r.description?'<h3>변경 후 현재 문의</h3><p class="shop-original">'+esc(r.description)+'</p>':'')+'<section class="shop-public-answer" aria-label="담당자 공개 답변"><span class="shop-kicker">ANSWER</span><h3>담당자 답변</h3>'+shopPublicReplies(r)+'</section>'+shopGuidance(r)+'</section><aside class="shop-case-side"><h3>문의 진행 안내</h3><p>'+esc(shopProgress(r))+'</p>'+(r.question?'<form data-resolution="answer"><label for="resolution-answer">'+esc(r.question)+'</label><input id="resolution-answer" name="answer" required maxlength="100"><button>추가 정보 보내기</button></form>':'<small>추가 확인이 필요하면 이 문의에서 안내합니다.</small>')+'<a href="#personal">내 문의 전체 보기 ↗</a></aside></div>';

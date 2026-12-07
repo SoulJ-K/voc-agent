@@ -1,0 +1,235 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "version": "public-fashion-2026-12-07-v1",
+  "anchor": "2026-12-07T04:34:32.478965+00:00",
+  "source_customer": "customer-verified",
+  "scope": {
+    "schema_version": 1,
+    "synthetic": true,
+    "customers": [
+      "customer-verified"
+    ],
+    "stores": {
+      "store-seogyo": "서교점",
+      "store-other": "연남점"
+    }
+  },
+  "systems": {
+    "checkout-attempts.json": {
+      "records": [
+        {
+          "attempt_id": "SYN-ATTEMPT-A",
+          "customer": "customer-verified",
+          "attempted_at": "2026-12-07T04:05:17.000951Z",
+          "currency": "KRW",
+          "amount": 59000
+        }
+      ]
+    },
+    "policies.json": {
+      "records": [
+        {
+          "kind": "PICKUP",
+          "version": "가상 매장수령 1"
+        },
+        {
+          "kind": "SHIPPING",
+          "version": "가상 배송 1",
+          "allow_trace": true
+        },
+        {
+          "kind": "RETURN_POLICY",
+          "version": "가상 반품 1",
+          "guidance": "가상 반품 기준에 따라 수령 후 7일 안에 반품을 신청할 수 있습니다."
+        },
+        {
+          "kind": "REFUND_READ",
+          "version": "가상 환불 조회 1"
+        },
+        {
+          "kind": "PAYMENT_GUIDANCE",
+          "version": "가상 결제 일반 1",
+          "guidance": "일반 결제 안내입니다. 카드 인증이 끝나지 않으면 카드사 앱의 인증 상태를 확인해 주세요."
+        }
+      ]
+    },
+    "returns.json": {
+      "records": [
+        {
+          "refund_id": "REF-22",
+          "order_id": "F-REFUND-22",
+          "customer": "customer-verified",
+          "item": "바지",
+          "refund_day": "2026-12-07",
+          "price": 49000,
+          "coupon": 7000,
+          "preview_amount": 42000,
+          "return_fee": 3500
+        }
+      ]
+    },
+    "product-team-reference.json": {
+      "records": [
+        {
+          "product_id": "trail-flex",
+          "option_id": "stone-280",
+          "attribute": "WEIGHT",
+          "value": "334",
+          "unit": "g",
+          "document": "상품팀 승인 제조 측정표",
+          "version": "TF-MFG-5",
+          "reference": "TF-QA-280-W",
+          "basis": "280 mm 신발 한 짝, 깔창 포함"
+        }
+      ]
+    },
+    "orders.json": {
+      "records": [
+        {
+          "id": "F-ONE",
+          "customer": "customer-verified",
+          "size": "M",
+          "item": "플리스 재킷",
+          "paid_at": "2026-12-06T10:16:17.000951Z",
+          "store": "서교점",
+          "payment": "APPROVED",
+          "amount": 79000
+        },
+        {
+          "id": "F-SHIP-12",
+          "customer": "customer-verified",
+          "size": "L",
+          "item": "울 베스트",
+          "paid_at": "2026-12-06T10:16:17.000951Z",
+          "store": "서교점",
+          "payment": "APPROVED",
+          "amount": 69500
+        }
+      ]
+    },
+    "checkout-gateway.json": {
+      "records": [
+        {
+          "attempt_id": "SYN-ATTEMPT-A",
+          "currency": "KRW",
+          "authentication": "CHALLENGE_TIMEOUT",
+          "capture": "NOT_CAPTURED",
+          "amount": 59000
+        }
+      ]
+    },
+    "product-official-spec.json": {
+      "records": [
+        {
+          "product_id": "trail-flex",
+          "option_id": "fog-270",
+          "attribute": "WEIGHT",
+          "value": "310",
+          "unit": "g",
+          "document": "트레일 플렉스 공식 옵션 사양",
+          "version": "TF-PUB-3",
+          "reference": "TF-270-W",
+          "basis": "270 mm 신발 한 짝, 깔창 포함"
+        },
+        {
+          "product_id": "trail-flex",
+          "option_id": "stone-280",
+          "attribute": "WEIGHT",
+          "value": "334",
+          "unit": "g",
+          "document": "트레일 플렉스 공식 옵션 사양",
+          "version": "TF-PUB-3",
+          "reference": "TF-280-W"
+        },
+        {
+          "product_id": "liner-tote",
+          "option_id": "ink-12",
+          "attribute": "MATERIAL",
+          "value": "재생 폴리에스터 100%",
+          "unit": "표기",
+          "document": "라이너 토트 공식 옵션 사양",
+          "version": "LT-PUB-2",
+          "reference": "LT-INK-M",
+          "basis": "가방 본체 겉감 기준"
+        }
+      ]
+    },
+    "refund-payment.json": {
+      "records": [
+        {
+          "refund_id": "REF-22",
+          "order_id": "F-REFUND-22",
+          "status": "REFUNDED",
+          "amount": 38500
+        }
+      ]
+    },
+    "shipment.json": {
+      "records": [
+        {
+          "order_id": "F-SHIP-12",
+          "tracking": "TRACK-SYNTHETIC-Y",
+          "status": "OVERDUE"
+        }
+      ]
+    },
+    "public-catalog.json": {
+      "records": [
+        {
+          "store": "서교점"
+        },
+        {
+          "store": "연남점"
+        },
+        {
+          "item": "플리스 재킷"
+        },
+        {
+          "item": "울 베스트"
+        }
+      ]
+    },
+    "product-catalog.json": {
+      "records": [
+        {
+          "product_id": "trail-flex",
+          "option_id": "fog-270",
+          "product": "트레일 플렉스 러닝화",
+          "option": "안개색 · 270 mm",
+          "version": "CAT-2026.11"
+        },
+        {
+          "product_id": "trail-flex",
+          "option_id": "stone-280",
+          "product": "트레일 플렉스 러닝화",
+          "option": "돌빛색 · 280 mm",
+          "version": "CAT-2026.11"
+        },
+        {
+          "product_id": "liner-tote",
+          "option_id": "ink-12",
+          "product": "라이너 토트",
+          "option": "먹색 · 12 L",
+          "version": "CAT-2026.11"
+        }
+      ]
+    },
+    "pickup.json": {
+      "records": [
+        {
+          "order_id": "F-ONE",
+          "store": "서교점",
+          "item": "플리스 재킷",
+          "size": "M",
+          "earliest_at": "2026-12-07T04:20:17.000951Z",
+          "store_receipt": "RCPT-F-ONE",
+          "platform_dispatch": "TIMEOUT",
+          "available_stock": 3,
+          "reserved": true,
+          "pickup_visible": false
+        }
+      ]
+    }
+  }
+}

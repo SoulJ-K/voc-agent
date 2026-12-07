@@ -36,6 +36,14 @@ final class ResolutionWorkflow implements AutoCloseable {
 
     ResolutionWorkflow(Path directory, ResolutionAgent.Adapter fixedTest, ResolutionAgent.Adapter intakeModel,
                        CaseReader reader, SalesforcePortalIntake portalConnection) throws Exception {
+        this(directory,fixedTest,intakeModel,reader,portalConnection,false);
+    }
+    static ResolutionWorkflow hosted(Path root,ResolutionAgent.Adapter model,ResolutionAgent.Adapter intake) throws Exception {
+        VocIntake.require(model!=null&&intake!=null&&model.mode().equals(ResolutionAgent.API)&&intake.mode().equals(ResolutionAgent.API),"공개 실행은 서버용 API 연결만 허용합니다");
+        return new ResolutionWorkflow(root,model,intake,selected->{throw new IllegalArgumentException("공개 실행에서 실제 Salesforce 조회는 금지합니다");},null,true);
+    }
+    private ResolutionWorkflow(Path directory,ResolutionAgent.Adapter fixedTest,ResolutionAgent.Adapter intakeModel,
+                               CaseReader reader,SalesforcePortalIntake portalConnection,boolean hosted) throws Exception {
         caseReader=Objects.requireNonNull(reader);
         portalIntake=portalConnection;
         root = VocInboxRunner.scratchPath(directory);
@@ -46,7 +54,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         sources = new ResolutionSources(root.resolve("systems"));
         products = new ResolutionProduct(sources);
         customerIntake = new CustomerIntake(sources, products, intakeModel);
-        if (fixedTest != null) VocIntake.require(Set.of(ResolutionAgent.FIXED,ResolutionAgent.CODE).contains(fixedTest.mode()), "고정 검사 전용 연결 필요");
+        if (fixedTest != null) VocIntake.require(hosted?fixedTest.mode().equals(ResolutionAgent.API):Set.of(ResolutionAgent.FIXED,ResolutionAgent.CODE).contains(fixedTest.mode()), "호스트가 선택한 검증된 연결 필요");
         adapter = fixedTest == null ? ResolutionAgent.live(root) : fixedTest;
     }
 

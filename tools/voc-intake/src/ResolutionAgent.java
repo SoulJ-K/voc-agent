@@ -12,6 +12,7 @@ final class ResolutionAgent {
     static final String MODEL = "gpt-6.1-sol";
     static final String CODE = "CODE_RULES";
     static final String FIXED = "FIXED_TEST_RESPONSE";
+    static final String API = "OPENAI_RESPONSES_API";
     private static final Pattern CARD_LIKE = Pattern.compile("(?<![0-9])[0-9](?:[ -]?[0-9]){12,18}(?![0-9])");
 
     enum Step {
@@ -71,7 +72,7 @@ final class ResolutionAgent {
 
     record Adapter(String mode, Model model) {
         Adapter {
-            VocIntake.require(Set.of(LIVE, INTAKE_LIVE, FIXED, CODE).contains(mode), "검증한 모델 실행 종류 필요");
+            VocIntake.require(Set.of(LIVE, INTAKE_LIVE, FIXED, CODE, API).contains(mode), "검증한 모델 실행 종류 필요");
             Objects.requireNonNull(model);
         }
     }

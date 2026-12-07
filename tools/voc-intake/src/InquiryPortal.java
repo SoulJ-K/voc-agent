@@ -16,10 +16,12 @@ public final class InquiryPortal implements AutoCloseable {
     final Path tool;
     private final ResolutionWorkflow resolution;
     private SalesforceAutoIntake autoIntake;
+    private Path publicPreviewDirectory;
+    private final PublicRuntime.Context publicContext;
     private final ResolutionWorkflow.Actor resolutionActor;
     private final boolean guestPortal;
     private final Set<String> guestSessions=new HashSet<>();
-    final String token=UUID.randomUUID().toString().replace("-","");
+    final String token;
     final HttpServer server;
     final ExecutorService executor=Executors.newFixedThreadPool(4);
     private final Map<String,InquiryServer> opened=new HashMap<>();
@@ -60,6 +62,9 @@ public final class InquiryPortal implements AutoCloseable {
             "개인 판단 계정은 직원 로그인으로만 열 수 있습니다");
         return new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,account,new ResolutionWorkflow(directory,fixedTest,intakeModel,reader,portalConnection));
     }
+    static InquiryPortal forPublic(Path root,Path tool,ResolutionAgent.Adapter model,ResolutionAgent.Adapter intake,PublicRuntime.Context context) throws Exception {
+        return new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,"customer-verified",ResolutionWorkflow.hosted(root,model,intake),context);
+    }
     private InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf,VocIntake.Transport transport,String account) throws Exception {
         this(registry,reviewer,toolDirectory,reflectionSettings,testSf,transport,account,null);
     }
@@ -71,6 +76,11 @@ public final class InquiryPortal implements AutoCloseable {
     }
 
     private InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf,VocIntake.Transport transport,String account,ResolutionWorkflow resolution) throws Exception {
+        this(registry,reviewer,toolDirectory,reflectionSettings,testSf,transport,account,resolution,null);
+    }
+    private InquiryPortal(Path registry,String reviewer,Path toolDirectory,Path reflectionSettings,Path testSf,VocIntake.Transport transport,String account,ResolutionWorkflow resolution,PublicRuntime.Context context) throws Exception {
+        publicContext=context;token=context==null?UUID.randomUUID().toString().replace("-",""):context.csrf();
+        VocIntake.require(context==null||staffSession==null,"공개 고객 서버와 직원 세션을 혼합하지 않습니다");
         reviewTransport=Objects.requireNonNull(transport);
         this.resolution=resolution;
         guestPortal=resolution!=null && "guest".equals(account);
@@ -81,7 +91,7 @@ public final class InquiryPortal implements AutoCloseable {
         tool=toolDirectory.toAbsolutePath().normalize();VocInboxRunner.noLinks(tool);
         teams=account==null || resolution!=null?null:new TeamQuestions(catalog,account);
         reflections=reflectionSettings==null?Map.of():loadReflections(reflectionSettings,testSf);
-        if(staffSession!=null && staffSession.sharedWorkspace()) {
+        if(context!=null || staffSession!=null && staffSession.sharedWorkspace()) {
             server=null;
         } else {
             server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),resolution!=null ? consolePreviewPort(account) : 0),16);
@@ -130,7 +140,12 @@ public final class InquiryPortal implements AutoCloseable {
         }
         return Map.copyOf(result);
     }
-    String origin() {return server==null ? staffSession.hubOrigin() : "http://127.0.0.1:"+server.getAddress().getPort();}
+    String origin() {return publicContext!=null?publicContext.origin().toString():server==null ? staffSession.hubOrigin() : "http://127.0.0.1:"+server.getAddress().getPort();}
+    int recoverPublic() throws Exception {
+        VocIntake.require(publicContext!=null,"공개 호스트의 복구 확인만 허용");int count=0;
+        for(String account:List.of("order","payment","shipping","store-operations","quality","product","catalog"))count+=resolution.recoverPending(resolution.actor(account));
+        return count;
+    }
     synchronized String open(String identity) throws Exception {
         if(teams!=null) VocIntake.require(NextAction.bool(teams.detail(identity),"my_work"),"원 담당 팀만 처리 가능");
         InquiryCatalog.Entry selected=catalog.select(identity);InquiryServer detail=opened.get(identity);
@@ -188,6 +203,12 @@ public final class InquiryPortal implements AutoCloseable {
 
     private JsonObject resolutionView(HttpExchange exchange) throws Exception {
         var view=resolution.list(requestActor(exchange));
+        if(publicContext!=null)for(JsonElement entry:view.getAsJsonArray("cases")) {
+            var row=entry.getAsJsonObject();String state=VocIntake.string(row,"status");
+            if(Set.of("READY","PRODUCT_ANSWERED").contains(state)&&row.getAsJsonArray("public_replies").isEmpty())row.addProperty("customer_progress","조사를 마쳤습니다. 담당자의 답변 등록을 기다리고 있습니다.");
+            var allowed=Set.of("case_identity","subject","description","original_description","status","case_state","revision_pending","source_unavailable","resolution","public_replies","origin_context","intake_context_ref","question","guidance","customer_progress","received_at");
+            row.keySet().removeIf(key->!allowed.contains(key));
+        }
         if(autoIntake!=null) view.add("auto_intake",autoIntake.view());
         return view;
     }
@@ -211,15 +232,46 @@ public final class InquiryPortal implements AutoCloseable {
         return staffSession != null && resolution != null && resolutionActor != null &&
             resolution.notificationDetail(resolutionActor, caseId);
     }
+    /** Host-only registration of a reviewed static bundle, never a browser-selected path. */
+    synchronized void enablePublicPreview(Path directory) throws Exception {
+        VocIntake.require(resolution!=null && staffSession==null && (guestPortal || resolutionActor!=null && resolutionActor.customer()!=null),"고객 포털에서만 공개 화면을 연결합니다");
+        Path selected=directory.toAbsolutePath().normalize();VocInboxRunner.noLinks(selected);
+        for(String name:Set.of("index.html","base.css","preview.css","cases.js","preview.js")) {
+            Path file=selected.resolve(name);VocInboxRunner.noLinks(file);
+            VocIntake.require(Files.isRegularFile(file) && Files.size(file)<=524288,"검토한 공개 정적 파일 필요");
+        }
+        publicPreviewDirectory=selected;
+    }
+    boolean publicPreview(HttpExchange x,String method,String path) throws Exception {
+        if(publicPreviewDirectory==null || !path.startsWith("/showcase/"))return false;
+        String name=path.substring("/showcase/".length());if(name.isEmpty())name="index.html";
+        if(!Set.of("index.html","base.css","preview.css","cases.js","preview.js").contains(name)){respond(x,404,"text/plain","제공하지 않는 파일입니다.");return true;}
+        if(!method.equals("GET")){respond(x,405,"text/plain","이 화면은 읽기 전용입니다.");return true;}
+        Path file=publicPreviewDirectory.resolve(name);VocInboxRunner.noLinks(file);
+        VocIntake.require(Files.isRegularFile(file) && Files.size(file)<=524288,"공개 자산 확인 필요");
+        String body=Files.readString(file,StandardCharsets.UTF_8);
+        if(name.equals("index.html"))body=body.replace("<!--VOC_CUSTOMER_ENTRY-->","<a class=\"public-entry\" href=\"/#new\">고객 문의 화면 →</a>")
+            .replace("모든 문의와 기록은 가상 예시입니다. 실제 AI·Salesforce·메시지 발송은 연결하지 않습니다.","작업함은 고정 가상 사례입니다. 문의 입력과 진행 확인은 고객 문의 화면에서 이용하세요. 실제 Salesforce·메시지 발송은 없습니다.");
+        String type=name.endsWith(".html")?"text/html":name.endsWith(".css")?"text/css":"text/javascript";
+        byte[] bytes=body.getBytes(StandardCharsets.UTF_8);var headers=x.getResponseHeaders();
+        headers.set("Content-Type",type+"; charset=utf-8");headers.set("Cache-Control","no-store");headers.set("X-Content-Type-Options","nosniff");headers.set("Referrer-Policy","no-referrer");
+        headers.set("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+        x.sendResponseHeaders(200,bytes.length);x.getResponseBody().write(bytes);return true;
+    }
     synchronized void handle(HttpExchange x) throws java.io.IOException {
         try {
             String host=x.getRequestHeaders().getFirst("Host"),origin=x.getRequestHeaders().getFirst("Origin"),site=x.getRequestHeaders().getFirst("Sec-Fetch-Site");
+            if(publicContext!=null)publicContext.verify(x);
+            else {
             VocIntake.require(origin().substring(7).equals(host),"로컬 Host 필요");
             VocIntake.require(origin==null || origin.equals(origin()),"다른 출처 차단");
             boolean documentNavigation=origin==null && x.getRequestMethod().equals("GET") && x.getRequestURI().getRawPath().equals("/") && x.getRequestURI().getRawQuery()==null
                 && "navigate".equals(x.getRequestHeaders().getFirst("Sec-Fetch-Mode")) && "document".equals(x.getRequestHeaders().getFirst("Sec-Fetch-Dest"));
             VocIntake.require(site==null || (!site.equals("cross-site") && (!site.equals("same-site") || documentNavigation)),"다른 사이트 차단");
+            }
             VocIntake.require(x.getRequestURI().getRawQuery()==null,"URL 옵션 금지");String method=x.getRequestMethod(),path=x.getRequestURI().getRawPath();
+            if(publicContext!=null&&!PublicRuntime.route(method,path)){respond(x,404,"application/json","{\"error\":\"공개 고객 경로가 아닙니다.\"}");return;}
+            if(publicPreview(x,method,path))return;
             if(method.equals("GET") && path.equals("/api/console") && resolution!=null) {respond(x,200,"application/json",consoleView(x).toString());return;}
             if(method.equals("GET") && Set.of("/","/api/view").contains(path)) {
                 if(teams!=null || resolution!=null) {
