@@ -11,11 +11,15 @@ function intakeClaimsHtml(claims){
     (unknown?'<h3>아직 확인하지 못한 내용</h3><ul>'+unknown+'</ul>':'')+'</section>';
 }
 function staffTaskHtml(record){
+  if(record.source_unavailable&&!record.completion?.case_stopped)return '<p class="staff-task-text">현재 승인 범위에서 원래 문의를 확인하지 못했습니다. 원본 연결을 확인할 때까지 조치를 진행하지 않습니다.</p>';
+  if(record.source_change&&!record.completion?.case_stopped)return '<p class="staff-task-text">'+esc(record.can_correct_order?'새로 수신한 변경과 현재 주문 원본을 대조한 뒤 정정 사유를 남겨 재개해 주세요.':'변경된 고객·담당 또는 원본 연결을 먼저 확인해 주세요. 이전 결과를 현재 문의의 답변으로 사용하지 않습니다.')+'</p>';
+  if((record.case_state||'').startsWith('CLOSED_'))return '<p class="staff-task-text">문의 마감 기록을 보존하고 있습니다. 추가 확인이 필요하면 같은 문의를 다시 열어 주세요.</p>';
+  if(record.completion?.case_stopped)return '<p class="staff-task-text">문의 처리가 중지됐습니다. 현재 기록과 권한을 확인한 뒤 재개해 주세요.</p>';
   const task=record.staff_task;
   const review=task?.review;
   if(!review?.check){
     const instruction=task?.body||(record.status==='INVESTIGATING'
-      ?'AI가 원문과 근거를 확인하고 있습니다.'
+      ?'원문과 근거를 확인하고 있습니다.'
       :record.draft?'확인된 근거와 안내 초안을 검토하고 고객 문의에 답변을 남길 수 있습니다.'
         :'확인된 내용만 고객에게 안내해 주세요.');
     return '<p class="staff-task-text">'+esc(instruction)+'</p>';
@@ -43,7 +47,7 @@ function paymentDecisionHtml(record){
   return label?'<p class="recorded">등록한 결제 판단 · '+esc(label)+'</p>':'';
 }
 function productReferenceHtml(record){
-  if(record.status!=='WAITING_TEAM'||record.staff_task?.state!=='WAITING'||!Array.isArray(record.product_references))return '';
+  if((record.case_state||'').startsWith('CLOSED_')||record.completion?.case_stopped||record.status!=='WAITING_TEAM'||record.staff_task?.state!=='WAITING'||!Array.isArray(record.product_references))return '';
   const references=record.product_references;
   return '<section class="product-source"><h3>독립 상품팀 원본</h3>'+(references.length?references.map((source,index)=>
     '<form data-product-reference data-reference-index="'+index+'"><h3>'+esc(source.attribute)+'</h3><p>'+esc(source.answer)+'</p>'+
@@ -88,6 +92,54 @@ function managementPanel(r){
     (!assign&&!transfer?'<p class="hint">조사 중이거나 이관 응답 대기 중이면 배정을 변경할 수 없습니다.</p>':'')+
     (history?'<details><summary>관리 변경 이력</summary><ol>'+history+'</ol></details>':'')+'</section>';
 }
+function revisionHtml(record){
+  const changed=record.original_description&&record.original_description!==record.description;
+  const source=record.source_change;
+  const labels={ORDER_CHANGED:'주문 대상 확인 필요',BODY_CHANGED:'최신 문의로 조사 재개 대기',CUSTOMER_LINK_CHANGED:'고객 연결 확인 필요',OWNER_CHANGED:'담당 연결 확인 필요',SOURCE_CONFLICT:'같은 시각의 서로 다른 원본 확인 필요'};
+  return (changed?'<section><h2>변경 후 현재 문의</h2><blockquote class="quote">'+esc(record.description)+'</blockquote><p class="hint">처음 접수한 원문과 변경 전 결과는 보존합니다.</p></section>':'')+
+    (source?'<section><h2>새로 수신한 문의 변경</h2><p>'+esc(labels[source.reason]||'현재 원본 확인 필요')+'</p><p class="quote">'+esc(source.description)+'</p><p class="source-line">'+esc(source.at)+' · 변경된 주문 '+esc(source.order_id||'미연결')+'</p></section>':'')+
+    ((record.request_revisions||[]).length?'<details><summary>원문 변경·주문 정정 이력</summary><ul>'+record.request_revisions.map(r=>'<li>'+esc(r.at)+' · '+esc(r.kind==='ORDER_CORRECTED'?'주문 대상 정정':'문의 변경 반영')+' · '+esc(r.from_order||'미연결')+' → '+esc(r.to_order||'미연결')+'<p>'+esc(r.reason)+'</p><small>이전 담당 · '+esc(r.prior_owner||'기록 확인')+' · '+esc(({READY:'답변 준비',WAITING_TEAM:'담당자 검토 대기',RESULT_UNKNOWN:'당시 결과 확인 필요',HELD:'확인 대기'})[r.prior_status]||'보존된 이전 진행')+(r.prior_effect==='ACCEPTED_VERIFIED'?' · 이전 주문 수신은 독립 조회로 확인':'')+'</small></li>').join('')+'</ul></details>':'');
+}
+function correctionFormHtml(record,key){
+  if(!record.can_correct_order)return '';
+  const draft=read('order-correction-draft:'+key,{order_id:'',reason:''})||{};
+  return '<form id="order-correction-form"><h3>주문 대상 정정 후 재개</h3><label for="corrected-order">현재 고객의 주문 원본</label><select id="corrected-order" name="order_id" required><option value="">주문을 선택하세요</option>'+
+    (record.order_targets||[]).map(o=>'<option value="'+esc(o.id)+'"'+(draft.order_id===o.id?' selected':'')+'>'+esc([o.id,o.item,o.size,o.store].filter(Boolean).join(' · '))+'</option>').join('')+
+    '</select><label for="order-correction-reason">정정 사유와 확인한 근거</label><textarea id="order-correction-reason" name="reason" maxlength="600" rows="3" required>'+esc(draft.reason||'')+'</textarea>'+
+    '<p class="hint">현재 소유권과 이전 조치 결과를 확인합니다. 원문·이전 결과·공개 답변을 보존하고 같은 문의를 재조사합니다.</p><button type="submit">이 주문으로 정정하고 재개</button><p role="status"></p></form>';
+}
+function engineProgressHtml(record){
+  const e=record.engine;if(!e)return '';
+  return '<section><h2>주문·결제 처리 연결</h2><p>'+esc(record.source_change||record.source_unavailable?'변경 전 주문·결제 처리 근거입니다.':(record.case_state||'').startsWith('CLOSED_')?'마감 전에 확인한 주문·결제 처리 근거입니다.':e.headline||'저장된 처리 결과를 확인해 주세요.')+'</p>'+
+    '<p class="source-line">'+esc(e.workflow_id||'')+' · '+(e.decision_provider==='CODE_RULES'?'코드 규칙 처리 · 실제 AI 호출 없음':'저장된 처리 기록')+'</p>'+
+    '<ul>'+(e.works||[]).map(w=>'<li>'+esc(({ORDER_OPERATIONS:'주문팀',PAYMENT_OPERATIONS:'결제팀'})[w.assigned_team]||w.team||'담당 업무')+' · '+esc(({NEXT_ACTION_RECORDED:'현재 처리 결과 기록',PAYMENT_COMPARISON_VERIFIED:'결제 원본 대조 확인',WAITING_HUMAN_REVIEW:'담당자 확인 대기'})[w.status]||'처리 상세에서 확인')+'</li>').join('')+'</ul>'+
+    (e.can_open?'<button id="engine-open" type="button">기존 처리 상세 열기</button> <button id="engine-sync" type="button">처리 결과 다시 연결</button><p id="engine-progress" role="status"></p>':'')+'</section>';
+}
+function inquiryCompletionHtml(record){
+  const c=record.completion;if(!c)return '';
+  const labels={VERIFIED_RECORDED:'저장된 근거에서 확인',UNCONFIRMED:'확인 필요',RECORDED:'등록 기록 있음',NOT_RECORDED:'기록 확인 필요',
+    VERIFIED:'같은 결과 기록 확인',LOCAL_ONLY:'로컬 기록만 확인',PENDING:'남은 확인 있음',NO_PENDING_RECORDED:'기록된 대기 작업 없음'};
+  return '<section><h2>문의 마무리 확인</h2><dl class="staff-task-facts">'+[
+    ['문제 확인',c.problem],['안내 기록',c.customer_delivery],['결과 기록',c.result_record],['남은 작업',c.external_work]
+  ].map(([label,state])=>'<div><dt>'+label+'</dt><dd>'+esc(labels[state]||state)+'</dd></div>').join('')+
+    '</dl><p class="hint">각 확인 결과는 별개입니다. 안내 기록만으로 문의가 해결되거나 마감되지는 않습니다.</p>'+
+    (c.record_system==='SYNTHETIC_CRM'?'<p class="hint">가상 문의시스템의 기록입니다. 실제 Salesforce 반영은 수행하지 않았습니다.</p>':'')+
+    (record.can_recover?'<button id="recover-investigation" type="button">중단 조사 재개</button><p id="recovery-progress" role="status"></p>':'')+'</section>';
+}
+function lifecycleFormHtml(record){
+  if(!record.can_lifecycle||!record.completion)return '';
+  const closed=(record.case_state||'').startsWith('CLOSED_');
+  const actions=closed?[['REOPEN','같은 문의 다시 열기']]:[
+    ['RECORD_RESULT','확인한 결과 기록 및 대조'],['CLOSE_RESOLVED','해결 마감'],['CLOSE_UNRESOLVED','미해결 사유와 담당을 남기고 마감'],
+    ['WITHDRAW','철회 기록'],[record.completion.case_stopped?'RESUME':'STOP',record.completion.case_stopped?'문의 처리 재개 허용':'문의 처리 중지']];
+  return '<form id="lifecycle-form"><label for="lifecycle-action">문의 상태 처리</label><select id="lifecycle-action" name="action" required><option value="">처리를 선택하세요</option>'+
+    actions.map(([value,label])=>'<option value="'+value+'"'+(value==='CLOSE_RESOLVED'&&!record.completion.can_close_resolved?' disabled':'')+'>'+label+'</option>').join('')+
+    '</select><label for="lifecycle-reason">처리 사유와 남은 확인 담당</label><textarea id="lifecycle-reason" name="reason" rows="3" maxlength="600" required></textarea>'+
+    '<p class="hint">문의 마감은 외부 작업의 취소가 아닙니다. 남은 확인 책임과 기존 기록을 유지합니다.</p><button type="submit">문의 상태 등록</button><p role="status"></p></form>';
+}
+function relatedInquiriesHtml(record){
+  return record.order_id?'<section><h2>같은 주문의 문의</h2><button id="related-read" type="button">관련 문의 확인</button><div id="related-results" role="status"></div></section>':'';
+}
 function collaborationPanel(r){
   const c=r.collaboration;
   if(!c)return '';
@@ -123,7 +175,7 @@ if(window.VOC_TOKEN) {
   const baselineDetail=renderDetail,baselineLoad=loadRows;
   let connectedRows=[],teamUrls={},viewerAccount='',busy=false;
   const statuses={RECEIVED:'접수',INVESTIGATING:'조사 중',READY:'답변 준비',WAITING_TEAM:'담당자 응답 대기',WAITING_STORE:'담당자 응답 대기',WAITING_APPROVAL:'담당자 응답 대기',WAITING_CUSTOMER:'고객 정보 대기',WAITING_EXTERNAL:'외부 확인 대기',HELD:'확인 필요',RESULT_UNKNOWN:'결과 확인 필요',COMPLETED:'처리 완료',GUIDED:'안내 기록',GUIDANCE_SENT:'가상 안내 수신 확인',PRODUCT_ANSWERED:'상품 근거 확인'};
-  const stateOf=r=>statuses[r.status]||r.status;
+  const stateOf=r=>(r.revision_pending?(r.completion?.case_stopped?'처리 중지 · 변경 확인 대기':'변경 확인 필요'):{CLOSED_RESOLVED:'해결 마감',CLOSED_UNRESOLVED:'미해결 마감',CLOSED_WITHDRAWN:'철회 마감'}[r.case_state]||(r.completion?.case_stopped?'처리 중지':statuses[r.status]||r.status));
   const originalLoad=()=>{baselineLoad();rows.push(...connectedRows.map(r=>({id:r.case_identity,title:r.subject,team:r.owner,state:stateOf(r),priority:r.priority||'보통',source:'고객 문의함',createdAt:r.received_at,origin:'connected',next:r.headline||'담당 권한 확인 필요',server:r})));};
   loadRows=originalLoad;
   async function api(route,body){const response=await fetch(route,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-VOC-Token':window.VOC_TOKEN}:{},body:body?JSON.stringify(body):undefined});const result=await response.json().catch(()=>null);if(!response.ok)throw Object.assign(Error(result?.error||'로그인 또는 문의 상태를 확인해 주세요.'),{status:response.status});return result;}
@@ -172,7 +224,14 @@ if(window.VOC_TOKEN) {
         ?'로그인 · '+data.author+' · '+data.team+(data.viewer_role&&data.viewer_role!=='STAFF'?' · '+data.role_label:'')
         :'가상 문의 시험 · '+data.author+' / 서버가 담당 권한을 확인합니다. 기존 시안 기록과 새 접수 기록을 함께 표시합니다.';
       $('role').setAttribute('aria-label',window.VOC_STAFF_SESSION?'내 소속 팀':'연결된 담당 팀');$('role').disabled=true;$('role').innerHTML=options([data.team]);$('role').closest('label').firstChild.textContent=window.VOC_STAFF_SESSION?'내 소속 팀 ':'연결된 담당 팀 ';
-      if(initial)route();else if(!$('list-view').hidden)renderRows();else if(changed&&!$('detail-view').querySelector('form'))renderDetail(decodeURIComponent(location.hash.slice(6)));
+      if(initial)route();else if(!$('list-view').hidden)renderRows();else if(changed){
+        const detail=$('detail-view');
+        const editing=[...detail.querySelectorAll('input,textarea,select')].some(field=>
+          field.tagName==='SELECT'?field.selectedIndex!==Math.max(0,[...field.options].findIndex(option=>option.defaultSelected)):
+          ['checkbox','radio'].includes(field.type)?field.checked!==field.defaultChecked:field.value!==field.defaultValue);
+        if(!editing)renderDetail(decodeURIComponent(location.hash.slice(6)));
+        else $('live-refresh').textContent='새 진행 확인 · 작성 중인 입력 보존';
+      }
     }catch(error){tell('연결 갱신 실패: '+error.message);}finally{busy=false;}
   }
   renderDetail=function(id){
@@ -192,9 +251,9 @@ if(window.VOC_TOKEN) {
     const proof=(r.product_answers||[]);
     const headline=r.status==='PRODUCT_ANSWERED'?'공식 상품 사양을 확인했습니다.':r.headline;
     const internalReport=r.staff_report?'<section><h2>내부 협업 · 확인 결과</h2><article class="recorded"><strong>'+esc(r.staff_report.team)+'</strong><p class="quote">'+esc(r.staff_report.report)+'</p></article><p class="hint">담당 팀이 재조사에 참고하는 내부 보고입니다.</p></section>':'';
-    const internalForm=paymentDecisionHtml(r)+productReferenceHtml(r)+draftEditorHtml(r,ownStorageKey)+completionActionsHtml(r)+(r.can_team_report?'<form id="internal-report-form"><label for="internal-report">내부 확인 결과</label><textarea id="internal-report" required maxlength="600" rows="4"></textarea><p class="hint">같은 문의의 내부 이력에 저장하고 조사를 재개합니다.</p><button type="submit">내부 확인 결과 등록</button><p id="internal-report-progress" role="status"></p></form>':'');
+    const internalForm=paymentDecisionHtml(r)+productReferenceHtml(r)+correctionFormHtml(r,ownStorageKey)+draftEditorHtml(r,ownStorageKey)+completionActionsHtml(r)+lifecycleFormHtml(r)+(r.can_team_report?'<form id="internal-report-form"><label for="internal-report">내부 확인 결과</label><textarea id="internal-report" required maxlength="600" rows="4"></textarea><p class="hint">같은 문의의 내부 이력에 저장하고 조사를 재개합니다.</p><button type="submit">내부 확인 결과 등록</button><p id="internal-report-progress" role="status"></p></form>':'');
 
-    container.innerHTML=back+'<div class="detail-head"><div><p class="detail-id">'+esc(id)+' · 연결된 가상 문의</p><h1 id="detail-title" tabindex="-1">'+esc(r.subject)+'</h1><div class="detail-meta"><span class="badge">'+esc(stateOf(r))+'</span><span>'+esc(r.owner)+'</span><span>우선순위 '+esc(r.priority||'보통')+'</span></div></div><button id="live-refresh">최신 진행 확인</button></div><div class="detail-grid"><div class="reading"><section><h2>문의 원문</h2><blockquote class="quote">'+esc(r.description)+'</blockquote><p class="source-line">고객 문의함과 같은 문의 번호 · 원문 보존</p></section>'+intakeClaimsHtml(r.intake_claims)+'<section><h2>AI가 확인한 내용</h2><p class="ai-text">'+esc(headline)+'</p><ul class="evidence-list">'+findings.map(h=>'<li>'+esc(h.text)+'<small>'+esc(new Date(h.at).toLocaleString('ko-KR'))+'</small></li>').join('')+'</ul>'+(proof.length?proof.map(p=>'<p class="ai-text">'+esc(p.answer)+'</p><p class="source-line">근거 · '+esc(p.document)+' · '+esc(p.version)+' · '+esc(p.reference)+'</p>').join(''):'')+'<p class="source-line">'+esc(r.model_mode==='CODEX_EXEC_CHATGPT'?'실제 AI 호출 · 조회 대상은 가상 자료입니다.':'저장된 조사 기록입니다.')+'</p></section>'+internalReport+collaborationPanel(r)+managementPanel(r)+'<section><h2>고객에게 보이는 답변</h2>'+(replies||'<p class="quiet">등록된 답변이 없습니다.</p>')+'</section><details><summary>처리 이력과 확인 시점</summary><ul>'+((r.history||[]).map(h=>'<li>'+esc(h.at)+' · '+esc(h.text)+'</li>').join(''))+'</ul></details></div><div class="detail-side"><section class="action-card"><p class="owner">담당 · '+esc(r.owner+(r.assigned_staff?' · '+r.assigned_staff:''))+'</p><h2>담당자가 해야 할 일</h2>'+staffTaskHtml(r)+internalForm+(r.can_request_order_reference?'<div><button type="button" id="request-order-reference">고객에게 주문번호 요청</button></div>':'')+(r.draft?'<details><summary>저장된 안내 초안</summary><p class="quote">'+esc(suggestedReply)+'</p></details>':'')+(r.can_public_reply?'<form id="public-reply-form"><label for="public-reply">고객에게 보이는 댓글</label><textarea id="public-reply" required maxlength="2000" rows="7">'+esc(read(draftKey,''))+'</textarea>'+(suggestedReply&&suggestedReply.length<=2000?'<button type="button" id="use-reply-draft">안내 초안 불러오기</button>':'')+'<p class="hint">같은 문의의 고객 화면에 공개됩니다. 댓글 등록은 전체 문의 종결과 별개입니다.</p><button class="primary" type="submit">고객 문의에 답변 등록</button><p id="reply-progress" role="status"></p></form>':'<p class="hint">현재 담당 권한 또는 진행 상태에서는 고객 답변을 등록할 수 없습니다.</p>')+'</section><p class="permission-note">이 화면은 가상 직원용 운영실입니다.</p></div></div>';
+    container.innerHTML=back+'<div class="detail-head"><div><p class="detail-id">'+esc(id)+' · 연결된 가상 문의</p><h1 id="detail-title" tabindex="-1">'+esc(r.subject)+'</h1><div class="detail-meta"><span class="badge">'+esc(stateOf(r))+'</span><span>'+esc(r.owner)+'</span><span>우선순위 '+esc(r.priority||'보통')+'</span></div></div><button id="live-refresh">최신 진행 확인</button></div><div class="detail-grid"><div class="reading"><section><h2>문의 원문</h2><blockquote class="quote">'+esc(r.original_description||r.description)+'</blockquote><p class="source-line">고객 문의함과 같은 문의 번호 · 처음 접수한 원문 보존</p></section>'+revisionHtml(r)+intakeClaimsHtml(r.intake_claims)+'<section><h2>조사로 확인한 내용</h2><p class="ai-text">'+esc(headline)+'</p><ul class="evidence-list">'+findings.map(h=>'<li>'+esc(h.text)+'<small>'+esc(new Date(h.at).toLocaleString('ko-KR'))+'</small></li>').join('')+'</ul>'+(proof.length?proof.map(p=>'<p class="ai-text">'+esc(p.answer)+'</p><p class="source-line">근거 · '+esc(p.document)+' · '+esc(p.version)+' · '+esc(p.reference)+'</p>').join(''):'')+'<p class="source-line">'+esc(r.model_mode==='CODEX_EXEC_CHATGPT'?'실제 AI 호출 · 조회 대상은 가상 자료입니다.':'저장된 조사 기록입니다.')+'</p></section>'+inquiryCompletionHtml(r)+engineProgressHtml(r)+relatedInquiriesHtml(r)+internalReport+collaborationPanel(r)+managementPanel(r)+'<section><h2>고객에게 보이는 답변</h2>'+(replies||'<p class="quiet">등록된 답변이 없습니다.</p>')+'</section><details><summary>처리 이력과 확인 시점</summary><ul>'+([...(r.history||[]),...(r.lifecycle_history||[]).map(h=>({at:h.at,text:({RECORD_RESULT:'결과 기록 대조',CLOSE_RESOLVED:'해결 마감',CLOSE_UNRESOLVED:'미해결 마감',WITHDRAW:'철회 마감',REOPEN:'같은 문의 다시 열기',STOP:'처리 중지',RESUME:'처리 재개'})[h.action]+' · '+h.reason}))].map(h=>'<li>'+esc(h.at)+' · '+esc(h.text)+'</li>').join(''))+'</ul></details></div><div class="detail-side"><section class="action-card"><p class="owner">담당 · '+esc(r.owner+(r.assigned_staff?' · '+r.assigned_staff:''))+'</p><h2>담당자가 해야 할 일</h2>'+staffTaskHtml(r)+internalForm+(r.can_request_order_reference?'<div><button type="button" id="request-order-reference">고객에게 주문번호 요청</button></div>':'')+(r.draft?'<details><summary>저장된 안내 초안</summary><p class="quote">'+esc(suggestedReply)+'</p></details>':'')+(r.can_public_reply?'<form id="public-reply-form"><label for="public-reply">고객에게 보이는 댓글</label><textarea id="public-reply" required maxlength="2000" rows="7">'+esc(read(draftKey,''))+'</textarea>'+(suggestedReply&&suggestedReply.length<=2000?'<button type="button" id="use-reply-draft">안내 초안 불러오기</button>':'')+'<p class="hint">같은 문의의 고객 화면에 공개됩니다. 댓글 등록은 전체 문의 종결과 별개입니다.</p><button class="primary" type="submit">고객 문의에 답변 등록</button><p id="reply-progress" role="status"></p></form>':'<p class="hint">현재 담당 권한 또는 진행 상태에서는 고객 답변을 등록할 수 없습니다.</p>')+'</section><p class="permission-note">이 화면은 가상 직원용 운영실입니다.</p></div></div>';
     $('live-refresh').onclick=async()=>{await refresh();renderDetail(id);};
     for(const form of container.querySelectorAll('[data-management]')){
       const action=form.dataset.management,fields=form.elements,button=form.querySelector('button'),progress=form.querySelector('[role=status]');
@@ -223,6 +282,78 @@ if(window.VOC_TOKEN) {
             else progress.textContent='저장 결과를 조회했습니다. 같은 요청으로 다시 확인할 수 있습니다.';
           }catch{progress.textContent='등록 결과를 확인하지 못했습니다. 같은 요청을 보존했습니다. 최신 진행을 확인해 주세요.';}
         }finally{submitting=false;button.disabled=false;fields.account.disabled=false;fields.reason.readOnly=false;}
+      };
+    }
+    if($('order-correction-form')){
+      const form=$('order-correction-form'),button=form.querySelector('button'),progress=form.querySelector('[role=status]');
+      const key='order-correction-request:'+ownStorageKey,draftKey='order-correction-draft:'+ownStorageKey;let busy=false;
+      const preserve=()=>write(draftKey,{order_id:form.elements.order_id.value,reason:form.elements.reason.value});
+      form.elements.order_id.onchange=preserve;form.elements.reason.oninput=preserve;
+      form.onsubmit=async event=>{
+        event.preventDefault();if(busy)return;const order_id=form.elements.order_id.value,reason=form.elements.reason.value.trim();if(!order_id||!reason)return;
+        preserve();let request=read(key,null);
+        if(request&&(request.order_id!==order_id||request.reason!==reason)){progress.textContent='이전 정정의 저장 결과를 먼저 확인해 주세요. 입력은 보존했습니다.';return;}
+        request=request||{case_identity:id,id:crypto.randomUUID(),basis:r.completion.basis,order_id,reason};if(!write(key,request))return;
+        busy=true;button.disabled=true;progress.textContent='현재 주문 원본과 이전 조치 결과를 확인하고 있습니다…';
+        try{await api('/api/resolution-correct-order',request);write(key,null);write(draftKey,null);await reread(id);tell('이전 기록을 보존하고 정정한 주문으로 조사를 재개했습니다.');}
+        catch(error){
+          if(error.status){write(key,null);progress.textContent=error.message+' 입력은 보존했습니다.';}
+          else try{const data=await api('/api/console');const current=data.cases.find(row=>row.case_identity===id);
+            if(current?.correction_receipts?.some(row=>row.id===request.id)){write(key,null);write(draftKey,null);applyConsole(data,id);tell('저장된 정정 요청을 확인했습니다. 현재 조사 결과를 확인해 주세요.');}
+            else progress.textContent='정정 결과를 확인하지 못했습니다. 저장된 진행부터 다시 확인해 주세요. 입력은 보존했습니다.';
+          }catch{progress.textContent='현재 기록을 읽지 못했습니다. 자동으로 다시 제출하지 않습니다. 입력은 보존했습니다.';}
+        }finally{busy=false;button.disabled=false;}
+      };
+    }
+    if($('engine-open'))$('engine-open').onclick=async()=>{
+      const button=$('engine-open');if(button.disabled)return;button.disabled=true;
+      try{const result=await api('/api/resolution-engine-open',{case_identity:id});
+        if(!/^http:\/\/127\.0\.0\.1:[0-9]+\/?$/.test(result.url))throw Error('확인된 로컬 처리 상세 주소가 아닙니다.');
+        location.href=result.url;
+      }catch(error){$('engine-progress').textContent=error.message;button.disabled=false;}
+    };
+    if($('engine-sync'))$('engine-sync').onclick=async()=>{
+      const button=$('engine-sync');if(button.disabled)return;button.disabled=true;
+      try{await api('/api/resolution-engine-sync',{case_identity:id});await reread(id);}
+      catch(error){$('engine-progress').textContent=error.message;button.disabled=false;}
+    };
+    if($('recover-investigation'))$('recover-investigation').onclick=async()=>{
+      const button=$('recover-investigation'),progress=$('recovery-progress'),key='recovery-request:'+ownStorageKey;
+      if(button.disabled)return;
+      const request=read(key,null)||{case_identity:id,id:crypto.randomUUID(),basis:r.completion.basis};
+      if(!write(key,request))return;button.disabled=true;progress.textContent='저장된 기록과 실행 상태를 확인하고 있습니다…';
+      try{await api('/api/resolution-recover',request);write(key,null);await reread(id);tell('같은 문의의 조사를 재개했습니다.');}
+      catch(error){
+        if(error.status){write(key,null);progress.textContent=error.message;}
+        else{try{await reread(id);tell('응답을 받지 못해 저장된 진행을 확인했습니다.');}catch{progress.textContent='복구 결과를 확인하지 못했습니다. 최신 진행부터 확인해 주세요.';}}
+        button.disabled=false;
+      }
+    };
+    if($('related-read'))$('related-read').onclick=async()=>{
+      const button=$('related-read'),output=$('related-results');if(button.disabled)return;button.disabled=true;
+      try{const result=await api('/api/resolution-related',{order_id:r.order_id});
+        output.innerHTML='<ul>'+result.inquiries.map(row=>'<li><a href="#case/'+encodeURIComponent(row.case_identity)+'">'+esc(row.subject)+'</a> · '+esc(row.status)+'</li>').join('')+'</ul>';
+      }catch(error){output.textContent=error.message;}finally{button.disabled=false;}
+    };
+    if($('lifecycle-form')){
+      const form=$('lifecycle-form'),button=form.querySelector('button'),progress=form.querySelector('[role=status]');
+      const key='lifecycle-request:'+ownStorageKey;let busy=false;
+      form.onsubmit=async event=>{
+        event.preventDefault();if(busy)return;
+        const action=form.elements.action.value,reason=form.elements.reason.value.trim();if(!action||!reason)return;
+        let request=read(key,null);
+        if(request&&(request.action!==action||request.reason!==reason)){progress.textContent='이전 등록 결과를 먼저 확인해 주세요. 같은 내용으로 다시 확인할 수 있습니다.';return;}
+        request=request||{case_identity:id,id:crypto.randomUUID(),action,basis:r.completion.basis,reason};
+        if(!write(key,request))return;busy=true;button.disabled=true;progress.textContent='문의 상태를 기록하고 있습니다…';
+        try{await api('/api/resolution-lifecycle',request);write(key,null);await reread(id);tell('문의 상태와 남은 확인을 기록했습니다.');}
+        catch(error){
+          if(error.status){write(key,null);progress.textContent=error.message;}
+          else{try{const latest=await api('/api/console'),saved=latest.cases.find(row=>row.case_identity===id);
+            if(saved?.lifecycle_history?.some(row=>row.id===request.id)){write(key,null);applyConsole(latest,id);tell('저장된 문의 처리 이력을 확인했습니다.');}
+            else progress.textContent='저장된 진행을 조회했습니다. 같은 요청으로 다시 확인할 수 있습니다.';
+          }catch{progress.textContent='등록 결과를 확인하지 못했습니다. 최신 진행부터 확인해 주세요.';}}
+          busy=false;button.disabled=false;
+        }
       };
     }
     if($('draft-edit-form')){

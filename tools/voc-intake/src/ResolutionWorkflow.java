@@ -18,6 +18,7 @@ final class ResolutionWorkflow implements AutoCloseable {
     @FunctionalInterface interface CaseReader { JsonArray query(String selected) throws Exception; }
     private final CaseReader caseReader;
     private final SalesforcePortalIntake portalIntake;
+    private final ConcurrentMap<String,ResolutionRunLease> runs=new ConcurrentHashMap<>();
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(12));
 
     ResolutionWorkflow(Path directory) throws Exception { this(directory, null); }
@@ -45,11 +46,15 @@ final class ResolutionWorkflow implements AutoCloseable {
         sources = new ResolutionSources(root.resolve("systems"));
         products = new ResolutionProduct(sources);
         customerIntake = new CustomerIntake(sources, products, intakeModel);
-        if (fixedTest != null) VocIntake.require(fixedTest.mode().equals(ResolutionAgent.FIXED), "고정 검사 전용 연결 필요");
+        if (fixedTest != null) VocIntake.require(Set.of(ResolutionAgent.FIXED,ResolutionAgent.CODE).contains(fixedTest.mode()), "고정 검사 전용 연결 필요");
         adapter = fixedTest == null ? ResolutionAgent.live(root) : fixedTest;
     }
 
-    @Override public void close() { worker.shutdownNow(); customerIntake.close(); }
+    @Override public void close() {
+        worker.shutdownNow();
+        for(var lease:runs.values())try{lease.cancelQueued();}catch(java.io.IOException failure){System.err.println("대기 작업 잠금을 정리하지 못했습니다.");}
+        customerIntake.close();
+    }
 
     record Actor(String key, String team, String author, String customer, String store) {
         boolean isCustomer() { return customer != null; }
@@ -168,25 +173,33 @@ final class ResolutionWorkflow implements AutoCloseable {
     }
 
     private void save(JsonObject row) throws Exception {
-        Path file = file(value(row, "id"));
-        VocInboxRunner.noLinks(file);
-        WorkLifecycle.persist(file, row);
+        ResolutionStore.locked(root,()->{
+            Path target=file(value(row,"id"));VocInboxRunner.noLinks(target);
+            if(Files.exists(target,NOFOLLOW_LINKS)) {
+                var latest=read(value(row,"id"));
+                VocIntake.require(ResolutionRevisions.generation(row)>=ResolutionRevisions.generation(latest),"문의가 정정되어 이전 조사 결과를 적용하지 않습니다");
+                if(latest.has("crm_observation") && row.has("crm_observation") &&
+                    Instant.parse(value(latest.getAsJsonObject("crm_observation"),"at")).isAfter(Instant.parse(value(row.getAsJsonObject("crm_observation"),"at"))))
+                    row.add("crm_observation",latest.get("crm_observation").deepCopy());
+                int current=latest.has("lifecycle")?latest.getAsJsonArray("lifecycle").size():0;
+                int proposed=row.has("lifecycle")?row.getAsJsonArray("lifecycle").size():0;
+                if(current>proposed)for(String key:List.of("lifecycle","case_state","case_stopped","remaining_responsibility","amendments","reopen_pending","reopened_at")) {
+                    if(latest.has(key))row.add(key,latest.get(key).deepCopy());else row.remove(key);
+                }
+            }
+            WorkLifecycle.persist(target,row);return null;
+        });
+    }
+
+    private void activeCase(JsonObject row) throws Exception {
+        active();var current=read(value(row,"id"));ResolutionOperations.editable(current);
+        VocIntake.require(ResolutionRevisions.generation(row)==ResolutionRevisions.generation(current),"문의 변경 전 조사를 새 대상에 적용하지 않습니다");
     }
 
     @FunctionalInterface private interface Change { JsonObject run() throws Exception; }
 
     private JsonObject change(Actor actor, Change work) throws Exception {
-        synchronized (ResolutionWorkflow.class) {
-            Path lock = root.resolve(".resolution.lock");
-            VocInboxRunner.noLinks(lock);
-            try (var channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
-                 var held = WorkLedger.acquire(channel)) {
-                VocIntake.require(held.isValid(), "가상 처리 기록 잠금 확인 필요");
-                current(actor);
-                active();
-                return work.run();
-            }
-        }
+        return ResolutionStore.locked(root,()->{current(actor);active();return work.run();});
     }
 
     private static void event(JsonObject row, String kind, String text) {
@@ -194,6 +207,7 @@ final class ResolutionWorkflow implements AutoCloseable {
     }
 
     private static void status(JsonObject row, String status, String reason) {
+        if(Set.of("READY","PRODUCT_ANSWERED").contains(status))row.remove("reopen_pending");
         row.addProperty("status", status);
         row.addProperty("headline", reason);
         event(row, status, reason);
@@ -278,6 +292,9 @@ final class ResolutionWorkflow implements AutoCloseable {
             if(receipt!=null) VocIntake.require(existing.has("salesforce_case") &&
                 value(existing,"customer").equals(actor.customer()) &&
                 value(existing,"body").equals(value(original,"Description")),"동일 Salesforce 문의의 수신 기록이 다릅니다");
+            // Customer portal receipts remain in their separately approved intake scope.
+            // Only independently imported CRM inquiries use the change-observation path.
+            if(receipt==null && existing.has("crm_source"))return observeSalesforce(actor,existing,ResolutionRevisions.packet(original));
             return project(existing,actor);
         }
         Files.createDirectories(file(id).getParent());
@@ -313,6 +330,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         var row=json("id",id,"customer",customer,"owner","주문팀",
             "body",body,"received_at",received);
         row.add("crm_source",source);
+        var packet=ResolutionRevisions.packet(original);ResolutionRevisions.sourceRecord(root,row,packet);row.add("crm_observation",ResolutionRevisions.head(packet));
         var origin=json("entry","SALESFORCE_CASE","case_number",value(original,"CaseNumber"));
         if (original.has("Origin") && !original.get("Origin").isJsonNull()) origin.add("channel",original.get("Origin"));
         for (String field:List.of("Product__c","Order_Number__c","ContactId","AccountId","AssetId"))
@@ -337,6 +355,137 @@ final class ResolutionWorkflow implements AutoCloseable {
         return project(row,actor);
     }
 
+    List<String> trackedSalesforceIds(Actor actor)throws Exception {
+        current(actor);VocIntake.require(actor.key().equals("crm-intake"),"고객운영 문의함 권한 필요");var ids=new ArrayList<String>();
+        Path cases=root.resolve("cases");VocInboxRunner.noLinks(cases);if(!Files.isDirectory(cases,NOFOLLOW_LINKS))return ids;
+        try(var files=Files.list(cases)){
+            for(Path path:files.sorted().toList())if(path.getFileName().toString().matches("[0-9a-f-]{36}\\.json")){
+                var row=read(path.getFileName().toString().substring(0,36));if(row.has("crm_source")){
+                    String id=value(row.getAsJsonObject("crm_source"),"Id");crmIdentity(id);ids.add(id);
+                }
+            }
+        }
+        return ids;
+    }
+
+    void missingSalesforce(Actor actor,String sourceId)throws Exception {
+        VocIntake.require(actor.key().equals("crm-intake"),"고객운영 문의함 권한 필요");
+        change(actor,()->{var row=read(crmIdentity(sourceId));if(!row.has("source_missing")){
+            row.add("source_missing",json("prior_status",value(row,"status"),"at",Instant.now().toString()));row.addProperty("source_hold",true);row.addProperty("processing_generation",ResolutionRevisions.generation(row)+1);
+            status(row,"HELD","현재 승인된 범위에서 원래 문의를 다시 확인하지 못했습니다. 조치를 보류하고 원본 연결을 확인해 주세요.");save(row);
+        }return row;});
+    }
+
+    private JsonObject observeSalesforce(Actor actor,JsonObject row,JsonObject packet)throws Exception {
+        var head=ResolutionRevisions.head(packet);var prior=row.has("crm_observation")?row.getAsJsonObject("crm_observation"):null;
+        if(prior!=null&&Instant.parse(value(head,"at")).isBefore(Instant.parse(value(prior,"at"))))return project(row,actor);
+        boolean restored=false;
+        if(row.has("source_missing")){
+            String previous=value(row.getAsJsonObject("source_missing"),"prior_status");row.remove("source_missing");
+            if(!row.has("source_pending")){row.remove("source_hold");status(row,Set.of("INVESTIGATING","RECEIVED").contains(previous)?"RECEIVED":previous,"동일 문의 원본을 다시 확인했습니다. 기존 결과와 조치는 보존합니다.");}
+            if(Set.of("INVESTIGATING","RECEIVED").contains(previous)&&!row.has("source_pending"))row.addProperty("source_resume",true);
+            restored=true;
+        }
+        if(row.has("source_pending")&&value(row.getAsJsonObject("source_pending"),"digest").equals(value(head,"digest"))){if(restored)save(row);return project(row,actor);}
+        if(prior!=null){
+            int order=Instant.parse(value(head,"at")).compareTo(Instant.parse(value(prior,"at")));
+            if(order<0 || value(head,"digest").equals(value(prior,"digest"))){if(restored)save(row);return project(row,actor);}
+            if(order==0 && !value(head,"material").equals(value(prior,"material"))){
+                stageSource(row,packet,"SOURCE_CONFLICT");save(row);return project(row,actor);
+            }
+        }
+        ResolutionRevisions.sourceRecord(root,row,packet);
+        if(prior!=null && value(head,"material").equals(value(prior,"material"))){row.add("crm_observation",head);save(row);return project(row,actor);}
+        String reason="BODY_CHANGED";var source=ResolutionRevisions.source(packet);var current=row.getAsJsonObject("crm_source");
+        String linked=sources.salesforceCustomer(source);
+        if(!Objects.equals(linked,value(row,"customer")) && !(value(row,"customer").startsWith("guest:")&&linked==null&&
+            optional(source,"ContactId").equals(optional(current,"ContactId"))&&optional(source,"AccountId").equals(optional(current,"AccountId"))))reason="CUSTOMER_LINK_CHANGED";
+        else if(!optional(source,"Order_Number__c").equals(optional(current,"Order_Number__c")))reason="ORDER_CHANGED";
+        else if(prior!=null && !optional(prior,"owner_id").equals(optional(packet,"OwnerId")))reason="OWNER_CHANGED";
+        row.add("crm_observation",head);stageSource(row,packet,reason);save(row);
+        return project(row,actor);
+    }
+
+    private void stageSource(JsonObject row,JsonObject packet,String reason)throws Exception {
+        ResolutionRevisions.sourceRecord(root,row,packet);
+        String priorStatus=row.has("source_pending")?optional(row.getAsJsonObject("source_pending"),"prior_status"):value(row,"status");
+        var pending=json("reason",reason,"digest",VocInboxRunner.digest(packet),"prior_status",priorStatus);pending.add("record",packet.deepCopy());
+        row.add("source_pending",pending);row.addProperty("source_hold",true);row.addProperty("processing_generation",ResolutionRevisions.generation(row)+1);
+        status(row,"HELD",reason.equals("ORDER_CHANGED")?"Salesforce 문의의 주문 대상이 바뀌었습니다. 현재 주문 원본과 이전 조치를 확인한 뒤 정정해 주세요.":
+            reason.equals("BODY_CHANGED")?"문의 변경을 보존했습니다. 이전 조치와 현재 연결을 확인하고 같은 문의에서 이어갑니다.":"문의 연결·담당 또는 원본 버전을 확인해야 합니다. 변경 전 조치는 재개하지 않습니다.");
+    }
+
+    private void priorResult(JsonObject row)throws Exception {
+        var transfer=CaseTransfer.current(row);VocIntake.require(transfer==null||!value(transfer,"status").equals("PENDING"),"이전 담당 이관의 수락·반려를 먼저 확인해야 합니다");
+        if(row.has("operation")){
+            var op=row.getAsJsonObject("operation");VocIntake.require(op.has("verified_receipt"),"이전 조치 결과가 불명입니다. 같은 조치의 수신 결과부터 확인해 주세요");
+            if(value(op,"kind").equals("CUSTOMER_GUIDANCE"))VocIntake.require(Objects.equals(sources.guidance(value(row,"id"),value(row,"customer")),op.get("verified_receipt")),"이전 고객 안내 수신 기록 확인 필요");
+            else VocIntake.require(!Set.of("WAITING_EXTERNAL","RESULT_UNKNOWN").contains(row.has("source_pending")?value(row.getAsJsonObject("source_pending"),"prior_status"):value(row,"status")) && sources.trace(value(op,"order_id"),value(op,"tracking"),false).record().equals(op.get("verified_receipt")),"이전 외부 업무의 확인 책임을 먼저 처리해 주세요");
+        }
+        if(row.has("engine_binding")){
+            Path flow=ResolutionEngineBridge.checked(root,row);var state=VocWorkflow.load(flow);
+            if(!state.get("action_id").isJsonNull()){
+                Path check=OrderResend.verify(flow.resolve("safety-policy.json"),flow.resolve("actions"),VocWorkflow.backend(flow,state),flow.resolve("runs/target-correction-readback"),value(state,"actor"),value(state,"action_id"));
+                var result=VocInboxRunner.read(check.resolve("result.json"));
+                VocIntake.require(value(result,"outcome").equals("ACCEPTED_VERIFIED"),"이전 요청의 독립 수신 결과를 확인하지 못했습니다. 원래 조치를 반복하지 않습니다");
+                row.add("prior_engine_result",json("workflow_id",value(state,"workflow_id"),"action_id",value(state,"action_id"),"outcome","ACCEPTED_VERIFIED","proof_digest",VocInboxRunner.digest(result)));
+            }else VocIntake.require(!Set.of("RUNNING","RESULT_UNKNOWN","WAITING_EXTERNAL").contains(value(state,"status")),"이전 엔진의 진행·결과불명부터 확인해야 합니다");
+            if(value(state,"status").equals("READY_FOR_CLOSEOUT"))ResolutionEngineBridge.verifyCurrent(root,row);
+        }
+    }
+
+    private boolean activateSource(Actor actor,JsonObject row)throws Exception {
+        if(!row.has("source_pending") || !value(row.getAsJsonObject("source_pending"),"reason").equals("BODY_CHANGED") || ResolutionOperations.stopped(row))return false;
+        var lease=ResolutionRunLease.acquire(root,value(row,"id"));if(lease==null)return false;
+        try{
+            priorResult(row);VocIntake.require(!row.has("model_phase")||WorkLedger.integer(row,"model_phase")<3,"문의별 조사 재개 한도");
+            var pending=row.getAsJsonObject("source_pending");var packet=pending.getAsJsonObject("record");
+            String body=ResolutionRevisions.optional(packet,"Description");VocIntake.require(!body.isBlank()&&body.length()<=16000,"현재 변경 원문의 조사 입력 한도 확인 필요");
+            String request=UUID.nameUUIDFromBytes(("crm-revision:"+value(pending,"digest")+":"+ResolutionOperations.basis(row)).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+            ResolutionRevisions.archive(root,row,request,"SOURCE_CHANGED",actor.key(),"독립 수신한 최신 문의 변경",optional(row,"order_id"));
+            ResolutionRevisions.reset(row);if(!body.equals(value(row,"body")))row.addProperty("investigation_at",ResolutionRevisions.modified(packet).toString());row.addProperty("body",body);row.add("crm_source",ResolutionRevisions.source(packet));row.add("crm_subject",packet.get("Subject").deepCopy());row.add("origin_context",ResolutionRevisions.origin(packet,!value(row,"customer").startsWith("guest:")));
+            row.remove("source_pending");row.remove("source_hold");status(row,"RECEIVED","보존한 최신 문의 변경으로 조사를 이어갑니다.");save(row);
+        }catch(IllegalArgumentException held){row.addProperty("headline",held.getMessage());save(row);return false;}finally{lease.close();}
+        return true;
+    }
+
+    JsonObject correctOrder(Actor actor,JsonObject payload)throws Exception {
+        VocIntake.fields(payload,"case_identity","id","basis","order_id","reason");
+        return change(actor,()->{
+            var row=read(value(payload,"case_identity"));requireVisible(row,actor);
+            VocIntake.require(lifecycleOwner(row,actor),"현재 문의 담당자만 주문 대상을 정정할 수 있습니다");
+            String request=value(payload,"id"),reason=value(payload,"reason").strip(),target=value(payload,"order_id");
+            VocIntake.require(UUID.fromString(request).toString().equals(request)&&!reason.isBlank()&&reason.length()<=600,"정정 요청 번호와 사유 필요");
+            if(row.has("correction_history"))for(var raw:row.getAsJsonArray("correction_history")){
+                var prior=raw.getAsJsonObject();if(value(prior,"id").equals(request)){
+                    VocIntake.require(prior.get("request").equals(payload)&&value(prior,"actor").equals(actor.key()),"같은 정정 요청의 내용·담당자 불일치");return project(row,actor);
+                }
+            }
+            VocIntake.require(!row.has("source_missing")&&!ResolutionOperations.stopped(row)&&value(payload,"basis").equals(ResolutionOperations.basis(row)),"현재 진행과 중지 상태를 먼저 확인해 주세요");
+            var order=sources.ownOrder(value(row,"customer"),target);VocIntake.require(order!=null&&target.equals(value(order,"id")),"다른 고객의 주문·미확인 주문 또는 원본과 다른 주문번호로 정정할 수 없습니다");
+            if(row.has("crm_source")){
+                var source=row.has("source_pending")?ResolutionRevisions.source(row.getAsJsonObject("source_pending").getAsJsonObject("record")):row.getAsJsonObject("crm_source");
+                VocIntake.require(value(row,"customer").equals(sources.salesforceCustomer(source)),"현재 Salesforce 연락처·계정의 본인 연결을 확인해야 합니다");
+                if(row.has("source_pending"))VocIntake.require(Set.of("ORDER_CHANGED","BODY_CHANGED").contains(value(row.getAsJsonObject("source_pending"),"reason")),"담당 또는 충돌 원본의 현재 연결을 먼저 확인해 주세요");
+            }
+            VocIntake.require(!row.has("model_phase")||WorkLedger.integer(row,"model_phase")<3,"문의별 조사 재개 한도");
+            var lease=ResolutionRunLease.acquire(root,value(row,"id"));VocIntake.require(lease!=null,"이전 조사가 실행 중입니다. 종료와 기존 결과를 먼저 확인해 주세요");
+            try{
+                priorResult(row);ResolutionRevisions.archive(root,row,request,"ORDER_CORRECTED",actor.key(),reason,target);
+                JsonObject packet=row.has("source_pending")?row.getAsJsonObject("source_pending").getAsJsonObject("record").deepCopy():null;
+                ResolutionRevisions.reset(row);row.addProperty("processing_generation",ResolutionRevisions.generation(row)+1);
+                if(packet!=null){String body=ResolutionRevisions.optional(packet,"Description");VocIntake.require(!body.isBlank()&&body.length()<=16000,"변경 원문 확인 필요");if(!body.equals(value(row,"body")))row.addProperty("investigation_at",ResolutionRevisions.modified(packet).toString());row.addProperty("body",body);row.add("crm_source",ResolutionRevisions.source(packet));row.add("crm_subject",packet.get("Subject").deepCopy());row.add("origin_context",ResolutionRevisions.origin(packet,!value(row,"customer").startsWith("guest:")));}
+                row.remove("source_pending");row.remove("source_hold");
+                var correction=json("order_id",target,"basis",VocInboxRunner.digest(order),"actor",actor.key(),"reason",reason,"at",Instant.now().toString());row.add("order_correction",correction);row.addProperty("order_id",target);
+                if(!row.has("crm_source"))row.add("origin_context",json("entry","ORDER_CORRECTION","order_id",target,"product",optional(order,"item"),"option",optional(order,"size")));
+                if(!row.has("correction_history"))row.add("correction_history",new JsonArray());var receipt=json("id",request,"actor",actor.key());receipt.add("request",payload.deepCopy());row.getAsJsonArray("correction_history").add(receipt);
+                status(row,"RECEIVED","현재 본인 주문 원본을 확인해 대상을 정정했습니다. 같은 문의의 조사를 재개합니다.");
+                row.addProperty("headline","현재 본인 주문 원본을 확인해 대상을 정정했습니다. 같은 문의의 조사를 재개합니다.");save(row);
+            }finally{lease.close();}
+            enqueue(row,actor);return project(row,actor);
+        });
+    }
+
     private void enqueue(JsonObject row, Actor actor) throws Exception {
         if (row.has("auto_intake") && worker.getQueue().remainingCapacity() == 0 && !worker.isShutdown()) {
             if (!value(row,"status").equals("RECEIVED"))
@@ -344,6 +493,12 @@ final class ResolutionWorkflow implements AutoCloseable {
             save(row);
             return;
         }
+        ResolutionOperations.editable(row);
+        String caseId=value(row,"id");
+        var lease=ResolutionRunLease.acquire(root,caseId);
+        VocIntake.require(lease!=null,"이 문의는 다른 실행자가 처리 중입니다. 현재 진행을 확인해 주세요");
+        boolean scheduled=false;
+        try {
         int phase = row.has("model_phase") ? WorkLedger.integer(row, "model_phase") + 1 : 1;
         VocIntake.require(phase <= 3, "문의별 조사 재개 한도");
         row.addProperty("model_phase", phase);
@@ -352,14 +507,24 @@ final class ResolutionWorkflow implements AutoCloseable {
         row.remove("blocked_decision");
         if (row.has("customer_scope")) row.add("completion_check",ResolutionCompletion.compare(row,Map.of()));
         if (!row.has("model_history")) row.add("model_history", new JsonArray());
-        status(row, "INVESTIGATING", "AI가 원문과 현재 조회 근거를 확인 중입니다.");
+        status(row, "INVESTIGATING", "원문과 현재 조회 근거를 확인 중입니다.");
         save(row);
         String id = value(row, "id");
         try {
-            worker.execute(() -> investigate(id, actor, phase));
+            runs.put(id,lease);
+            worker.execute(()->{
+                if(!lease.begin())return;
+                try{investigate(id,actor,phase);}finally{
+                    runs.remove(id,lease);try{lease.close();}catch(java.io.IOException failure){System.err.println("문의 실행 잠금 해제 확인 필요");}
+                }
+            });
+            scheduled=true;
         } catch (RejectedExecutionException full) {
             status(row, "HELD", "가상 조사 대기열을 사용할 수 없습니다. 담당자가 실행 상태를 확인해 주세요.");
             save(row);
+        }
+        } finally {
+            if(!scheduled){runs.remove(caseId,lease);lease.close();}
         }
     }
 
@@ -375,7 +540,10 @@ final class ResolutionWorkflow implements AutoCloseable {
                     String name = path.getFileName().toString();
                     if (!name.matches("[0-9a-f-]{36}\\.json")) continue;
                     var row = read(name.substring(0,36));
-                    if (row.has("auto_intake") && value(row,"status").equals("RECEIVED")) enqueue(row,actor);
+                    boolean activated=activateSource(actor,row);
+                    if ((row.has("auto_intake")||activated||row.has("source_resume")) && value(row,"status").equals("RECEIVED") && !ResolutionOperations.stopped(row) && !row.has("source_hold"))
+                        if(row.has("model_phase")&&WorkLedger.integer(row,"model_phase")>=3){status(row,"HELD","문의별 조사 재개 한도에 도달했습니다. 현재 원문·조치·호출 기록을 보존하고 담당자 확인을 기다립니다.");save(row);}
+                        else try{row.remove("source_resume");enqueue(row,actor);}catch(IllegalArgumentException activeOrCapped){/* A live worker or the call budget owns the next step. */}
                 }
             }
             return new JsonObject();
@@ -573,6 +741,50 @@ final class ResolutionWorkflow implements AutoCloseable {
         });
     }
 
+    private boolean runEngine(JsonObject row,Actor actor) throws Exception {
+        var route=ResolutionEngineBridge.route(root,row,sources);if(route==null)return false;
+        change(actor,()->{
+            activeCase(row);assignTeam(row,ResolutionAgent.Team.ORDER.label);row.addProperty("order_id",value(route,"order_id"));
+            var binding=json("directory",ResolutionEngineBridge.directory(root,row).toString(),"routes_digest",value(route,"routes_digest"),
+                "configuration_digest",value(route,"configuration_digest"),"policy_digest",value(route,"policy_digest"),"decision_provider","CODE_RULES");
+            row.add("engine_binding",binding);row.addProperty("model_mode","CODE_RULES");save(row);return row;
+        });
+        ResolutionEngineBridge.run(root,row,route,Path.of(System.getProperty("voc.tool.home","tools/voc-intake")),()->{
+            activeCase(row);current(actor);actor(value(row,"customer"));
+            var latest=ResolutionEngineBridge.route(root,row,sources);
+            VocIntake.require(latest!=null,"기존 엔진의 현재 주문 연결을 확인해야 합니다");
+            for(String key:List.of("routes_digest","configuration_digest","policy_digest"))
+                VocIntake.require(latest.get(key).equals(route.get(key)),"실행 중 주문 연결·권한·정책이 변경되었습니다");
+        });
+        change(actor,()->{activeCase(row);ResolutionEngineBridge.sync(root,row);event(row,"ENGINE_RESULT_CONNECTED","같은 문의의 기존 주문·결제 처리 결과를 연결했습니다.");save(row);return row;});
+        return true;
+    }
+
+    Path engineDirectory(Actor actor,String id) throws Exception {
+        current(actor);var row=read(id);requireVisible(row,actor);
+        VocIntake.require(!actor.isCustomer() && actor.store()==null && row.has("engine_binding"),"담당 직원의 기존 처리 상세 연결 필요");
+        return ResolutionEngineBridge.checked(root,row);
+    }
+
+    void checkEngineAccess(Actor actor,String id) throws Exception {
+        engineDirectory(actor,id);ResolutionOperations.editable(read(id));
+    }
+    void checkEngineAccess(Actor actor,String id,Path expected)throws Exception {
+        checkEngineAccess(actor,id);VocIntake.require(engineDirectory(actor,id).equals(expected),"정정 전 처리 화면에서는 새 업무를 진행할 수 없습니다");
+    }
+    ResolutionRunLease engineMutationLease(Actor actor,String id,Path expected)throws Exception {
+        checkEngineAccess(actor,id,expected);var lease=ResolutionRunLease.acquire(root,id);
+        VocIntake.require(lease!=null,"현재 문의의 다른 조사가 진행 중입니다");return lease;
+    }
+
+    JsonObject syncEngine(Actor actor,String id) throws Exception {
+        return change(actor,()->{
+            var row=read(id);requireVisible(row,actor);
+            VocIntake.require(!actor.isCustomer() && row.has("engine_binding"),"같은 문의의 처리 결과 연결 필요");
+            ResolutionOperations.editable(row);ResolutionEngineBridge.sync(root,row);save(row);return project(row,actor);
+        });
+    }
+
     private void investigate(String id, Actor initiator, int phase) {
         JsonObject row = null;
         int turn = 0;
@@ -581,11 +793,12 @@ final class ResolutionWorkflow implements AutoCloseable {
             VocIntake.require(value(row, "status").equals("INVESTIGATING") && WorkLedger.integer(row, "model_phase") == phase,
                 "현재 조사의 연결을 확인하지 못했습니다");
             var investigation = new ResolutionInvestigation(sources, row);
-            active();
+            activeCase(row);
             current(initiator);
+            if(runEngine(row,initiator))return;
             if (routePortalOrderIssue(row,investigation,initiator)) return;
             for (turn = 1; turn <= ResolutionAgent.MAX_TURNS; turn++) {
-                active();
+                activeCase(row);
                 current(initiator);
                 actor(value(row, "customer"));
                 JsonObject input = ResolutionAgent.input(row, investigation.context(), turn);
@@ -593,6 +806,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                 sent.add("observation_ids", VocIntake.JSON.toJsonTree(investigation.context().asList().stream()
                     .map(observation -> observation.getAsJsonObject().get("id").getAsString()).toList()));
                 modelEvent(row, turn, "MODEL_REQUEST", sent);
+                ResolutionBudget.reserve(root,row);
                 var raw = adapter.model().decide(input);
                 JsonElement proposedScope = raw.remove("scope");
                 if (!row.has("customer_scope")) {
@@ -601,7 +815,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                     modelEvent(row,turn,"CUSTOMER_SCOPE",json("state","RECORDED"));
                 }
                 var decision = ResolutionAgent.validate(raw);
-                active();
+                activeCase(row);
                 current(initiator);
                 if (decision.step().lookup() && investigation.tried(decision)) {
                     var blocked = json("step",decision.step().name(),"reason","같은 조회의 관측이 이미 있습니다. 다른 조회, 질문 또는 인계를 판단하세요.");
@@ -696,7 +910,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                 final var currentRow = row;
                 final int finalTurn = turn;
                 change(initiator, () -> {
-                    actor(value(currentRow, "customer"));
+                    activeCase(currentRow);actor(value(currentRow, "customer"));
                     applyDecision(currentRow, investigation, decision, cited);
                     modelEvent(currentRow, finalTurn, "APPLIED", json("status", value(currentRow, "status")));
                     return currentRow;
@@ -705,8 +919,10 @@ final class ResolutionWorkflow implements AutoCloseable {
             }
             throw new IllegalArgumentException("도구 결정 한도에 도달했습니다");
         } catch (Exception failure) {
-            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (failure instanceof InterruptedException) {Thread.currentThread().interrupt();if(row!=null)row.addProperty("interrupted_investigation",true);}
             if (row == null) return;
+            try {if(ResolutionRevisions.generation(row)<ResolutionRevisions.generation(read(id)))return;}
+            catch(Exception unavailable){/* Preserve the original failure path if current state cannot be read. */}
             try {
                 String state = value(row, "status");
                 if (state.equals("INVESTIGATING"))
@@ -882,7 +1098,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         VocIntake.require(!actor.isCustomer()&&actor.team().equals(ResolutionAgent.Team.PRODUCT.label),"상품팀 원본 확인 권한이 필요합니다");
         return change(actor,()->{
             JsonObject row=read(value(payload,"case_identity"));
-            requireVisible(row,actor);
+            requireVisible(row,actor);ResolutionOperations.editable(row);
             var task=VocIntake.object(row.get("staff_task"));
             VocIntake.require(value(task,"id").equals(value(payload,"task_id")),"현재 상품팀 업무가 필요합니다");
             var attribute=ResolutionProduct.Attribute.valueOf(value(payload,"attribute"));
@@ -917,7 +1133,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             "담당 팀의 원본 확인 보고가 필요합니다");
         return change(actor, () -> {
             var row = read(value(payload, "case_identity"));
-            requireVisible(row, actor);
+            requireVisible(row, actor);ResolutionOperations.editable(row);
             var task = VocIntake.object(row.get("staff_task"));
             VocIntake.require(!StaffNotifications.paymentReview(row) || assignedReviewer(row, actor),
                 "이 문의에 배정된 개인 판단 권한이 필요합니다");
@@ -947,7 +1163,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             "결제팀 지정 담당자의 확인 결정이 필요합니다");
         return change(actor, () -> {
             var row = read(value(payload,"case_identity"));
-            requireVisible(row,actor);
+            requireVisible(row,actor);ResolutionOperations.editable(row);
             var task = VocIntake.object(row.get("staff_task"));
             String fingerprint = value(payload,"evidence_fingerprint");
             VocIntake.require(value(task,"kind").equals("PAYMENT_APPROVAL") && value(task,"id").equals(value(payload,"task_id")) &&
@@ -1090,7 +1306,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         VocIntake.fields(payload, "case_identity");
         return change(actor, () -> {
             var row = read(value(payload, "case_identity"));
-            requireVisible(row, actor);
+            requireVisible(row, actor);ResolutionOperations.editable(row);
             if (canPublicReply(row, actor) && value(row, "status").equals("WAITING_CUSTOMER") &&
                 new JsonPrimitive(true).equals(row.get("staff_order_reference_requested"))) return project(row, actor);
             VocIntake.require(canRequestOrderReference(row, actor), "현재 담당 팀의 주문번호 확인 요청 권한이 필요합니다");
@@ -1111,7 +1327,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         VocIntake.require(actor.isCustomer() && !answer.isBlank() && answer.length() <= 100, "질문에 대한 가상 고객 답변이 필요합니다");
         return change(actor, () -> {
             var row = read(value(payload, "case_identity"));
-            requireVisible(row, actor);
+            requireVisible(row, actor);ResolutionOperations.editable(row);
             if (row.has("answer")) {
                 VocIntake.require(answer.equals(value(row.getAsJsonObject("answer"), "value")), "이 문의는 이미 다른 답변을 받았습니다");
                 if (value(row, "status").equals("RECEIVED")) enqueue(row, actor);
@@ -1143,7 +1359,8 @@ final class ResolutionWorkflow implements AutoCloseable {
         VocIntake.fields(payload, "case_identity", "task_id", "basis", "pickup_at", "draft_version");
         return change(actor, () -> {
             var row = read(value(payload, "case_identity"));
-            requireVisible(row, actor);
+            requireVisible(row, actor);ResolutionOperations.editable(row);
+            VocIntake.require(!row.has("reopened_at"),"재개한 문의의 안내는 같은 문의의 공개 답변으로 등록해 주세요");
             VocIntake.require(!row.has("crm_subject"), "Salesforce 문의의 고객 안내는 기존 문의 창구에서 진행합니다");
             String task = value(payload, "task_id");
             boolean store = actor.store() != null;
@@ -1179,7 +1396,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                     && value(matches.getFirst(), "payment").equals("APPROVED"), "현재 주문 또는 결제 승인을 확인하지 못했습니다");
                 VocIntake.require(!finalTime.isBefore(Instant.parse(value(current, "earliest_at"))) &&
                     !finalTime.isBefore(Instant.now()) && finalTime.atZone(ResolutionSources.SEOUL).toLocalDate()
-                        .equals(Instant.parse(value(row, "received_at")).atZone(ResolutionSources.SEOUL).toLocalDate()),
+                        .equals(ResolutionRevisions.asOf(row).atZone(ResolutionSources.SEOUL).toLocalDate()),
                     "문의 당일의 전산 가능 시각 이후로 최종 픽업 시각을 입력해 주세요");
                 ResolutionCompletion.confirmStore(row.getAsJsonArray("completion_check"));
                 VocIntake.require(ResolutionCompletion.complete(row),"아직 확인하지 못한 문의 항목이 있습니다");
@@ -1257,7 +1474,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         return change(actor, () -> {
             var row = read(value(payload, "case_identity"));
             requireVisible(row, actor);
-            VocIntake.require(!actor.isCustomer() && value(row, "status").equals("RESULT_UNKNOWN") && row.has("operation"),
+            VocIntake.require(!actor.isCustomer() && (value(row,"status").equals("RESULT_UNKNOWN")||row.has("source_pending")&&optional(row.getAsJsonObject("source_pending"),"prior_status").equals("RESULT_UNKNOWN")) && row.has("operation"),
                 "재확인이 필요한 기존 조치가 없습니다");
             var op = row.getAsJsonObject("operation");
             if (value(op, "kind").equals("CUSTOMER_GUIDANCE")) {
@@ -1266,6 +1483,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                 VocIntake.require(actor.team().equals(value(row, "owner")), "현재 담당 팀만 조치를 재확인할 수 있습니다");
             }
             completeOperation(row, false);
+            if(row.has("source_pending")){row.getAsJsonObject("source_pending").addProperty("prior_status",value(row,"status"));status(row,"HELD","이전 조치의 수신 결과를 확인했습니다. 보존한 문의 변경과 주문 대상을 확인해 주세요.");}
             save(row);
             return project(row, actor);
         });
@@ -1284,6 +1502,10 @@ final class ResolutionWorkflow implements AutoCloseable {
 
     private boolean visible(JsonObject row, Actor actor) throws Exception {
         if (actor.key().equals("crm-intake")) return row.has("crm_subject");
+        if(!actor.isCustomer() && actor.store()==null && row.has("engine_binding") && ResolutionEngineBridge.reviewer(root,row,actor.key()))return true;
+        if(actor.isCustomer()&&row.has("source_missing"))return false;
+        if(actor.isCustomer()&&row.has("source_pending")&&row.has("crm_source") &&
+            !actor.customer().equals(sources.salesforceCustomer(ResolutionRevisions.source(row.getAsJsonObject("source_pending").getAsJsonObject("record")))))return false;
         if (actor.isCustomer()) return actor.customer().equals(value(row, "customer")) &&
             (!row.has("crm_subject") || ResolutionInvestigation.salesforceOwner(sources,row));
         if (row.has("staff_task") && isStoreConsultant(row.getAsJsonObject("staff_task"), actor)) {
@@ -1300,6 +1522,96 @@ final class ResolutionWorkflow implements AutoCloseable {
 
     private void requireVisible(JsonObject row, Actor actor) throws Exception {
         VocIntake.require(visible(row, actor), "현재 계정의 문의 범위 밖입니다");
+    }
+
+    JsonObject related(Actor actor,JsonObject payload) throws Exception {
+        current(actor);VocIntake.fields(payload,"order_id");
+        String order=value(payload,"order_id");var minimum=new JsonArray();
+        for(var raw:list(actor).getAsJsonArray("cases")) {
+            var row=raw.getAsJsonObject();String linked=optional(row,"order_id");
+            if(linked.isEmpty())linked=optional(row.getAsJsonObject("origin_context"),"order_id");
+            if(linked.isEmpty())continue;
+            var entry=json("case_identity",value(row,"case_identity"),"inquiry_id",value(row,"case_identity"),
+                "order_id",linked,"subject",value(row,"subject"),"status",value(row,"case_state").equals("OPEN")?value(row,"status"):value(row,"case_state"),
+                "reported_at",value(row,"received_at"));
+            entry.addProperty("detail_available",true);minimum.add(entry);
+        }
+        VocIntake.require(minimum.asList().stream().anyMatch(r->order.equals(value(r.getAsJsonObject(),"order_id"))),"권한 있는 같은 주문 문의가 필요합니다");
+        return RelatedInquiryLookup.select(minimum,order);
+    }
+
+    private boolean lifecycleOwner(JsonObject row,Actor actor) throws Exception {
+        if(actor.isCustomer() || actor.store()!=null || !visible(row,actor) || !actor.team().equals(value(row,"owner")))return false;
+        if(!actor.isPersonalReviewer())return true;
+        var member=collaborationMember(row,actor);
+        return member!=null && collaborationOwner(row,member) && eligibleStaff(row,member);
+    }
+
+    JsonObject lifecycle(Actor actor,JsonObject payload) throws Exception {
+        return change(actor,()->{
+            var row=read(value(payload,"case_identity"));requireVisible(row,actor);
+            VocIntake.require(lifecycleOwner(row,actor),"현재 문의 담당자만 마감·재개·결과 기록을 처리할 수 있습니다");
+            if(!ResolutionOperations.duplicate(row,actor.key(),payload) && value(payload,"action").equals("CLOSE_RESOLVED")) {
+                if(row.has("engine_binding"))ResolutionEngineBridge.verifyCurrent(root,row);
+                else if(row.has("kind"))requireCurrentSources(row);
+                else if(row.has("facts_basis")) {
+                    var latest=new ResolutionInvestigation(sources,row).observe(new ResolutionAgent.Decision(ResolutionAgent.Step.READ_PAYMENT_RECONCILIATION,"NONE",List.of()));
+                    VocIntake.require(latest.verified() && latest.proof().equals(value(row,"facts_basis")),"현재 결제 원본을 다시 확인해 주세요");
+                }
+                if(row.has("product_answers")) for(var raw:row.getAsJsonArray("product_answers")) {
+                    var answer=raw.getAsJsonObject();
+                    var attribute=Arrays.stream(ResolutionProduct.Attribute.values()).filter(a->a.label.equals(value(answer,"attribute"))).findFirst().orElseThrow();
+                    var current=products.confirmed(row,attribute);
+                    VocIntake.require(current!=null && ResolutionProduct.answer(row,attribute,current).equals(answer),"상품 원본이 변경되었습니다. 다시 확인해 주세요");
+                }
+            }
+            ResolutionOperations.apply(root,row,actor.key(),payload);save(row);return project(row,actor);
+        });
+    }
+
+    JsonObject recover(Actor actor,JsonObject payload) throws Exception {
+        VocIntake.fields(payload,"case_identity","id","basis");
+        String requestId=value(payload,"id");VocIntake.require(UUID.fromString(requestId).toString().equals(requestId),"복구 요청 번호 필요");
+        return change(actor,()->{
+            var row=read(value(payload,"case_identity"));requireVisible(row,actor);
+            VocIntake.require(lifecycleOwner(row,actor),"현재 문의 담당자만 중단된 조사를 재개할 수 있습니다");
+            if(row.has("recovery_history"))for(var raw:row.getAsJsonArray("recovery_history")) {
+                var prior=raw.getAsJsonObject();if(!value(prior,"id").equals(requestId))continue;
+                VocIntake.require(value(prior,"actor").equals(actor.key()) && prior.get("request").equals(payload),"기존 복구 요청의 내용이 다릅니다");
+                return project(row,actor);
+            }
+            ResolutionOperations.editable(row);
+            VocIntake.require(value(payload,"basis").equals(ResolutionOperations.basis(row)),"복구 대상의 진행이 변경되었습니다");
+            if(new JsonPrimitive(true).equals(row.get("reopen_pending")) && row.has("operation")) {
+                var operation=row.getAsJsonObject("operation");
+                if(value(operation,"kind").equals("CUSTOMER_GUIDANCE") && operation.has("verified_receipt")) {
+                    var receipt=sources.guidance(value(row,"id"),value(row,"customer"));
+                    VocIntake.require(receipt!=null && receipt.equals(operation.get("verified_receipt")),"기존 안내의 수신 기록을 먼저 확인해야 합니다");
+                    if(!row.has("prior_operations"))row.add("prior_operations",new JsonArray());
+                    row.getAsJsonArray("prior_operations").add(operation.deepCopy());row.remove("operation");
+                }
+            }
+            VocIntake.require(!row.has("operation") && (Set.of("INVESTIGATING","RECEIVED","HELD").contains(value(row,"status")) || new JsonPrimitive(true).equals(row.get("reopen_pending"))),
+                "기존 외부 조치가 있으면 같은 수신 기록부터 확인해야 합니다");
+            var event=json("id",requestId,"actor",actor.key(),"at",Instant.now().toString());event.add("request",payload.deepCopy());
+            if(!row.has("recovery_history"))row.add("recovery_history",new JsonArray());row.getAsJsonArray("recovery_history").add(event);
+            enqueue(row,actor);return project(row,actor);
+        });
+    }
+
+    int recoverPending(Actor actor) throws Exception {
+        int scheduled=0;
+        for(var raw:list(actor).getAsJsonArray("cases")) {
+            var row=read(value(raw.getAsJsonObject(),"case_identity"));
+            if(row.has("source_hold"))continue;
+            if(!lifecycleOwner(row,actor) || ResolutionOperations.closed(row) || ResolutionOperations.stopped(row) || row.has("operation") ||
+                !(Set.of("RECEIVED","INVESTIGATING").contains(value(row,"status")) || value(row,"status").equals("HELD") && new JsonPrimitive(true).equals(row.get("interrupted_investigation"))))continue;
+            try {
+                if(adapter.mode().equals(ResolutionAgent.CODE) && ResolutionEngineBridge.route(root,row,sources)==null)continue;
+                recover(actor,json("case_identity",value(row,"id"),"id",UUID.randomUUID().toString(),"basis",ResolutionOperations.basis(row)));scheduled++;
+            }catch(IllegalArgumentException held) { /* A live lease, revoked policy or exhausted budget is not bypassed. */ }
+        }
+        return scheduled;
     }
 
     private static String basis(JsonObject row) {
@@ -1335,7 +1647,7 @@ final class ResolutionWorkflow implements AutoCloseable {
     }
 
     private static boolean collaborationEditable(JsonObject row) {
-        return !value(row, "status").equals("INVESTIGATING");
+        return !value(row, "status").equals("INVESTIGATING") && !ResolutionOperations.closed(row) && !ResolutionOperations.stopped(row);
     }
 
     private static boolean eligibleStaff(JsonObject row, CaseStaffAccess.Member member) {
@@ -1500,6 +1812,7 @@ final class ResolutionWorkflow implements AutoCloseable {
     }
 
     private boolean canEditDraft(JsonObject row, Actor actor) throws Exception {
+        if(row.has("source_hold")||ResolutionOperations.closed(row)||ResolutionOperations.stopped(row)||new JsonPrimitive(true).equals(row.get("reopen_pending")))return false;
         if (actor.isCustomer() || actor.store() != null) return false;
         if (!actor.isPersonalReviewer()) return true;
         var member = collaborationMember(row, actor);
@@ -1509,7 +1822,7 @@ final class ResolutionWorkflow implements AutoCloseable {
     JsonObject saveDraft(Actor actor, JsonObject payload) throws Exception {
         return change(actor, () -> {
             var row = read(value(payload, "workflow_id"));
-            requireVisible(row, actor);
+            requireVisible(row, actor);ResolutionOperations.editable(row);
             VocIntake.require(canEditDraft(row, actor) && value(row, "status").equals("READY") && ResolutionCompletion.complete(row),
                 "현재 고객 안내 담당자만 초안을 저장할 수 있습니다");
             Path directory = draftPath(row);
@@ -1542,6 +1855,38 @@ final class ResolutionWorkflow implements AutoCloseable {
         var result = json("case_identity", id, "subject", title(body),
             "description", body, "status", status, "owner", value(row, "owner"),
             "headline", value(row, "headline"));
+        result.addProperty("case_state",ResolutionOperations.state(row));result.addProperty("revision_pending",row.has("source_hold"));
+        result.addProperty("source_unavailable",row.has("source_missing"));
+        if(row.has("initial_request"))result.addProperty("original_description",value(row.getAsJsonObject("initial_request"),"body"));
+        if(!actor.isCustomer()){
+            if(row.has("source_pending")){
+                var pending=row.getAsJsonObject("source_pending");var record=pending.getAsJsonObject("record");
+                result.add("source_change",json("reason",value(pending,"reason"),"at",ResolutionRevisions.modified(record).toString(),"order_id",optional(record,"Order_Number__c"),"description",Set.of("BODY_CHANGED","ORDER_CHANGED").contains(value(pending,"reason"))?ResolutionRevisions.optional(record,"Description"):"연결을 확인하기 전에는 변경 원문을 표시하지 않습니다."));
+            }
+            if(row.has("crm_observation")){var head=row.getAsJsonObject("crm_observation");result.add("source_version",json("at",value(head,"at"),"digest",value(head,"digest"),"status",optional(head,"source_status")));}
+            if(row.has("request_revisions"))result.add("request_revisions",row.get("request_revisions").deepCopy());
+            if(row.has("correction_history")){var receipts=new JsonArray();for(var raw:row.getAsJsonArray("correction_history"))receipts.add(json("id",value(raw.getAsJsonObject(),"id")));result.add("correction_receipts",receipts);}
+            boolean correct=lifecycleOwner(row,actor)&&!row.has("source_missing")&&!ResolutionOperations.stopped(row)&&!status.equals("INVESTIGATING")&&!value(row,"customer").startsWith("guest:")&&
+                (!row.has("source_pending")||Set.of("BODY_CHANGED","ORDER_CHANGED").contains(value(row.getAsJsonObject("source_pending"),"reason")));
+            result.addProperty("can_correct_order",correct);var targets=new JsonArray();
+            if(correct)for(var own:sources.ownedOrders(value(row,"customer"))){var target=new JsonObject();for(String key:List.of("id","item","size","store","amount","currency"))if(own.has(key))target.add(key,own.get(key).deepCopy());targets.add(target);}
+            result.add("order_targets",targets);
+        }
+        if(ResolutionOperations.closed(row)&&!row.has("source_hold"))result.addProperty("headline",switch(ResolutionOperations.state(row)){
+            case "CLOSED_RESOLVED" -> "문제·안내·결과 기록을 확인하고 이 문의를 해결 마감했습니다.";
+            case "CLOSED_WITHDRAWN" -> "문의 철회를 기록했습니다. 남은 확인 책임과 기존 기록은 보존합니다.";
+            default -> "미해결 사유와 남은 확인 담당을 남기고 마감했습니다.";
+        });
+        if(row.has("engine_binding") && !actor.isCustomer()) {
+            try{result.add("engine",ResolutionEngineBridge.projection(root,row,row.has("source_hold")||ResolutionOperations.closed(row)||ResolutionOperations.stopped(row)?null:actor.key()));}
+            catch(Exception unavailable){result.add("engine",json("status","UNAVAILABLE","headline","기존 처리 기록을 확인하지 못했습니다. 업무를 반복 실행하지 마세요."));}
+        }
+        result.add("received_at",row.get("received_at"));
+        result.add("completion",ResolutionOperations.assessment(root,row));
+        result.addProperty("can_lifecycle",lifecycleOwner(row,actor));
+        result.addProperty("can_recover",!row.has("source_hold") && lifecycleOwner(row,actor) && !ResolutionOperations.closed(row) && !ResolutionOperations.stopped(row) &&
+            !row.has("operation") && (Set.of("INVESTIGATING","RECEIVED","HELD").contains(status) || new JsonPrimitive(true).equals(row.get("reopen_pending"))) && (!row.has("model_phase") || WorkLedger.integer(row,"model_phase")<3));
+        if(row.has("lifecycle") && !actor.isCustomer())result.add("lifecycle_history",row.get("lifecycle").deepCopy());
         result.addProperty("resolution", true);
         var replies=new JsonArray();
         if(row.has("public_replies")) for(var raw:row.getAsJsonArray("public_replies")) {
@@ -1573,10 +1918,15 @@ final class ResolutionWorkflow implements AutoCloseable {
             result.addProperty("headline", "조사 종료를 확인하지 못했습니다. 저장된 결정 이력을 확인해 주세요.");
         }
         if (actor.isCustomer()) {
+            result.remove("completion");result.remove("can_lifecycle");
             result.remove("headline");
             result.remove("owner");
             result.remove("customer_question");
-            result.addProperty("customer_progress",customerProgress(value(result,"status")));
+            result.addProperty("customer_progress",row.has("source_hold")?"새로 수신한 변경 또는 현재 원본 연결을 확인하고 있습니다. 이전 처리 결과와 구분해 안내하겠습니다.":ResolutionOperations.closed(row)?switch(ResolutionOperations.state(row)){
+                case "CLOSED_RESOLVED" -> "확인한 결과와 안내 기록을 대조하고 이 문의를 해결 마감했습니다.";
+                case "CLOSED_WITHDRAWN" -> "문의 철회를 기록했습니다. 기존 답변과 기록은 보존합니다.";
+                default -> "해결되지 않은 사유와 남은 확인 책임을 남기고 이 문의를 마감했습니다.";
+            }:customerProgress(value(result,"status")));
             var intakeOrigin=ResolutionProduct.origin(row);
             if (intakeOrigin.has("order_id")) result.addProperty("intake_context_ref","order:"+value(intakeOrigin,"order_id"));
             else if (intakeOrigin.has("product_id") && intakeOrigin.has("option_id"))
@@ -1635,6 +1985,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             }
         }
         if (row.has("order_id")) result.add("order_id", row.get("order_id"));
+        else if(ResolutionProduct.origin(row).has("order_id"))result.add("order_id",ResolutionProduct.origin(row).get("order_id"));
         if (row.has("policy_version")) result.add("policy_version", row.get("policy_version"));
         if (row.has("task")) {
             var task = row.getAsJsonObject("task");
@@ -1659,9 +2010,13 @@ final class ResolutionWorkflow implements AutoCloseable {
         result.addProperty("can_finish", !row.has("crm_subject") && !actor.isPersonalReviewer() && (actor.store() != null ?
             status.equals("WAITING_STORE") && ResolutionCompletion.onlyStorePending(row) :
             status.equals("READY") && ResolutionCompletion.complete(row) && actor.team().equals(value(row, "owner"))));
-        result.addProperty("can_recheck", !actor.isPersonalReviewer() && status.equals("RESULT_UNKNOWN") && row.has("operation") &&
+        result.addProperty("can_recheck", !actor.isPersonalReviewer() && (status.equals("RESULT_UNKNOWN")||row.has("source_pending")&&optional(row.getAsJsonObject("source_pending"),"prior_status").equals("RESULT_UNKNOWN")) && row.has("operation") &&
             (actor.key().equals(row.getAsJsonObject("operation").has("actor") ? value(row.getAsJsonObject("operation"), "actor") : "") ||
                 value(row.getAsJsonObject("operation"), "kind").equals("CARRIER_TRACE") && actor.team().equals(value(row, "owner"))));
+        if(row.has("source_hold")||ResolutionOperations.closed(row)||ResolutionOperations.stopped(row))
+            for(String permission:List.of("can_finish","can_team_report","can_payment_decide","can_request_order_reference"))result.addProperty(permission,false);
+        if(row.has("reopened_at"))result.addProperty("can_finish",false);
+        if(row.has("engine_binding")){result.addProperty("can_finish",false);result.addProperty("can_team_report",false);}
         return result;
     }
 
@@ -1670,6 +2025,7 @@ final class ResolutionWorkflow implements AutoCloseable {
     }
 
     private boolean canPublicReply(JsonObject row, Actor actor) throws Exception {
+        if(row.has("source_hold")||ResolutionOperations.closed(row) || ResolutionOperations.stopped(row))return false;
         if (actor.isCustomer() || actor.store()!=null || !visible(row,actor) ||
             !actor.team().equals(value(row,"owner")) || value(row,"status").equals("INVESTIGATING")) return false;
         if (!actor.isPersonalReviewer()) return true;

@@ -511,6 +511,7 @@ function conceal() {
 function feedback(message,error=false) {set("feedback",(receivedNotice ? receivedNotice+"\n" : "")+message);$("feedback").className="feedback"+(error?" error":"");}
 function openForm(kind) {
   if(busy || !LIVE || !view || !view.actions[{ACCEPT:"accept",QUESTION:"question",CORRECTION_REPORTED:"report",JUDGEMENT:"judgement",INVESTIGATE:"investigate"}[kind]]) return;
+  receivedNotice="";feedback("");
   const r=reviewRequest(view),payment=r===view.summary.review_request;
   pending={kind,payment,request_id:r.request_id,request_version:r.version,work_id:r.work_id,reply_id:"ui-"+crypto.randomUUID()};
   $("reply-form").hidden=false;$("message").value="";$("message").required=kind!=="ACCEPT";

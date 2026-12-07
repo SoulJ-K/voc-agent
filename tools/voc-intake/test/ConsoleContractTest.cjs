@@ -40,9 +40,11 @@ async function paymentConsole(overrides={},respond,productReferences=[],consoleD
  node('list-view').hidden=true;
  const form=node('payment-decision-form');form.elements={decision:select};
  form.querySelector=selector=>selector==='button'?button:status;
- for(const id of ['draft-edit-form','guidance-finish-form','receipt-recheck-form','crm-import-form']){
+ for(const id of ['draft-edit-form','guidance-finish-form','receipt-recheck-form','crm-import-form','lifecycle-form','order-correction-form']){
   const f=node(id);f.elements={text:node('draft-edit-text'),pickup_at:node('finish-pickup-at'),source:node('crm-choice')};
-  f.querySelector=selector=>selector==='button'?node(id+'-button'):node(id+'-status');
+   f.querySelector=selector=>selector==='button'?node(id+'-button'):node(id+'-status');
+   if(id==='order-correction-form')f.elements={order_id:node('corrected-order'),reason:node('order-correction-reason')};
+   if(id==='lifecycle-form')f.elements={action:node('lifecycle-action'),reason:node('lifecycle-reason')};
  }
  const productForms=productReferences.map((ref,index)=>{
   const button={disabled:false},status={textContent:''};
@@ -60,7 +62,7 @@ async function paymentConsole(overrides={},respond,productReferences=[],consoleD
   node('detail-view').innerHTML.includes('data-product-reference')?productForms:
   selector==='[data-management]'?managementForms.filter(form=>node('detail-view').innerHTML.includes('data-management="'+form.dataset.management+'"')):[];
  function lookup(id){
-  if(['payment-decision-form','public-reply-form','internal-report-form','request-order-reference','use-reply-draft','draft-edit-form','guidance-finish-form','receipt-recheck-form'].includes(id) &&
+  if(['payment-decision-form','public-reply-form','internal-report-form','request-order-reference','use-reply-draft','draft-edit-form','guidance-finish-form','receipt-recheck-form','lifecycle-form','related-read','recover-investigation','engine-open','engine-sync','order-correction-form'].includes(id) &&
      !node('detail-view').innerHTML.includes('id="'+id+'"'))return null;
   return node(id);
  }
@@ -68,7 +70,7 @@ async function paymentConsole(overrides={},respond,productReferences=[],consoleD
  const ctx={window:{VOC_TOKEN:'test-csrf',VOC_STAFF_SESSION:true},document:{querySelector:node},$:lookup,crypto:{randomUUID:()=>`request-${++sequence}`},
   esc:value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),
   renderDetail(){},loadRows(){ctx.rows=[];},rows:[],lastList:'#list',options:()=>'',renderRows(){},tell(){},read:(key,fallback)=>storage.has(key)?storage.get(key):fallback,write:(key,value)=>{storage.set(key,value);return true;},
-  location:{hash:'#case/payment-case'},setInterval(){},
+  location:{hash:'#case/payment-case'},setInterval(fn){ctx.poll=fn;},
   fetch:async(route,options)=>{
    if(options.method==='POST'){
     const payload=JSON.parse(options.body);requests.push({route,payload,headers:options.headers});
@@ -77,7 +79,7 @@ async function paymentConsole(overrides={},respond,productReferences=[],consoleD
       staff_task:{...record.staff_task,decision:payload.decision,decided_at:'2026-12-04T04:00:00Z'}});
     return {ok:true,json:async()=>record};
    }
-   reads.push(route);return {ok:true,json:async()=>({cases:[record],team:'결제팀',author:'가상 검토자',...consoleData})};
+   reads.push(route);return {ok:true,json:async()=>({cases:[JSON.parse(JSON.stringify(record))],team:'결제팀',author:'가상 검토자',...consoleData})};
   }};
  ctx.route=()=>ctx.renderDetail(record.case_identity);
  vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(ui,'connected.js'),'utf8'),ctx);
@@ -299,4 +301,64 @@ test('결과불명 유지와 응답 유실을 안내 성공으로 바꾸거나 �
  const screen=await paymentConsole({status:'RESULT_UNKNOWN',can_payment_decide:false,can_recheck:true},()=>{throw Error('lost');});
  await screen.node('receipt-recheck-form').onsubmit({preventDefault(){}});assert.equal(screen.requests.length,1);
  assert.deepEqual(screen.reads,['/api/console','/api/console']);assert.match(screen.html(),/결과 확인 필요/);
+});
+
+test('문제·안내·기록·남은 작업을 나눠 표시하고 담당자만 명시적으로 마감한다',async()=>{
+ const completion={basis:'current-completion',problem:'VERIFIED_RECORDED',customer_delivery:'RECORDED',result_record:'VERIFIED',record_system:'LOCAL_INQUIRY',external_work:'NO_PENDING_RECORDED',can_close_resolved:true};
+ const screen=await paymentConsole({can_payment_decide:false,can_lifecycle:true,case_state:'OPEN',completion},(payload,record)=>{
+  record.case_state='CLOSED_RESOLVED';record.lifecycle_history=[{id:payload.id}];return {ok:true,json:async()=>record};
+ });
+ assert.match(screen.html(),/문제 확인/);assert.match(screen.html(),/안내 기록/);assert.match(screen.html(),/결과 기록/);assert.match(screen.html(),/남은 작업/);
+ screen.node('lifecycle-action').value='CLOSE_RESOLVED';screen.node('lifecycle-reason').value='네 항목을 확인했습니다.';
+ await screen.node('lifecycle-form').onsubmit({preventDefault(){}});
+ assert.equal(screen.requests[0].route,'/api/resolution-lifecycle');assert.equal(screen.requests[0].payload.basis,'current-completion');assert.equal(screen.requests[0].payload.action,'CLOSE_RESOLVED');
+ assert.match(screen.html(),/해결 마감/);
+ const denied=await paymentConsole({can_lifecycle:false,completion});assert.doesNotMatch(denied.html(),/id="lifecycle-form"/);
+});
+test('같은 주문의 문의 조회는 서버가 허용한 최소 목록만 표시한다',async()=>{
+ const screen=await paymentConsole({can_payment_decide:false,order_id:'F-ONE'},()=>({ok:true,json:async()=>({inquiries:[{case_identity:'related-1',subject:'<script>다른 문의',status:'CLOSED_RESOLVED'}]})}));
+ await screen.node('related-read').onclick();assert.equal(screen.requests[0].route,'/api/resolution-related');assert.deepEqual(screen.requests[0].payload,{order_id:'F-ONE'});
+ assert.match(screen.node('related-results').innerHTML,/#case\/related-1/);assert.match(screen.node('related-results').innerHTML,/&lt;script&gt;/);assert.doesNotMatch(screen.node('related-results').innerHTML,/<script>/);
+});
+test('조사 복구 요청은 같은 문의·현재 근거·고유 요청 번호로 보내고 자동 재전송하지 않는다',async()=>{
+ const screen=await paymentConsole({can_payment_decide:false,can_recover:true,completion:{basis:'saved-investigation'}},()=>{throw Error('lost');});
+ await screen.node('recover-investigation').onclick();assert.equal(screen.requests.length,1);assert.equal(screen.requests[0].route,'/api/resolution-recover');
+ assert.equal(screen.requests[0].payload.case_identity,'payment-case');assert.equal(screen.requests[0].payload.basis,'saved-investigation');assert.ok(screen.requests[0].payload.id);
+ assert.deepEqual(screen.reads,['/api/console','/api/console']);
+});
+
+test('같은 문의의 기존 처리 상세는 서버가 확인한 로컬 주소로 연결한다',async()=>{
+ const screen=await paymentConsole({can_payment_decide:false,engine:{workflow_id:'WF-1',headline:'주문·결제 결과 확인',can_open:true,works:[]}},()=>({ok:true,json:async()=>({url:'http://127.0.0.1:49123'})}));
+ assert.match(screen.html(),/기존 처리 상세/);
+ await screen.node('engine-open').onclick();assert.equal(screen.requests[0].route,'/api/resolution-engine-open');
+ assert.deepEqual(screen.requests[0].payload,{case_identity:'payment-case'});assert.equal(screen.ctx.location.href,'http://127.0.0.1:49123');
+ const denied=await paymentConsole({engine:{can_open:false,works:[]}});assert.doesNotMatch(denied.html(),/id="engine-open"/);
+});
+
+test('복구 완료는 폼이 있어도 최신 상태로 갱신하고 입력 중인 값은 보존한다',async()=>{
+ const screen=await paymentConsole({status:'INVESTIGATING',can_payment_decide:false,can_lifecycle:true,completion:{basis:'old'}});
+ screen.node('detail-view').querySelector=selector=>selector==='form'?screen.node('lifecycle-form'):null;
+ screen.node('detail-view').querySelectorAll=()=>[{tagName:'SELECT',selectedIndex:0,options:[{selected:true,defaultSelected:false}]}];
+ screen.record.status='READY';await screen.ctx.poll();assert.match(screen.html(),/답변 준비/);
+ const before=screen.html();screen.node('detail-view').querySelectorAll=()=>[{tagName:'TEXTAREA',value:'작성 중인 사유',defaultValue:''}];
+ screen.record.status='HELD';await screen.ctx.poll();assert.equal(screen.html(),before);assert.match(screen.node('live-refresh').textContent,/새 진행/);
+});
+
+test('주문 정정은 서버의 본인 주문 후보와 현재 근거로 같은 문의를 재개한다',async()=>{
+ const screen=await paymentConsole({can_payment_decide:false,can_correct_order:true,completion:{basis:'current-revision'},order_targets:[{id:'F-ONE',item:'<script>상품',size:'M'}],original_description:'처음 접수한 원문',description:'변경한 현재 문의'},(payload,record)=>{record.correction_receipts=[{id:payload.id}];return {ok:true,json:async()=>record};});
+ assert.match(screen.html(),/처음 접수한 원문/);assert.match(screen.html(),/변경한 현재 문의/);assert.match(screen.html(),/&lt;script&gt;상품/);
+ screen.node('corrected-order').value='F-ONE';screen.node('order-correction-reason').value='현재 본인 주문 원본 대조';
+ await screen.node('order-correction-form').onsubmit({preventDefault(){}});
+ assert.equal(screen.requests[0].route,'/api/resolution-correct-order');assert.equal(screen.requests[0].payload.basis,'current-revision');assert.equal(screen.requests[0].payload.order_id,'F-ONE');
+ const denied=await paymentConsole({can_correct_order:false,order_targets:[]});assert.doesNotMatch(denied.html(),/id="order-correction-form"/);
+});
+test('정정 응답 유실은 저장된 요청 번호부터 읽고 재전송하지 않는다',async()=>{
+ const screen=await paymentConsole({can_correct_order:true,completion:{basis:'saved'},order_targets:[{id:'F-ONE'}]},(payload,record)=>{record.correction_receipts=[{id:payload.id}];throw Error('lost');});
+ screen.node('corrected-order').value='F-ONE';screen.node('order-correction-reason').value='정정 근거';await screen.node('order-correction-form').onsubmit({preventDefault(){}});
+ assert.equal(screen.requests.length,1);assert.deepEqual(screen.reads,['/api/console','/api/console']);
+});
+
+test('문의 변경 보류 중에는 이전 답변을 권하지 않고 이전 엔진 근거를 구분한다',async()=>{
+ const screen=await paymentConsole({status:'HELD',source_change:{reason:'ORDER_CHANGED',description:'변경 원문',order_id:'F-ONE'},draft:'변경 전 초안',engine:{headline:'표시 확인됨',decision_provider:'CODE_RULES',works:[],can_open:false},can_public_reply:false});
+ assert.doesNotMatch(screen.html(),/고객 문의에 답변을 남길 수 있습니다/);assert.match(screen.html(),/변경 전 주문·결제 처리 근거/);
 });

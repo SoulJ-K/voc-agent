@@ -47,7 +47,7 @@ function waitingForPerson(r){
 function dashboardCases(cases,scope,team){
   const scoped=cases.filter(r=>scope==='all'||r.owner===(scope==='mine'?team:scope));
   const assigned=scoped.filter(r=>r.owner);
-  const open=scoped.filter(r=>!finishedStatuses.has(r.status));
+  const open=scoped.filter(r=>!(r.case_state||'').startsWith('CLOSED_')&&!finishedStatuses.has(r.status));
   return {assigned,open,human:open.filter(waitingForPerson)};
 }
 function oldestFirst(a,b){

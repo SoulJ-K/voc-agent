@@ -31,6 +31,14 @@ function concealed(a){
   for(const id of ["accept-button","question-button","report-button","receipt-link","settings-link","submit-reply"])assert.equal(a.elements.get(id).disabled,true,id+" stays disabled");
 }
 const tests={
+  async newReplyDoesNotReusePriorReceipt(){
+    const a=await app();vm.runInContext('receivedNotice="응답은 수신됐습니다. 다시 제출하지 마세요.";view.actions.report=true;openForm("CORRECTION_REPORTED");',a.context);
+    for(const label of a.elements.get("reply-items").children)label.children[0].checked=false;
+    await a.elements.get("reply-form").fire("submit");
+    assert.equal(a.requests.length,0);assert.match(a.elements.get("feedback").textContent,/항목을 하나 이상/);
+    assert.doesNotMatch(a.elements.get("feedback").textContent,/수신됐습니다/);
+  },
+
   async retainedFilterAndApprovedRule(){
     const a=await app(),v=fixture();
     for(const [status,label,action] of [
