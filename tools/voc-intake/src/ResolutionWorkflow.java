@@ -1317,8 +1317,11 @@ final class ResolutionWorkflow implements AutoCloseable {
         var member=CaseStaffAccess.load(root).get(actor.key());
         if(member!=null && member.role()!=CaseStaffAccess.Role.STAFF)return member;
         boolean crmIntake = row.has("auto_intake") && NextAction.bool(row, "auto_intake") && row.has("crm_subject");
+        // An explicit manager handoff enables the same roster boundaries for a manually imported Case.
+        boolean managedCrmIntake = row.has("crm_subject") && row.has("management_history") &&
+            !row.getAsJsonArray("management_history").isEmpty();
         boolean portalIntake = Boolean.getBoolean("voc.console.staff-collaboration") && !row.has("crm_subject");
-        return crmIntake || portalIntake ? member : null;
+        return crmIntake || managedCrmIntake || portalIntake ? member : null;
     }
 
     private static void assignTeam(JsonObject row, String team) {

@@ -118,8 +118,40 @@ public final class StaffManagementTest {
         }
         System.out.println("PASS management HTTP: scoped assignment, replay, stale state, forged role, recipient handoff, payment separation, customer privacy and revocation");
     }
+    static void manualSalesforceManagement() throws Exception {
+        Path root=fixture(),tool=WorkflowTest.ROOT.resolve("tools/voc-intake");
+        String id=UUID.nameUUIDFromBytes("role-test:0".getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        Path file=root.resolve("cases").resolve(id+".json");var manual=VocInboxRunner.read(file);
+        manual.addProperty("crm_subject","가상 수동 Salesforce 문의");
+        manual.add("crm_source",obj("Id","500000000000001AAA","CaseNumber","SYNTHETIC-MANUAL-001"));
+        manual.add("origin_context",obj("entry","SALESFORCE_CASE","case_number","SYNTHETIC-MANUAL-001"));
+        WorkLifecycle.persist(file,manual);
+        var pins=new HashMap<String,String>();CaseStaffAccess.load(root).keySet().forEach(account->pins.put(account,UUID.randomUUID().toString()));
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        var model=new ResolutionAgent.Adapter(ResolutionAgent.FIXED,input->{calls.incrementAndGet();throw new IllegalStateException("management must not run business AI");});
+        try(var login=new StaffLogin(new StaffLogin.Credentials(pins),tool.resolve("ui"),
+            account->InquiryPortal.forResolution(root,account,tool,model),0,true)) {
+            var admin=ConsoleConnectedTest.StaffBrowser.signIn(login,"staff-admin",pins.get("staff-admin"));
+            var assigned=ConsoleConnectedTest.StaffBrowser.signIn(login,"staff-agent-0",pins.get("staff-agent-0"));
+            var recipient=ConsoleConnectedTest.StaffBrowser.signIn(login,"staff-agent-3",pins.get("staff-agent-3"));
+            check(!NextAction.bool(assigned.row(id),"accessible"),"unmanaged manual Salesforce inquiries keep their existing access boundary");
+            admin.send("/api/resolution-management",assignment(admin.row(id),"staff-agent-0","수동 접수 문의를 담당자에게 배정"),200);
+            check(NextAction.bool(assigned.row(id),"accessible"),"manual Salesforce assignee can open the assigned inquiry");
+            check(!NextAction.bool(recipient.row(id),"accessible"),"management does not open manual inquiries to unrelated teams");
+            assigned.send("/api/resolution-comment",obj("case_identity",id,"id",UUID.randomUUID().toString(),"body","배정받은 수동 문의의 가상 내부 확인"),200);
+            var transfer=assignment(admin.row(id),"staff-agent-3","수동 문의를 다른 팀으로 이관 요청");
+            transfer.addProperty("action","TRANSFER");transfer.addProperty("due_at",Instant.now().plusSeconds(3600).toString());
+            admin.send("/api/resolution-management",transfer,200);
+            check(NextAction.bool(recipient.row(id),"accessible"),"designated recipient can inspect a managed manual Salesforce handoff");
+            recipient.send("/api/resolution-transfer-decision",obj("case_identity",id,"id",transfer.get("id").getAsString(),"decision","ACCEPT"),200);
+            check(recipient.row(id).get("owner").getAsString().equals("배송팀"),"manual Salesforce handoff uses normal recipient acceptance");
+            check(!NextAction.bool(assigned.row(id),"accessible"),"previous team loses uninvited access after a manual inquiry handoff");
+            check(calls.get()==0,"manual Salesforce management does not call business AI");
+        }
+        System.out.println("PASS management manual Salesforce: assignment access, internal work, team isolation and recipient handoff");
+    }
     public static void main(String[] args) throws Exception {
         System.setProperty("voc.console.staff-collaboration","true");
-        try{roles();httpManagement();}finally{System.clearProperty("voc.console.staff-collaboration");}
+        try{roles();httpManagement();manualSalesforceManagement();}finally{System.clearProperty("voc.console.staff-collaboration");}
     }
 }
