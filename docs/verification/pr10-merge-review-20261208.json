@@ -1,0 +1,347 @@
+{
+  "schema_version": 1,
+  "checked_at": "2026-12-08T12:34:21+09:00",
+  "reviewed_pr": 10,
+  "reviewed_head_before_fix": "d8790dd5cfbb65751f8653f839704549006089eb",
+  "base_main": "9c76f2e40adab6f13be17dcd1cc55748dbb79b8b",
+  "finding": {
+    "priority": "P2",
+    "review_thread": "PRRT_kwDOV7JKeM7A9A2F",
+    "status": "FIXED_AND_REGRESSION_VERIFIED",
+    "scenario": "old 28000 draft after rule revision to 30000; new individual reply is blocked without rewriting history"
+  },
+  "red": {
+    "compile_exit_code": 0,
+    "regression_exit_code": 1,
+    "failure": "stale 28000 draft must not be publishable under the current 30000 rule",
+    "log_sha256": "de002bf199e845ac23901b4088bc9c802e75acae25096dd8f8245441aa2d2163"
+  },
+  "intermediate_failures_preserved": {
+    "first_full_run_failed_suites": [
+      "TimesaleBulkReplyTest"
+    ],
+    "focused_bulk_retest_failed_before_separating_current_bulk_review_from_historical_single_draft": true,
+    "raw_logs_retained_locally": true
+  },
+  "final_validation": {
+    "command": [
+      "bash",
+      "tools/voc-intake/verify-timesale-local.sh"
+    ],
+    "wrapper_exit_code": 0,
+    "java_suites": 46,
+    "node_tests": 148,
+    "failed": 0,
+    "commands": [
+      {
+        "name": "compile",
+        "exit": 0,
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "TimesaleReplayHostTest",
+        "exit": 0,
+        "log_sha256": "7d2fc29628c4be5984b8d1836478f7b2f021b081c76cb1db07552c40d37c6777"
+      },
+      {
+        "name": "TimesaleReplaySlackParentTest",
+        "exit": 0,
+        "log_sha256": "f8c027031811e5771f23434da593f659d45c5634ff2e145f56f78bf786586c6f"
+      },
+      {
+        "name": "TimesaleIntegratedRuntimeTest",
+        "exit": 0,
+        "log_sha256": "2383763d51bbfc3b7e96ffdb0bee1b825f22d37acd7c370c5431b8ebaffb382e"
+      },
+      {
+        "name": "SalesforceCaseCatalogTest",
+        "exit": 0,
+        "log_sha256": "a3fbdee26c64500c01a4bbe4559d9e46230a2c32fb8225c1c112b68a14ac4200"
+      },
+      {
+        "name": "StaffOriginalReadTest",
+        "exit": 0,
+        "log_sha256": "285a1cb35fd0df21ae4b2958f9a853a1b8aa714795257e137f7ff608ac1c6eca"
+      },
+      {
+        "name": "CaseEvidenceSourceTest",
+        "exit": 0,
+        "log_sha256": "20b570c611ec036b5ebd77bc12409aee266f21487b043f392592e0abcb07fe21"
+      },
+      {
+        "name": "CaseEvidenceWorkflowTest",
+        "exit": 0,
+        "log_sha256": "f2cd90d03a8f89048821c45e9a05b37afa1faba8841bbb0f6fbfb219f2df27da"
+      },
+      {
+        "name": "HistoricalBackfillTest",
+        "exit": 0,
+        "log_sha256": "1810b55b38a0ad06307bc7755b8e76a9608b764b8fb777524bafaf91784d5c35"
+      },
+      {
+        "name": "HistoricalFeedbackTest",
+        "exit": 0,
+        "log_sha256": "cedf2b38095482693b2fd827bfc93c091ef3c9f01f5259f2e1afd086888d63ed"
+      },
+      {
+        "name": "LiveConsoleRuntimeTest",
+        "exit": 0,
+        "log_sha256": "7fb791b2d0d89de7ca5c06fbdc3f0fb7894c6705f9238f589118498eff71c72c"
+      },
+      {
+        "name": "TimesaleWorkspaceTest",
+        "exit": 0,
+        "log_sha256": "7771e07d33c4fc185200e9e286891e8878944ff75f23be24bc5be2d739cd7f56"
+      },
+      {
+        "name": "TimesaleSlackTest",
+        "exit": 0,
+        "log_sha256": "e6f116551a5a20a79220967d1b3ab8145faacb96ff88cff25fcba0f2d91b94bb"
+      },
+      {
+        "name": "TimesaleSlackBoundaryTest",
+        "exit": 0,
+        "log_sha256": "8badaaca39589d608f11c2c05312bb4b3fb8556230a626bd9078980c66320c0c"
+      },
+      {
+        "name": "TimesaleSlackBootstrapTest",
+        "exit": 0,
+        "log_sha256": "98c18ce366c03bb8e062e5a14b1711dc3e5a8bc7ae2c27147008e5b79961c0d0"
+      },
+      {
+        "name": "TimesalePresentationTest",
+        "exit": 0,
+        "log_sha256": "9299c7e10be031d462270269e4571133e4285729e24e23db5c5bea16f9706468"
+      },
+      {
+        "name": "TimesaleAiCompactTest",
+        "exit": 0,
+        "log_sha256": "ff60c61c6263ffc3a49d003a515423aa92b8252006c5bf6ebf327a1a06e03732"
+      },
+      {
+        "name": "TimesaleFastProfileTest",
+        "exit": 0,
+        "log_sha256": "c02c79def9e445515a504715b437c7de70840dba68cd1694b6a52e795eb86fe7"
+      },
+      {
+        "name": "TimesaleBulkReplyTest",
+        "exit": 0,
+        "log_sha256": "c97217c5aa0f13922adb66453740b3a5bdc1dbced424d8e31262a91040ca320f"
+      },
+      {
+        "name": "TimesaleBulkBoundaryTest",
+        "exit": 0,
+        "log_sha256": "65be46557b29bef9ca0746182f6605a766faee699c9f8b4760482c4580576deb"
+      },
+      {
+        "name": "TimesalePublicReplyTest",
+        "exit": 0,
+        "log_sha256": "585c0b7662afdec0e5ef6187f72efd0217e7da83c390de904fdd9c24e637f435"
+      },
+      {
+        "name": "TimesaleCustomerReplyBoundaryTest",
+        "exit": 0,
+        "log_sha256": "1db8b9afc558ec80c545f81b6ead5e1f8af21fdc24a3aa3ce85c12b3151f3de9"
+      },
+      {
+        "name": "TimesaleAutomationTest",
+        "exit": 0,
+        "log_sha256": "0ae99b6ae12ef72d6a0c374b4e29a0f5f4b78937f46f1b1869128daedb35df01"
+      },
+      {
+        "name": "TimesaleApprovalBoundaryTest",
+        "exit": 0,
+        "log_sha256": "2e34d5a49c6db1476baea8cf868050f180b229708076dbd166fd797e5df3b203"
+      },
+      {
+        "name": "TimesaleStreamingTest",
+        "exit": 0,
+        "log_sha256": "a04b80f599a23dd971413307682cadeeae14495a8d92a492d9c199efee4f34e5"
+      },
+      {
+        "name": "TimesaleStateStoreTest",
+        "exit": 0,
+        "log_sha256": "6d7bf900630beedce80c13aacd0604b501a3f3e1dcb122c444a61bf7f7788087"
+      },
+      {
+        "name": "TimesaleAiTest",
+        "exit": 0,
+        "log_sha256": "bb29377a1e526407a1428395299e2939d0d01ed62c1baf8dfb3e28688619a01c"
+      },
+      {
+        "name": "TimesaleCorpusTest",
+        "exit": 0,
+        "log_sha256": "5a2231ceb1f54a41532046a964ed3295697cd8385f7314fc6679a354948f6ee4"
+      },
+      {
+        "name": "TimesaleAiFlowTest",
+        "exit": 0,
+        "log_sha256": "573c4cd8e1f421b400d4b0ed213233d6c077f80bfb60259b1e771523c12aeb23"
+      },
+      {
+        "name": "TimesaleDetectorTest",
+        "exit": 0,
+        "log_sha256": "6c215593b903af14f1c6f700d2574fc54891b5bce93100796561fda7a47421d0"
+      },
+      {
+        "name": "TimesaleRulesTest",
+        "exit": 0,
+        "log_sha256": "c2ef741e02bfbe94e7da0e0a5c14995365749433f7004346ffd2e4f233e718b3"
+      },
+      {
+        "name": "TimesaleFlowTest",
+        "exit": 0,
+        "log_sha256": "d256c35c500f3a87055be23b55a55c975b0fd3058bbc427be4aee3be5a6ccdf8"
+      },
+      {
+        "name": "TimesaleHttpTest",
+        "exit": 0,
+        "log_sha256": "610ae7e3897379b5c9c8f9feb8d937d85c21961b3b2fa6cd619f6b1ad02bce0b"
+      },
+      {
+        "name": "TimesaleRecoveryTest",
+        "exit": 0,
+        "log_sha256": "cef40b36748d3de5c91661122706c91eb4772e6e28145fd2c03e52b195d25fcc"
+      },
+      {
+        "name": "ResolutionPortalTest",
+        "exit": 0,
+        "log_sha256": "ab289850ff8b0eab480ec2eb96be06b880219e349957afc03dbee261e07d1597"
+      },
+      {
+        "name": "ConsoleIntakeIntegrationTest",
+        "exit": 0,
+        "log_sha256": "9e716f8036dbc5254d70a2c6688ce4e183eeb57324dd57c74925e12625e67229"
+      },
+      {
+        "name": "ConsoleConnectedTest",
+        "exit": 0,
+        "log_sha256": "18fb2964c1a832a532b9e0bcfebf96ef0db10c7d30d6f4517a32303fb4a1864a"
+      },
+      {
+        "name": "CustomerIntakeTest",
+        "exit": 0,
+        "log_sha256": "6074bbb41e74692e92ecbf8781dc9a84a47b7b4310dde6114aa3cb85b3419573"
+      },
+      {
+        "name": "StaffManagementTest",
+        "exit": 0,
+        "log_sha256": "a85d6846f37dc71005ee05e6d96079e0e8e6394e8238c0bf7fae6c8a521b0ea9"
+      },
+      {
+        "name": "StaffNotificationsTest",
+        "exit": 0,
+        "log_sha256": "f1b9af0971d810a7bcc0c3c139a565d766e99a8a83ea58a0bc000bd1994e2cbe"
+      },
+      {
+        "name": "MainDevelopmentIntegrationTest",
+        "exit": 0,
+        "log_sha256": "36235b20d5b4d45e5db0d61e70d219526bc8c95418a332d58988d5da48ee2ecf"
+      },
+      {
+        "name": "CaseRevisionTest",
+        "exit": 0,
+        "log_sha256": "c4560c69147e1a6ce9653d264f7d914cc6dae321a6a465dea29ffc8adb97d6ae"
+      },
+      {
+        "name": "ResolutionOperationsTest",
+        "exit": 0,
+        "log_sha256": "ed72d1a8b9df87e7753e7e7a3bd229521ea6964ec2e3c783a92708e98ad04a1f"
+      },
+      {
+        "name": "ResolutionEngineBridgeTest",
+        "exit": 0,
+        "log_sha256": "72143cedd3991481558bade739982bd0d66d37ea9e12f2bb87499c395b16cd32"
+      },
+      {
+        "name": "ServerAiModelTest",
+        "exit": 0,
+        "log_sha256": "d87f5460764232a7ea926405e749f84426550ed69987b12dbab1ee1028370a5e"
+      },
+      {
+        "name": "PublicVocServerTest",
+        "exit": 0,
+        "log_sha256": "1779e8eefe73187c388288f822c6de78016dc09643cbab1c41604d0dd1c9bc49"
+      },
+      {
+        "name": "LocalApiRunnerTest",
+        "exit": 0,
+        "log_sha256": "b1d4477cf9ef6bfc22912ee13cd290688d54cf7755b172fe30944118bf17e0d7"
+      },
+      {
+        "name": "node",
+        "exit": 0,
+        "log_sha256": "b1b38d8afa7b59d45f38616345219e51932ca2e2a058dc432882910e86805e63"
+      }
+    ],
+    "verified_frozen_input_files": 358
+  },
+  "selected_files_sha256": {
+    "tools/voc-intake/src/TimesaleDemoService.java": "5573f27a9e75b185f2d88ded3569e9ec8ef06580362985e7302c4f4caaf78519",
+    "tools/voc-intake/test/TimesalePublicReplyTest.java": "873c91f54b507520e1c3c4f3952a64013c3deb724484ae999c4e2beedcf20961",
+    "tools/voc-intake/test/TimesaleBulkReplyTest.java": "2618bf0099f41562e072ed873d3f21a72f8fb24da87fab0b66e35c6690b51b98",
+    "docs/development/timesale-local-demo.md": "84e03308734144dd25ffb477f4afebd51ec5d5b038e26fc9cfa1284a8e98b8ee",
+    "docs/development/salesforce-full-catalog.md": "49b50629129481406283cef4ee77dced533be3153cda51429032dd4723ee365a",
+    "docs/development/pr10-merge-review-20261208.md": "9f663a1007894a82e5578f6f0e48eb66c93505c46ff581d8f00f006d446f226f"
+  },
+  "synthetic_data": [
+    {
+      "version": "v001",
+      "cases": 132,
+      "records": 599,
+      "manifest_hashes_match": true,
+      "unique_and_references_valid": true
+    },
+    {
+      "version": "v002",
+      "cases": 132,
+      "records": 657,
+      "manifest_hashes_match": true,
+      "unique_and_references_valid": true
+    }
+  ],
+  "preservation": [
+    {
+      "files": 368,
+      "changed_or_deleted": 0,
+      "head_unchanged": true,
+      "status_unchanged": true
+    },
+    {
+      "files": 470,
+      "changed_or_deleted": 0,
+      "head_unchanged": true,
+      "status_unchanged": true
+    },
+    {
+      "files": 472,
+      "changed_or_deleted": 0,
+      "head_unchanged": true,
+      "status_unchanged": true
+    }
+  ],
+  "security": {
+    "real_credentials_found_in_new_changes": 0,
+    "personal_home_paths_remaining_in_PR": 0,
+    "screenshots_added": 0,
+    "known_synthetic_token_fixture_in_PR": 1
+  },
+  "github_pre_fix": {
+    "mergeable": true,
+    "unresolved_threads": 1,
+    "change_requests": 0,
+    "check_runs": 0,
+    "workflow_runs": 0,
+    "statuses": 0,
+    "meaning": "No GitHub CI checks were registered; final local validation is reported separately."
+  },
+  "not_performed": [
+    "live_AI",
+    "Salesforce_access",
+    "Slack_delivery",
+    "financial_actions",
+    "browser_rendering",
+    "deployment"
+  ],
+  "limits": "Selected regression wrapper; historical-input-only runners are not included. No claim of complete production verification."
+}

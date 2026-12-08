@@ -84,7 +84,9 @@ public final class TimesaleBulkReplyTest {
             post(app,"/api/timesale/bulk-publish",keys(excluded),409);check(publicCount(workflow)==1,"new rule version blocks stale review before any post");
             var current=preview(app);for(var raw:current.getAsJsonArray("entries")){var entry=raw.getAsJsonObject();long expected=entry.get("product_id").getAsString().equals("TS-KNIT")?30000:44250;check(entry.get("amount").getAsLong()==expected,"new preview observes current source prices");}
             String second=current.getAsJsonArray("entries").get(0).getAsJsonObject().get("case_identity").getAsString();var entry=current.getAsJsonArray("entries").get(0).getAsJsonObject();
-            service.publicReply(ResolutionWorkflow.json("case_identity",second,"id",entry.get("request_id").getAsString(),"body",entry.get("body").getAsString()));
+            // Reproduce a successful bulk write with a lost acknowledgement through its actual workflow writer.
+            // Individual publication now correctly refuses the historical draft after the rule revision.
+            workflow.publicReply(workflow.actor("catalog"),ResolutionWorkflow.json("case_identity",second,"id",entry.get("request_id").getAsString(),"body",entry.get("body").getAsString()));
             post(app,"/api/timesale/bulk-publish",keys(current),200);
             await(service,v->v.getAsJsonObject("bulk_reply").get("state").getAsString().equals("COMPLETED"),10);check(publicCount(workflow)==20,"same frozen id/body is reconciled and never posted twice");
         }

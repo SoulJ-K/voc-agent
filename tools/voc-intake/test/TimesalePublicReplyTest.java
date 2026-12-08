@@ -25,6 +25,7 @@ public final class TimesalePublicReplyTest {
         return customerView(customer).getAsJsonArray("cases").asList().stream().map(JsonElement::getAsJsonObject).filter(r->r.get("case_identity").getAsString().equals(id)).findFirst().orElseThrow();
     }
     public static void main(String[] args)throws Exception {
+        stalePriceRequiresFreshReview();
         Path root=ResolutionPortalTest.fixture(),tool=WorkflowTest.ROOT.resolve("tools/voc-intake");
         var fixed=ResolutionPortalTest.fixed();
         try(var workflow=new ResolutionWorkflow(root,fixed);
@@ -83,6 +84,45 @@ public final class TimesalePublicReplyTest {
         }
         System.out.println("PASS edited public reply uses authoritative original case, exact customer view, immutable draft and single retry receipt");
         System.out.println("PASS unresolved/unrelated/foreign targets and revoked source permission rejected; Host/Origin/token guards preserved");
+    }
+    private static void stalePriceRequiresFreshReview()throws Exception {
+        Path root=ResolutionPortalTest.fixture(),tool=WorkflowTest.ROOT.resolve("tools/voc-intake");
+        try(var workflow=new ResolutionWorkflow(root,ResolutionPortalTest.fixed());
+            var service=new TimesaleDemoService(root,workflow,"","");
+            var app=new TimesaleDemoApp(service,tool.resolve("ui"))){
+            var ids=new ArrayList<String>();
+            for(int i=0;i<20;i++)ids.add(service.submit("행사 할인 금액이 결제 전에 사라졌어요.","TS-KNIT","TS-WINTER","fresh-price-"+i).get("case_identity").getAsString());
+            service.approve(0);TimesaleAutomationTest.completed(service,20);
+            String target=ids.get(1),oldDraft=row(service.view(),target).get("draft").getAsString();
+            check(oldDraft.contains("28,000"),"first draft records the original verified amount");
+            var sent=payload(ids.getFirst(),UUID.randomUUID().toString(),oldDraft);
+            check(post(app,sent,app.token,app.origin()).statusCode()==200,"publish the original reply before changing the rule");
+            Path firstFile=root.resolve("cases").resolve(ids.getFirst()+".json"),targetFile=root.resolve("cases").resolve(target+".json");
+            byte[] originalTarget=Files.readAllBytes(targetFile),originalSent=Files.readAllBytes(firstFile);
+            service.revise(1,25);var revised=TimesaleAutomationTest.completed(service,20);
+            check(revised.getAsJsonArray("quotes").get(0).getAsJsonObject().get("checkout_price").getAsInt()==30000,"new approved rule changes the current amount to 30000");
+            check(row(revised,target).get("draft").getAsString().equals(oldDraft),"old draft is preserved as historical evidence");
+            check(!row(revised,target).get("can_public_reply").getAsBoolean(),"stale 28000 draft must not be publishable under the current 30000 rule");
+            check(post(app,payload(target,UUID.randomUUID().toString(),oldDraft),app.token,app.origin()).statusCode()==409,"direct POST must reject a stale draft even with valid operator authority");
+            check(Arrays.equals(originalTarget,Files.readAllBytes(targetFile)),"rejecting a stale reply preserves the original draft, history and replies");
+            check(post(app,sent,app.token,app.origin()).statusCode()==200,"exact confirmation of an already saved reply remains possible after a price change");
+            check(Arrays.equals(originalSent,Files.readAllBytes(firstFile)),"confirming the original saved reply never republishes it");
+            var bulk=service.bulkPreview("확인된 최신 금액을 안내드립니다.","결제 전에 다시 확인해 주세요.");
+            check(bulk.getAsJsonArray("entries").size()==19,"fresh bulk review remains available and excludes the already answered inquiry");
+            for(var raw:bulk.getAsJsonArray("entries"))check(raw.getAsJsonObject().get("amount").getAsInt()==30000,"new preview uses current verified amounts rather than historical drafts");
+            String fresh=service.followup().get("case_identity").getAsString();TimesaleAutomationTest.completed(service,21);
+            var current=row(service.view(),fresh);check(current.get("can_public_reply").getAsBoolean(),"a newly verified draft at the latest amount can still be published");
+            Path checkout=root.resolve("timesale-checkout.json");byte[] checkoutBefore=Files.readAllBytes(checkout);var changed=VocInboxRunner.read(checkout);changed.add("eligible_products",new JsonArray());WorkLifecycle.persist(checkout,changed);
+            var freshRequest=payload(fresh,UUID.randomUUID().toString(),current.get("draft").getAsString());
+            check(!row(service.view(),fresh).get("can_public_reply").getAsBoolean(),"unapplied checkout source hides publishing eligibility");
+            check(post(app,freshRequest,app.token,app.origin()).statusCode()==409,"source mismatch blocks a new reply");
+            Files.delete(checkout);
+            check(!row(service.view(),fresh).get("can_public_reply").getAsBoolean(),"missing current source also hides publishing eligibility");
+            check(post(app,freshRequest,app.token,app.origin()).statusCode()==409&&!Files.exists(checkout),"missing source is not recreated while checking a public reply");
+            Files.write(checkout,checkoutBefore);
+            check(post(app,freshRequest,app.token,app.origin()).statusCode()==200,"restoring the exact verified source permits the current draft");
+        }
+        System.out.println("PASS stale rule/amount and missing checkout block new individual replies; historical proof, exact retries and fresh bulk review are preserved");
     }
     private static void authorityComesFromOriginal(Path root,TimesaleDemoService service,TimesaleDemoApp app,String id,String edited)throws Exception {
         Path file=root.resolve("cases").resolve(id+".json");var original=VocInboxRunner.read(file);
