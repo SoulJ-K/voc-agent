@@ -38,7 +38,7 @@ function renderDetail(id){
   $('copy-link').onclick=async()=>{try{await navigator.clipboard.writeText(location.href);tell('이 문의의 상세 링크를 복사했습니다.');}catch{tell('복사하지 못했습니다. 브라우저 주소창의 현재 주소를 복사해 주세요.');}};
   if(canRespond){$('response').oninput=()=>{$('draft-status').textContent=write('draft:'+x.id,$('response').value)?'작성 중인 내용을 저장했습니다.':'저장하지 못했습니다. 입력 내용을 유지해 주세요.';};$('response-form').onsubmit=event=>{event.preventDefault();const text=$('response').value.trim();if(!text){$('response').setCustomValidity('확인한 내용을 입력해 주세요.');$('response').reportValidity();$('response').oninput=()=>{$('response').setCustomValidity('');write('draft:'+x.id,$('response').value);};return;}if(!M.canRespond(x,role))return;const item={text,at:new Date().toISOString(),role};if(!write('response:'+x.id+':'+crypto.randomUUID(),item))return;write('draft:'+x.id,'');renderDetail(x.id);tell('확인 결과를 시안에 기록했습니다. 원본 검증과 전체 종결은 아직입니다.');};}
 }
-function route(){const hash=location.hash||'#list';let id='';if(hash.startsWith('#case/')){try{id=decodeURIComponent(hash.slice(6));}catch{id='';}}const detail=hash.startsWith('#case/');
+function route(){const leavingList=!$('list-view').hidden;if(window.VocTimesaleWorkspace?.route()){if(leavingList){lastList=listHash();listScroll=window.scrollY;}$('all-nav').href=lastList;return;}const hash=location.hash||'#list';let id='';if(hash.startsWith('#case/')){try{id=decodeURIComponent(hash.slice(6));}catch{id='';}}const detail=hash.startsWith('#case/');
   $('current-view').hidden=!detail;
   if(detail) $('all-nav').removeAttribute('aria-current');
   else $('all-nav').setAttribute('aria-current','page');

@@ -27,7 +27,7 @@ final class TimesaleSlackNotifications implements AutoCloseable {
     private boolean scheduled;
     TimesaleSlackNotifications(Path root,String runId,String campaignId,String link,Clock clock,Transport transport)throws Exception {
         this.runId=runId;this.campaignId=campaignId;this.link=link;this.clock=Objects.requireNonNull(clock);this.transport=Objects.requireNonNull(transport);
-        VocIntake.require(StaffNotifications.uuid(runId)&&campaignId.matches("[A-Z0-9-]{2,40}")&&link.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/(?:timesale|presentation)\\?run_id="+java.util.regex.Pattern.quote(runId)+"#issue-panel")&&java.net.URI.create(link).getPort()>0&&java.net.URI.create(link).getPort()<=65535,"현재 가상 실행과 로컬 이슈 화면을 확인해 주세요.");
+        VocIntake.require(StaffNotifications.uuid(runId)&&campaignId.matches("[A-Z0-9-]{2,40}")&&pinnedLink(link,runId),"현재 가상 실행과 로컬 이슈 화면을 확인해 주세요.");
         policyFile=root.resolve(POLICY);file=root.resolve(OUTBOX);VocInboxRunner.noLinks(policyFile);VocInboxRunner.noLinks(file);
         grant=TimesaleStateStore.read(policyFile);validatePolicy(grant);
         boolean existed=Files.exists(file);
@@ -88,10 +88,14 @@ final class TimesaleSlackNotifications implements AutoCloseable {
         state.add("update_text",state.get("final_text").deepCopy());state.add("update_confirmed_count",state.get("final_confirmed_count").deepCopy());state.addProperty("update_state","QUEUED");save();
     }
     static String message(String link,int count,JsonObject analysis){
-        VocIntake.require(count>=20&&link.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/(?:timesale|presentation)\\?run_id=[a-f0-9-]{36}#issue-panel"),"같은 이슈의 실제 확인 수와 고정된 로컬 링크가 필요합니다.");
+        var uri=java.net.URI.create(link);String query=Objects.toString(uri.getRawQuery(),"");
+        VocIntake.require(count>=20&&query.startsWith("run_id=")&&StaffNotifications.uuid(query.substring(7))&&pinnedLink(link,query.substring(7)),"같은 이슈의 실제 확인 수와 고정된 로컬 링크가 필요합니다.");
         String headline="🚨 *긴급 | 타임세일 할인 미적용*\n*같은 이슈 "+count+"건 확인*";
         String body=analysis==null?"*상태:* AI 원인 분석 중\n분석 후 이 메시지에 대응안을 추가합니다.":"*원인 추정:* "+evidence(analysis,"hypotheses")+"\n*대응안:* "+recommendation(analysis)+"\n*할 일:* 근거 확인 후 규칙 승인";
         return headline+"\n\n"+body+"\n👉 <"+link+"|긴급 이슈 확인하기>\n_(해당 알람은 같은 문의가 20개 이상인 경우 보내지는 메시지입니다.)_\n_가상 시연 · 전체 근거는 링크에서 확인_";
+    }
+    private static boolean pinnedLink(String link,String run){
+        try{var uri=java.net.URI.create(link);return "http".equals(uri.getScheme())&&"127.0.0.1".equals(uri.getHost())&&uri.getUserInfo()==null&&uri.getPort()>0&&uri.getPort()<=65535&&("run_id="+run).equals(uri.getRawQuery())&&("/".equals(uri.getPath())&&"timesale".equals(uri.getFragment())||Set.of("/timesale","/presentation").contains(uri.getPath())&&"issue-panel".equals(uri.getFragment()));}catch(IllegalArgumentException invalid){return false;}
     }
     private static String recommendation(JsonObject analysis){
         var proposal=analysis.getAsJsonObject("proposed_rule");

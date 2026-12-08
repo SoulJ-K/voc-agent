@@ -181,7 +181,7 @@ if(window.VOC_TOKEN) {
   async function api(route,body){const response=await fetch(route,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-VOC-Token':window.VOC_TOKEN}:{},body:body?JSON.stringify(body):undefined});const result=await response.json().catch(()=>null);if(!response.ok)throw Object.assign(Error(result?.error||'로그인 또는 문의 상태를 확인해 주세요.'),{status:response.status});return result;}
   function fillFilters(){for(const [id,values,label] of [['team',rows.map(r=>r.team),'모든 팀'],['state',rows.map(r=>r.state),'모든 상태']]){const selected=$(id).value;$(id).innerHTML=options([...new Set(values)],label);if([...$(id).options].some(o=>o.value===selected))$(id).value=selected;}}
   function applyConsole(data,id){
-    connectedRows=data.cases;originalLoad();fillFilters();
+    window.VocTimesaleWorkspace?.sync(data.timesale_demo);connectedRows=data.cases;originalLoad();fillFilters();
     if(!$('list-view').hidden)renderRows();
     else if(id&&location.hash==='#case/'+encodeURIComponent(id))renderDetail(id);
   }
@@ -219,12 +219,12 @@ if(window.VOC_TOKEN) {
   }
   async function refresh(initial=false){
     if(busy)return;busy=true;
-    try{const data=await api('/api/console');teamUrls=data.preview_team_urls||{};viewerAccount=data.viewer_account||'';importControls(data);const changed=JSON.stringify(data.cases)!==JSON.stringify(connectedRows);if(!initial&&!changed)return;connectedRows=data.cases;originalLoad();fillFilters();
+    try{const data=await api('/api/console');teamUrls=data.preview_team_urls||{};viewerAccount=data.viewer_account||'';importControls(data);window.VocTimesaleWorkspace?.sync(data.timesale_demo);const changed=JSON.stringify(data.cases)!==JSON.stringify(connectedRows);if(!initial&&!changed)return;connectedRows=data.cases;originalLoad();fillFilters();
       document.querySelector('.notice').textContent=window.VOC_STAFF_SESSION
         ?'로그인 · '+data.author+' · '+data.team+(data.viewer_role&&data.viewer_role!=='STAFF'?' · '+data.role_label:'')
         :'가상 문의 시험 · '+data.author+' / 서버가 담당 권한을 확인합니다. 기존 시안 기록과 새 접수 기록을 함께 표시합니다.';
       $('role').setAttribute('aria-label',window.VOC_STAFF_SESSION?'내 소속 팀':'연결된 담당 팀');$('role').disabled=true;$('role').innerHTML=options([data.team]);$('role').closest('label').firstChild.textContent=window.VOC_STAFF_SESSION?'내 소속 팀 ':'연결된 담당 팀 ';
-      if(initial)route();else if(!$('list-view').hidden)renderRows();else if(changed){
+      if(initial)route();else if(!$('list-view').hidden)renderRows();else if(changed&&location.hash.startsWith('#case/')){
         const detail=$('detail-view');
         const editing=[...detail.querySelectorAll('input,textarea,select')].some(field=>
           field.tagName==='SELECT'?field.selectedIndex!==Math.max(0,[...field.options].findIndex(option=>option.defaultSelected)):

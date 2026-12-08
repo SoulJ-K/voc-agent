@@ -11,9 +11,10 @@
 </head>
 <body>
   <a class="skip" href="#main">본문으로 건너뛰기</a>
-  <header class="topbar"><a class="brand" href="#list" aria-label="VOC 운영실 전체 목록"><span class="brandmark" aria-hidden="true">V</span>VOC 운영실</a><nav aria-label="주 메뉴"><a id="all-nav" href="#list">전체 문의</a><span id="current-view" class="current-view" aria-current="page" hidden>문의 화면</span></nav><label class="role">직원 역할 · 시연<select id="role" aria-label="직원 역할 시연"></select></label></header>
+  <header class="topbar"><a class="brand" href="#list" aria-label="VOC 운영실 전체 목록"><span class="brandmark" aria-hidden="true">V</span>VOC 운영실</a><nav aria-label="주 메뉴"><a id="all-nav" href="#list">전체 문의</a><a id="timesale-tab" class="timesale-tab" href="#timesale" hidden>타임세일 관제 <span id="timesale-tab-count"></span></a><span id="current-view" class="current-view" aria-current="page" hidden>문의 화면</span></nav><label class="role">직원 역할 · 시연<select id="role" aria-label="직원 역할 시연"></select></label></header>
   <div class="notice"><span class="demo-dot" aria-hidden="true"></span><span>가상 데이터로 보는 운영실 <span class="notice-divider">/</span> 실제 AI 조사·업무 처리·메시지 발송은 연결 전입니다.</span></div>
   <main id="main" tabindex="-1">
+    <section id="timesale-intake-banner" class="timesale-intake-banner" aria-label="타임세일 문의 유입" hidden><p id="timesale-status" role="status" aria-live="polite" aria-atomic="true"></p></section>
     <section id="list-view">
       <div class="pagehead"><div><p class="eyebrow">VOC WORKSPACE</p><h1>모든 문의, 한곳에서.</h1><p class="subtitle">진행 상황을 살피고, 필요한 일부터 이어가세요.</p></div><button class="primary" id="add-open"><span aria-hidden="true">＋</span> 가상 문의 추가</button></div>
       <section id="crm-intake-panel" class="queue" aria-label="Salesforce 문의 가져오기" hidden></section>
@@ -28,6 +29,7 @@
       </section>
     </section>
     <section id="detail-view" hidden></section>
+    <section id="timesale-view" class="timesale-view" aria-label="타임세일 관제" hidden><iframe id="timesale-frame" title="타임세일 공통 이슈·규칙 승인·고객 답변" referrerpolicy="no-referrer"></iframe></section>
     <footer>VOC 운영실 <span>기준 시안 v1 · 이 브라우저에 추가 문의와 응답을 저장합니다.</span></footer>
   </main>
   <div id="message" role="status" hidden></div>

@@ -41,17 +41,19 @@ public final class TimesalePreview {
             var service=live?new TimesaleDemoService(root,workflow,operations.origin(),customer.origin(),java.time.Clock.systemUTC(),pool.classifiers,pool.analyst,TimesaleCorpus.reports(),true):new TimesaleDemoService(root,workflow,operations.origin(),customer.origin());
             var presentation=presentationEnabled?new TimesalePresentation(root,service):null;
             var app=new TimesaleDemoApp(service,tool.resolve("ui"),presentation)) {
+            operations.enableTimesale(app);
             if(Boolean.getBoolean("voc.timesale.slack-self")) {
                 String token=System.getenv("VOC_TIMESALE_SLACK_BOT_TOKEN"),recipient=System.getenv("VOC_TIMESALE_SLACK_SELF_RECIPIENT"),approval=System.getenv("VOC_TIMESALE_SLACK_POLICY_FILE");
                 VocIntake.require(token!=null&&token.matches("xoxb-[A-Za-z0-9-]+")&&approval!=null&&!approval.isBlank(),"승인된 자기 알림용 Slack 실행 설정이 필요합니다");
                 var scope=service.view();String runId=scope.get("run_id").getAsString(),campaignId=scope.getAsJsonObject("campaign").get("id").getAsString();
                 TimesaleSlackBootstrap.bind(root,runId,campaignId,Path.of(approval),recipient,java.time.Clock.systemUTC());
-                service.attachSlack(new TimesaleSlackNotifications(root,runId,campaignId,app.origin()+(presentationEnabled?"/presentation":"/timesale")+"?run_id="+runId+"#issue-panel",java.time.Clock.systemUTC(),TimesaleSlackNotifications.transport(token)));
+                service.attachSlack(new TimesaleSlackNotifications(root,runId,campaignId,operations.origin()+"/?run_id="+runId+"#timesale",java.time.Clock.systemUTC(),TimesaleSlackNotifications.transport(token)));
             }
             if(!live)workflow.submit(workflow.actor("customer-verified"),ResolutionWorkflow.json("submission_id",UUID.randomUUID().toString(),"body","반품 신청 기간이 며칠인지 규정이 궁금합니다."));
             var urls=ResolutionWorkflow.json("timesale",app.origin()+"/timesale","operations",operations.origin(),"original_operations",original.origin(),"customer",customer.origin(),"runtime",root.toString(),"mode",live?"LIVE_AI_SEMANTIC":"LOCAL_SYNTHETIC_CODE_BASED");
-            urls.addProperty("presentation",presentationEnabled?app.origin()+"/presentation":"");
-            urls.addProperty("entry",app.origin()+(presentationEnabled?"/presentation":"/timesale"));
+            urls.addProperty("presentation",presentationEnabled?operations.origin()+"/":"");
+            urls.addProperty("legacy_presentation",presentationEnabled?app.origin()+"/presentation":"");
+            urls.addProperty("entry",operations.origin()+"/");
             urls.addProperty("slack_self_enabled",Boolean.getBoolean("voc.timesale.slack-self"));
             urls.addProperty("ai_profile",System.getProperty("voc.timesale.ai.profile","legacy"));
             urls.addProperty("classification_workers",live?4:0);urls.addProperty("analysis_workers",live?1:0);

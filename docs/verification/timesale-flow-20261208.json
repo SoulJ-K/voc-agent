@@ -1,282 +1,584 @@
 {
-  "schema_version": 1,
-  "checked_at": "2026-12-08T01:08:40.192526+00:00",
-  "base_commit": "9c76f2e40adab6f13be17dcd1cc55748dbb79b8b",
-  "scope": "타임세일 문의 자동 유입·AI 이슈 감지·담당자 멘션 알림·규칙 승인·고객별 일괄 답변",
-  "synthetic_final_integration": true,
-  "external_AI_calls_during_final_checks": 0,
-  "real_Slack_sends_during_final_checks": 0,
-  "commands": [
-    {
-      "name": "compile",
+  "schema_version": 2,
+  "initial_feature_commit": "e27636898b150f86020c89e704be6e59e1d085bc",
+  "initial_feature_verification": {
+    "schema_version": 1,
+    "checked_at": "2026-12-08T01:08:40.192526+00:00",
+    "base_commit": "9c76f2e40adab6f13be17dcd1cc55748dbb79b8b",
+    "scope": "타임세일 문의 자동 유입·AI 이슈 감지·담당자 멘션 알림·규칙 승인·고객별 일괄 답변",
+    "synthetic_final_integration": true,
+    "external_AI_calls_during_final_checks": 0,
+    "real_Slack_sends_during_final_checks": 0,
+    "commands": [
+      {
+        "name": "compile",
+        "exit": 0,
+        "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "TimesaleSlackTest",
+        "exit": 0,
+        "output_sha256": "e6f116551a5a20a79220967d1b3ab8145faacb96ff88cff25fcba0f2d91b94bb"
+      },
+      {
+        "name": "TimesaleSlackBoundaryTest",
+        "exit": 0,
+        "output_sha256": "8badaaca39589d608f11c2c05312bb4b3fb8556230a626bd9078980c66320c0c"
+      },
+      {
+        "name": "TimesaleSlackBootstrapTest",
+        "exit": 0,
+        "output_sha256": "98c18ce366c03bb8e062e5a14b1711dc3e5a8bc7ae2c27147008e5b79961c0d0"
+      },
+      {
+        "name": "TimesalePresentationTest",
+        "exit": 0,
+        "output_sha256": "9299c7e10be031d462270269e4571133e4285729e24e23db5c5bea16f9706468"
+      },
+      {
+        "name": "TimesaleAiCompactTest",
+        "exit": 0,
+        "output_sha256": "ff60c61c6263ffc3a49d003a515423aa92b8252006c5bf6ebf327a1a06e03732"
+      },
+      {
+        "name": "TimesaleFastProfileTest",
+        "exit": 0,
+        "output_sha256": "c02c79def9e445515a504715b437c7de70840dba68cd1694b6a52e795eb86fe7"
+      },
+      {
+        "name": "TimesaleBulkReplyTest",
+        "exit": 0,
+        "output_sha256": "c97217c5aa0f13922adb66453740b3a5bdc1dbced424d8e31262a91040ca320f"
+      },
+      {
+        "name": "TimesaleBulkBoundaryTest",
+        "exit": 0,
+        "output_sha256": "65be46557b29bef9ca0746182f6605a766faee699c9f8b4760482c4580576deb"
+      },
+      {
+        "name": "TimesalePublicReplyTest",
+        "exit": 0,
+        "output_sha256": "31ceafff34ff8090fd80b04278444b0f18ca0c1f0b7731429f38937be0086661"
+      },
+      {
+        "name": "TimesaleCustomerReplyBoundaryTest",
+        "exit": 0,
+        "output_sha256": "1db8b9afc558ec80c545f81b6ead5e1f8af21fdc24a3aa3ce85c12b3151f3de9"
+      },
+      {
+        "name": "TimesaleAutomationTest",
+        "exit": 0,
+        "output_sha256": "0ae99b6ae12ef72d6a0c374b4e29a0f5f4b78937f46f1b1869128daedb35df01"
+      },
+      {
+        "name": "TimesaleApprovalBoundaryTest",
+        "exit": 0,
+        "output_sha256": "2e34d5a49c6db1476baea8cf868050f180b229708076dbd166fd797e5df3b203"
+      },
+      {
+        "name": "TimesaleStreamingTest",
+        "exit": 0,
+        "output_sha256": "a04b80f599a23dd971413307682cadeeae14495a8d92a492d9c199efee4f34e5"
+      },
+      {
+        "name": "TimesaleStateStoreTest",
+        "exit": 0,
+        "output_sha256": "a87e384645d3fe01539313ae16c89f329220b13a3f6c910c62994ba0e4c0ea5b"
+      },
+      {
+        "name": "TimesaleAiTest",
+        "exit": 0,
+        "output_sha256": "bb29377a1e526407a1428395299e2939d0d01ed62c1baf8dfb3e28688619a01c"
+      },
+      {
+        "name": "TimesaleCorpusTest",
+        "exit": 0,
+        "output_sha256": "5a2231ceb1f54a41532046a964ed3295697cd8385f7314fc6679a354948f6ee4"
+      },
+      {
+        "name": "TimesaleAiFlowTest",
+        "exit": 0,
+        "output_sha256": "573c4cd8e1f421b400d4b0ed213233d6c077f80bfb60259b1e771523c12aeb23"
+      },
+      {
+        "name": "TimesaleDetectorTest",
+        "exit": 0,
+        "output_sha256": "6c215593b903af14f1c6f700d2574fc54891b5bce93100796561fda7a47421d0"
+      },
+      {
+        "name": "TimesaleRulesTest",
+        "exit": 0,
+        "output_sha256": "c2ef741e02bfbe94e7da0e0a5c14995365749433f7004346ffd2e4f233e718b3"
+      },
+      {
+        "name": "TimesaleFlowTest",
+        "exit": 0,
+        "output_sha256": "d256c35c500f3a87055be23b55a55c975b0fd3058bbc427be4aee3be5a6ccdf8"
+      },
+      {
+        "name": "TimesaleHttpTest",
+        "exit": 0,
+        "output_sha256": "610ae7e3897379b5c9c8f9feb8d937d85c21961b3b2fa6cd619f6b1ad02bce0b"
+      },
+      {
+        "name": "TimesaleRecoveryTest",
+        "exit": 0,
+        "output_sha256": "cef40b36748d3de5c91661122706c91eb4772e6e28145fd2c03e52b195d25fcc"
+      },
+      {
+        "name": "ResolutionPortalTest",
+        "exit": 0,
+        "output_sha256": "ab289850ff8b0eab480ec2eb96be06b880219e349957afc03dbee261e07d1597"
+      },
+      {
+        "name": "ConsoleIntakeIntegrationTest",
+        "exit": 0,
+        "output_sha256": "2759d7e4ecb4b333a557939393efa02889f26d4ab31a1087f27960b29549869e"
+      },
+      {
+        "name": "ConsoleConnectedTest",
+        "exit": 0,
+        "output_sha256": "18fb2964c1a832a532b9e0bcfebf96ef0db10c7d30d6f4517a32303fb4a1864a"
+      },
+      {
+        "name": "CustomerIntakeTest",
+        "exit": 0,
+        "output_sha256": "6074bbb41e74692e92ecbf8781dc9a84a47b7b4310dde6114aa3cb85b3419573"
+      },
+      {
+        "name": "StaffManagementTest",
+        "exit": 0,
+        "output_sha256": "a85d6846f37dc71005ee05e6d96079e0e8e6394e8238c0bf7fae6c8a521b0ea9"
+      },
+      {
+        "name": "StaffNotificationsTest",
+        "exit": 0,
+        "output_sha256": "f1b9af0971d810a7bcc0c3c139a565d766e99a8a83ea58a0bc000bd1994e2cbe"
+      },
+      {
+        "name": "MainDevelopmentIntegrationTest",
+        "exit": 0,
+        "output_sha256": "36235b20d5b4d45e5db0d61e70d219526bc8c95418a332d58988d5da48ee2ecf"
+      },
+      {
+        "name": "CaseRevisionTest",
+        "exit": 0,
+        "output_sha256": "c4560c69147e1a6ce9653d264f7d914cc6dae321a6a465dea29ffc8adb97d6ae"
+      },
+      {
+        "name": "ResolutionOperationsTest",
+        "exit": 0,
+        "output_sha256": "ed72d1a8b9df87e7753e7e7a3bd229521ea6964ec2e3c783a92708e98ad04a1f"
+      },
+      {
+        "name": "ResolutionEngineBridgeTest",
+        "exit": 0,
+        "output_sha256": "72143cedd3991481558bade739982bd0d66d37ea9e12f2bb87499c395b16cd32"
+      },
+      {
+        "name": "ServerAiModelTest",
+        "exit": 0,
+        "output_sha256": "d87f5460764232a7ea926405e749f84426550ed69987b12dbab1ee1028370a5e"
+      },
+      {
+        "name": "PublicVocServerTest",
+        "exit": 0,
+        "output_sha256": "1779e8eefe73187c388288f822c6de78016dc09643cbab1c41604d0dd1c9bc49"
+      },
+      {
+        "name": "LocalApiRunnerTest",
+        "exit": 0,
+        "output_sha256": "b1d4477cf9ef6bfc22912ee13cd290688d54cf7755b172fe30944118bf17e0d7"
+      },
+      {
+        "name": "node",
+        "exit": 0,
+        "output_sha256": "42976b3fbc87f828de3546a59d374c034250a007c5b1d1e278d5dcfab1e73ea6"
+      }
+    ],
+    "java_suites": 35,
+    "node_tests": 123,
+    "final_node_after_whitespace_cleanup": {
       "exit": 0,
-      "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      "output_sha256": "ec046d0b4a43f7d02afaa54255d409d0a6cbff0c819f9227b22661aa24b4f790"
     },
-    {
-      "name": "TimesaleSlackTest",
-      "exit": 0,
-      "output_sha256": "e6f116551a5a20a79220967d1b3ab8145faacb96ff88cff25fcba0f2d91b94bb"
+    "behavior_verified": [
+      "19건에서는 알림 없음, 20건 확인 시 분석과 독립적으로 최초 알림",
+      "최초·분석·최종 건수 수정에 승인된 수신자 멘션 유지; AI가 만든 멘션과 링크는 일반 글자 처리",
+      "실제 23·37·83·100건 표시 및 별도 20건 기준 문장",
+      "수정 중 도착한 최종 건수 보존, 최초 발송 1회와 허용된 같은 메시지 수정 최대 2회",
+      "구 정책의 1회 수정 제한 유지, 기한·수신자 변경 차단, 결과 불명·재시작 자동 재전송 없음",
+      "발표 화면 자동 예약·유입 및 새로고침 중복 방지",
+      "규칙 승인 뒤 적용·독립 결과 확인·초안 준비, 검토한 고객별 답변 일괄 등록",
+      "기존 문의 변경·주문 정정·마감·고객 답변 자동 갱신 보존"
+    ],
+    "prior_live_demo_evidence": {
+      "checked_before_this_main_integration": true,
+      "real_AI_grouped_100_synthetic_inquiries": true,
+      "real_Slack_initial_and_analysis_update_independently_read": true,
+      "actual_Slack_link_click_then_rule_approval_and_100_customer_replies": true,
+      "product_specific_prices_checked": {
+        "knit": 28000,
+        "denim": 41300
+      },
+      "actual_self_mention_manually_resent": true,
+      "automatic_self_mention_on_this_final_source": "synthetic transport verified; no additional real alert sent",
+      "final_count_second_update_on_this_final_source": "synthetic transport verified",
+      "screenshots_raw_runs_private_messages_and_credentials": "excluded from commit"
     },
-    {
-      "name": "TimesaleSlackBoundaryTest",
-      "exit": 0,
-      "output_sha256": "8badaaca39589d608f11c2c05312bb4b3fb8556230a626bd9078980c66320c0c"
-    },
-    {
-      "name": "TimesaleSlackBootstrapTest",
-      "exit": 0,
-      "output_sha256": "98c18ce366c03bb8e062e5a14b1711dc3e5a8bc7ae2c27147008e5b79961c0d0"
-    },
-    {
-      "name": "TimesalePresentationTest",
-      "exit": 0,
-      "output_sha256": "9299c7e10be031d462270269e4571133e4285729e24e23db5c5bea16f9706468"
-    },
-    {
-      "name": "TimesaleAiCompactTest",
-      "exit": 0,
-      "output_sha256": "ff60c61c6263ffc3a49d003a515423aa92b8252006c5bf6ebf327a1a06e03732"
-    },
-    {
-      "name": "TimesaleFastProfileTest",
-      "exit": 0,
-      "output_sha256": "c02c79def9e445515a504715b437c7de70840dba68cd1694b6a52e795eb86fe7"
-    },
-    {
-      "name": "TimesaleBulkReplyTest",
-      "exit": 0,
-      "output_sha256": "c97217c5aa0f13922adb66453740b3a5bdc1dbced424d8e31262a91040ca320f"
-    },
-    {
-      "name": "TimesaleBulkBoundaryTest",
-      "exit": 0,
-      "output_sha256": "65be46557b29bef9ca0746182f6605a766faee699c9f8b4760482c4580576deb"
-    },
-    {
-      "name": "TimesalePublicReplyTest",
-      "exit": 0,
-      "output_sha256": "31ceafff34ff8090fd80b04278444b0f18ca0c1f0b7731429f38937be0086661"
-    },
-    {
-      "name": "TimesaleCustomerReplyBoundaryTest",
-      "exit": 0,
-      "output_sha256": "1db8b9afc558ec80c545f81b6ead5e1f8af21fdc24a3aa3ce85c12b3151f3de9"
-    },
-    {
-      "name": "TimesaleAutomationTest",
-      "exit": 0,
-      "output_sha256": "0ae99b6ae12ef72d6a0c374b4e29a0f5f4b78937f46f1b1869128daedb35df01"
-    },
-    {
-      "name": "TimesaleApprovalBoundaryTest",
-      "exit": 0,
-      "output_sha256": "2e34d5a49c6db1476baea8cf868050f180b229708076dbd166fd797e5df3b203"
-    },
-    {
-      "name": "TimesaleStreamingTest",
-      "exit": 0,
-      "output_sha256": "a04b80f599a23dd971413307682cadeeae14495a8d92a492d9c199efee4f34e5"
-    },
-    {
-      "name": "TimesaleStateStoreTest",
-      "exit": 0,
-      "output_sha256": "a87e384645d3fe01539313ae16c89f329220b13a3f6c910c62994ba0e4c0ea5b"
-    },
-    {
-      "name": "TimesaleAiTest",
-      "exit": 0,
-      "output_sha256": "bb29377a1e526407a1428395299e2939d0d01ed62c1baf8dfb3e28688619a01c"
-    },
-    {
-      "name": "TimesaleCorpusTest",
-      "exit": 0,
-      "output_sha256": "5a2231ceb1f54a41532046a964ed3295697cd8385f7314fc6679a354948f6ee4"
-    },
-    {
-      "name": "TimesaleAiFlowTest",
-      "exit": 0,
-      "output_sha256": "573c4cd8e1f421b400d4b0ed213233d6c077f80bfb60259b1e771523c12aeb23"
-    },
-    {
-      "name": "TimesaleDetectorTest",
-      "exit": 0,
-      "output_sha256": "6c215593b903af14f1c6f700d2574fc54891b5bce93100796561fda7a47421d0"
-    },
-    {
-      "name": "TimesaleRulesTest",
-      "exit": 0,
-      "output_sha256": "c2ef741e02bfbe94e7da0e0a5c14995365749433f7004346ffd2e4f233e718b3"
-    },
-    {
-      "name": "TimesaleFlowTest",
-      "exit": 0,
-      "output_sha256": "d256c35c500f3a87055be23b55a55c975b0fd3058bbc427be4aee3be5a6ccdf8"
-    },
-    {
-      "name": "TimesaleHttpTest",
-      "exit": 0,
-      "output_sha256": "610ae7e3897379b5c9c8f9feb8d937d85c21961b3b2fa6cd619f6b1ad02bce0b"
-    },
-    {
-      "name": "TimesaleRecoveryTest",
-      "exit": 0,
-      "output_sha256": "cef40b36748d3de5c91661122706c91eb4772e6e28145fd2c03e52b195d25fcc"
-    },
-    {
-      "name": "ResolutionPortalTest",
-      "exit": 0,
-      "output_sha256": "ab289850ff8b0eab480ec2eb96be06b880219e349957afc03dbee261e07d1597"
-    },
-    {
-      "name": "ConsoleIntakeIntegrationTest",
-      "exit": 0,
-      "output_sha256": "2759d7e4ecb4b333a557939393efa02889f26d4ab31a1087f27960b29549869e"
-    },
-    {
-      "name": "ConsoleConnectedTest",
-      "exit": 0,
-      "output_sha256": "18fb2964c1a832a532b9e0bcfebf96ef0db10c7d30d6f4517a32303fb4a1864a"
-    },
-    {
-      "name": "CustomerIntakeTest",
-      "exit": 0,
-      "output_sha256": "6074bbb41e74692e92ecbf8781dc9a84a47b7b4310dde6114aa3cb85b3419573"
-    },
-    {
-      "name": "StaffManagementTest",
-      "exit": 0,
-      "output_sha256": "a85d6846f37dc71005ee05e6d96079e0e8e6394e8238c0bf7fae6c8a521b0ea9"
-    },
-    {
-      "name": "StaffNotificationsTest",
-      "exit": 0,
-      "output_sha256": "f1b9af0971d810a7bcc0c3c139a565d766e99a8a83ea58a0bc000bd1994e2cbe"
-    },
-    {
-      "name": "MainDevelopmentIntegrationTest",
-      "exit": 0,
-      "output_sha256": "36235b20d5b4d45e5db0d61e70d219526bc8c95418a332d58988d5da48ee2ecf"
-    },
-    {
-      "name": "CaseRevisionTest",
-      "exit": 0,
-      "output_sha256": "c4560c69147e1a6ce9653d264f7d914cc6dae321a6a465dea29ffc8adb97d6ae"
-    },
-    {
-      "name": "ResolutionOperationsTest",
-      "exit": 0,
-      "output_sha256": "ed72d1a8b9df87e7753e7e7a3bd229521ea6964ec2e3c783a92708e98ad04a1f"
-    },
-    {
-      "name": "ResolutionEngineBridgeTest",
-      "exit": 0,
-      "output_sha256": "72143cedd3991481558bade739982bd0d66d37ea9e12f2bb87499c395b16cd32"
-    },
-    {
-      "name": "ServerAiModelTest",
-      "exit": 0,
-      "output_sha256": "d87f5460764232a7ea926405e749f84426550ed69987b12dbab1ee1028370a5e"
-    },
-    {
-      "name": "PublicVocServerTest",
-      "exit": 0,
-      "output_sha256": "1779e8eefe73187c388288f822c6de78016dc09643cbab1c41604d0dd1c9bc49"
-    },
-    {
-      "name": "LocalApiRunnerTest",
-      "exit": 0,
-      "output_sha256": "b1d4477cf9ef6bfc22912ee13cd290688d54cf7755b172fe30944118bf17e0d7"
-    },
-    {
-      "name": "node",
-      "exit": 0,
-      "output_sha256": "42976b3fbc87f828de3546a59d374c034250a007c5b1d1e278d5dcfab1e73ea6"
+    "selected_source_sha256": {
+      "docs/development/timesale-local-demo.md": "4ffe45d242d0654d09b72b360e7eca91363c2be4a24aa181087b08e0be2894f3",
+      "tools/voc-intake/run-timesale-local.sh": "a823d005b40e9908a726fc6ee35a0c4418b83c6209bc7f229b200d99d3018780",
+      "tools/voc-intake/src/CustomerIntakeConnection.java": "6475d211418f50d7ec2109c2820b991642a362ba10afeb12eb7ceb0b7aa5607a",
+      "tools/voc-intake/src/ResolutionWorkflow.java": "34544e4ec32b353b0c75cc8d18773b5014017e4c56b84eefaf1aab521986c808",
+      "tools/voc-intake/src/StaffNotifications.java": "b2c6ecd663ea710ea32b8e3a4388ca04887814c4029e2d336db10a1e2d67246e",
+      "tools/voc-intake/src/TimesaleAi.java": "d94563a6b6e2746f102b60fb45c6550d73e2c5ca11bd08ee0784166d89a9f5e9",
+      "tools/voc-intake/src/TimesaleBulkReplies.java": "8eab297c946a71265639f0d641f8e6fecfebcacc219664283729df0f81815484",
+      "tools/voc-intake/src/TimesaleCorpus.java": "c71622e96ca03fb047a85847ad5481b3a467cc206ff52702b9dbbc91311c35d2",
+      "tools/voc-intake/src/TimesaleDemoApp.java": "d158f90c8edfe66b09e872dfb9f8b4802acd9e8daf64aa469cd426c1793b3657",
+      "tools/voc-intake/src/TimesaleDemoService.java": "5d07ff53024ff6781c40696089dc76a6555864369a2557aa88dbe0f6cc26f6d0",
+      "tools/voc-intake/src/TimesaleDetector.java": "0661f0da5b60040db1f9c19c0cf94d29040f20bc612feca097fe80ad637842ce",
+      "tools/voc-intake/src/TimesalePresentation.java": "88caed13eb235c401fec01b9e88b2982053e2f06a38ee553d337139a099acda5",
+      "tools/voc-intake/src/TimesaleRules.java": "c6442c8d0608a2b4e1ea67c287e54e964f4d15cf89a07b563bc6ac87ceb630f9",
+      "tools/voc-intake/src/TimesaleSlackBootstrap.java": "e9616c579659e2f9f03961e21e716b1f648bec5c9d79f7b554feb660ad53bf48",
+      "tools/voc-intake/src/TimesaleSlackNotifications.java": "7480cddf3c26a2cbc06d1c7d72b580a2d4a3e071b50284c88ccbc52bae749a21",
+      "tools/voc-intake/src/TimesaleStateStore.java": "27e8f2d37e825ccffd4986219f5d62a11329591d0875fef932c52366db7fc388",
+      "tools/voc-intake/test/IntakeConnectionTest.cjs": "b5747650f1f8c352aa036e73b91d58d034bc39305753507305738e398edcdbb8",
+      "tools/voc-intake/test/ResolutionPortalTest.java": "5a380473b9dc2ddc55c3d1aa6f718ead38d5736e5c95ddd6a464c76778dde09c",
+      "tools/voc-intake/test/TimesaleAiCompactTest.java": "0ea10d4b8e7ed2a87f10c0d0ebff7a1a963bd0e1997534571628913b46952b54",
+      "tools/voc-intake/test/TimesaleAiFlowTest.java": "df916a4d257c49a04fed62bef272c987c6a769b181b2e9cb8636ebc4ffd65db6",
+      "tools/voc-intake/test/TimesaleAiLiveProbe.java": "4aadd950fb1092ed243de70a8b759ae7692b5e25df8735061ef866a3b7e637c5",
+      "tools/voc-intake/test/TimesaleAiNegativeLiveProbe.java": "e6d7d016b17783da5402faff6ee4b25a4b199b6cff4fabce3d4da81d39fa4988",
+      "tools/voc-intake/test/TimesaleAiTest.java": "70366d0504cbfd935c664c6e8667f8da13693aa099e0acc44993c59179e42aaf",
+      "tools/voc-intake/test/TimesaleApprovalBoundaryTest.java": "fea55a70faa10a62297973e3cae236679d01450fc643f25ac0a5aa208a42bf50",
+      "tools/voc-intake/test/TimesaleAutomationTest.java": "6c403cbf8ec50648ea175cc70691d7b434235c5ee39801b6df95f680a732319d",
+      "tools/voc-intake/test/TimesaleBulkBoundaryTest.java": "721d870987517a272163f210d60df946605acf378f323882ead19c599b0f1641",
+      "tools/voc-intake/test/TimesaleBulkReplyTest.java": "fb569890aa5d300d05972f1b534bb26a5fc86753fafa2e07ef3170a59cc64d4a",
+      "tools/voc-intake/test/TimesaleBulkUiTest.cjs": "af12a8a6e4fe2121bf9522f0673e568da3e4622d0624db261d3753902dcfe43f",
+      "tools/voc-intake/test/TimesaleCorpusTest.java": "5dbf050e70db6d8d4baafcd8e07eab16b0c6fa71cce812f27b1812e49af75720",
+      "tools/voc-intake/test/TimesaleCustomerReplyBoundaryTest.java": "d592dbdc67856dc55ec6a783039638ea9269412b7da7ad31432b0de0e24055a8",
+      "tools/voc-intake/test/TimesaleDetectorTest.java": "2269c527e9d1bad332e6cbfb750011615249b67d28d0fec9a0ae0a3e0e3bbbf1",
+      "tools/voc-intake/test/TimesaleFastNegativeLiveProbe.java": "16848934b69d10b4a19ff0df6a5a542216dad63e25d646792926492f018aea1b",
+      "tools/voc-intake/test/TimesaleFastProfileTest.java": "1dcf3b2000552fca44153331fe4742c9c134354f48d4ae2c0887ac5ffadcd35d",
+      "tools/voc-intake/test/TimesaleFlowTest.java": "091b8165d6b4fe579e076c2c4b7314e930d5b7670953b87dafd6d551c3acddd7",
+      "tools/voc-intake/test/TimesaleHttpTest.java": "ce18d6aa3a94c67a49c1f3597c8b31f6d5ddfe2dd86d817d4e553a21fcd919cb",
+      "tools/voc-intake/test/TimesalePresentationTest.java": "be95bec2f9dcba73951f1ff035ab85ca88fc7073f78ee6612d2849296de69377",
+      "tools/voc-intake/test/TimesalePresentationUiTest.cjs": "22f8dd49a9563156defc5f17e5afc6ee6f3345ee5eff3d57b6b73a22d77227f1",
+      "tools/voc-intake/test/TimesalePreview.java": "7a08d2739e4cf0c9cad19f6e37a7f1b2b512872a7151d2b4be1bcf8f7385b873",
+      "tools/voc-intake/test/TimesalePublicReplyTest.java": "8b64662733c3badc1a2a9f5f0427c58ce90d0e5ef7e0a9044062de3262eb1dd1",
+      "tools/voc-intake/test/TimesaleRecoveryTest.java": "5e5bb4ffb2807ffab70379a07f00a8e2c298db9167cc63b4b4951259af668e9f",
+      "tools/voc-intake/test/TimesaleRulesTest.java": "039e098b13871908b2180039f237421350866f8cd474c55b7121d1d18081e0eb",
+      "tools/voc-intake/test/TimesaleSlackBootstrapTest.java": "c59fbc885da6e7c11e045ee3bee37d6b0109168652e0cb4add57a5e5430fc1e1",
+      "tools/voc-intake/test/TimesaleSlackBoundaryTest.java": "a759abefbd29cedfe727e3f24199b5c0058732997d4346718df25c02a628bfc0",
+      "tools/voc-intake/test/TimesaleSlackTest.java": "a1439a5e4cdcb988162d7630ce13c137ed864c3f0b49dee352bee2792f1d996f",
+      "tools/voc-intake/test/TimesaleSlackUiTest.cjs": "01dced1344e432a2d6da40790569688c04bb7930f360accfa205f6f82f7fc790",
+      "tools/voc-intake/test/TimesaleStateStoreTest.java": "70501119ddb78d317d31b240f0544e845f4dbfcd2f73954c092fd532fb409c90",
+      "tools/voc-intake/test/TimesaleStreamingTest.java": "a488d9b23ab09d00aee040e8657132ef0da6bee309e3c3cc5f6365d5c09b821e",
+      "tools/voc-intake/test/TimesaleUiTest.cjs": "4f9f5ea0a281971f683951ebc46498a63d16c6217502c0ce8322d0e541a8c8d2",
+      "tools/voc-intake/test/customer-intake-ui.test.cjs": "955ba4a4c372a688f0b91a04ff18cb1fdb84f1e64ee53c0ea910797bb243a709",
+      "tools/voc-intake/ui/customer-storefront.js": "a59cb343aed6bfa38e1c8a578542c3def48c2f5441fe69c402addc5a129a32ff",
+      "tools/voc-intake/ui/timesale.css": "16f14c6a1033e0d6c8d153e5475f7f7a311026fff681f1bdc802398ce0e7db39",
+      "tools/voc-intake/ui/timesale.html": "1002e1578627a97a3c5c113221274f1e862b00c8d047f254f2397ffe18995409",
+      "tools/voc-intake/ui/timesale.js": "45308df8c043a1ef89d6971322eb0c0478e5e63058419ac84b4682baada683ca",
+      "tools/voc-intake/verify-timesale-local.sh": "d4750ccbcf8577115718c085909b7c5b37913b4095b00bbf3cb8975e88fb0ed9"
     }
-  ],
-  "java_suites": 35,
-  "node_tests": 123,
-  "final_node_after_whitespace_cleanup": {
-    "exit": 0,
-    "output_sha256": "ec046d0b4a43f7d02afaa54255d409d0a6cbff0c819f9227b22661aa24b4f790"
   },
-  "behavior_verified": [
-    "19건에서는 알림 없음, 20건 확인 시 분석과 독립적으로 최초 알림",
-    "최초·분석·최종 건수 수정에 승인된 수신자 멘션 유지; AI가 만든 멘션과 링크는 일반 글자 처리",
-    "실제 23·37·83·100건 표시 및 별도 20건 기준 문장",
-    "수정 중 도착한 최종 건수 보존, 최초 발송 1회와 허용된 같은 메시지 수정 최대 2회",
-    "구 정책의 1회 수정 제한 유지, 기한·수신자 변경 차단, 결과 불명·재시작 자동 재전송 없음",
-    "발표 화면 자동 예약·유입 및 새로고침 중복 방지",
-    "규칙 승인 뒤 적용·독립 결과 확인·초안 준비, 검토한 고객별 답변 일괄 등록",
-    "기존 문의 변경·주문 정정·마감·고객 답변 자동 갱신 보존"
-  ],
-  "prior_live_demo_evidence": {
-    "checked_before_this_main_integration": true,
-    "real_AI_grouped_100_synthetic_inquiries": true,
-    "real_Slack_initial_and_analysis_update_independently_read": true,
-    "actual_Slack_link_click_then_rule_approval_and_100_customer_replies": true,
-    "product_specific_prices_checked": {
-      "knit": 28000,
-      "denim": 41300
+  "workspace_entry_correction": {
+    "checked_at": "2026-12-08T01:42:46.097186+00:00",
+    "base_commit": "e27636898b150f86020c89e704be6e59e1d085bc",
+    "entry": "existing VOC operations console /",
+    "control_tab": "#timesale inside the same operations console",
+    "java_suites": 36,
+    "node_tests": 129,
+    "commands": [
+      {
+        "name": "compile",
+        "exit": 0,
+        "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "TimesaleWorkspaceTest",
+        "exit": 0,
+        "output_sha256": "7771e07d33c4fc185200e9e286891e8878944ff75f23be24bc5be2d739cd7f56"
+      },
+      {
+        "name": "TimesaleSlackTest",
+        "exit": 0,
+        "output_sha256": "e6f116551a5a20a79220967d1b3ab8145faacb96ff88cff25fcba0f2d91b94bb"
+      },
+      {
+        "name": "TimesaleSlackBoundaryTest",
+        "exit": 0,
+        "output_sha256": "8badaaca39589d608f11c2c05312bb4b3fb8556230a626bd9078980c66320c0c"
+      },
+      {
+        "name": "TimesaleSlackBootstrapTest",
+        "exit": 0,
+        "output_sha256": "98c18ce366c03bb8e062e5a14b1711dc3e5a8bc7ae2c27147008e5b79961c0d0"
+      },
+      {
+        "name": "TimesalePresentationTest",
+        "exit": 0,
+        "output_sha256": "9299c7e10be031d462270269e4571133e4285729e24e23db5c5bea16f9706468"
+      },
+      {
+        "name": "TimesaleAiCompactTest",
+        "exit": 0,
+        "output_sha256": "ff60c61c6263ffc3a49d003a515423aa92b8252006c5bf6ebf327a1a06e03732"
+      },
+      {
+        "name": "TimesaleFastProfileTest",
+        "exit": 0,
+        "output_sha256": "c02c79def9e445515a504715b437c7de70840dba68cd1694b6a52e795eb86fe7"
+      },
+      {
+        "name": "TimesaleBulkReplyTest",
+        "exit": 0,
+        "output_sha256": "c97217c5aa0f13922adb66453740b3a5bdc1dbced424d8e31262a91040ca320f"
+      },
+      {
+        "name": "TimesaleBulkBoundaryTest",
+        "exit": 0,
+        "output_sha256": "65be46557b29bef9ca0746182f6605a766faee699c9f8b4760482c4580576deb"
+      },
+      {
+        "name": "TimesalePublicReplyTest",
+        "exit": 0,
+        "output_sha256": "31ceafff34ff8090fd80b04278444b0f18ca0c1f0b7731429f38937be0086661"
+      },
+      {
+        "name": "TimesaleCustomerReplyBoundaryTest",
+        "exit": 0,
+        "output_sha256": "1db8b9afc558ec80c545f81b6ead5e1f8af21fdc24a3aa3ce85c12b3151f3de9"
+      },
+      {
+        "name": "TimesaleAutomationTest",
+        "exit": 0,
+        "output_sha256": "0ae99b6ae12ef72d6a0c374b4e29a0f5f4b78937f46f1b1869128daedb35df01"
+      },
+      {
+        "name": "TimesaleApprovalBoundaryTest",
+        "exit": 0,
+        "output_sha256": "2e34d5a49c6db1476baea8cf868050f180b229708076dbd166fd797e5df3b203"
+      },
+      {
+        "name": "TimesaleStreamingTest",
+        "exit": 0,
+        "output_sha256": "a04b80f599a23dd971413307682cadeeae14495a8d92a492d9c199efee4f34e5"
+      },
+      {
+        "name": "TimesaleStateStoreTest",
+        "exit": 0,
+        "output_sha256": "1772d9288b16b56984731837cf0c25b044c7609efead7e850c5066be371d55ea"
+      },
+      {
+        "name": "TimesaleAiTest",
+        "exit": 0,
+        "output_sha256": "bb29377a1e526407a1428395299e2939d0d01ed62c1baf8dfb3e28688619a01c"
+      },
+      {
+        "name": "TimesaleCorpusTest",
+        "exit": 0,
+        "output_sha256": "5a2231ceb1f54a41532046a964ed3295697cd8385f7314fc6679a354948f6ee4"
+      },
+      {
+        "name": "TimesaleAiFlowTest",
+        "exit": 0,
+        "output_sha256": "573c4cd8e1f421b400d4b0ed213233d6c077f80bfb60259b1e771523c12aeb23"
+      },
+      {
+        "name": "TimesaleDetectorTest",
+        "exit": 0,
+        "output_sha256": "6c215593b903af14f1c6f700d2574fc54891b5bce93100796561fda7a47421d0"
+      },
+      {
+        "name": "TimesaleRulesTest",
+        "exit": 0,
+        "output_sha256": "c2ef741e02bfbe94e7da0e0a5c14995365749433f7004346ffd2e4f233e718b3"
+      },
+      {
+        "name": "TimesaleFlowTest",
+        "exit": 0,
+        "output_sha256": "d256c35c500f3a87055be23b55a55c975b0fd3058bbc427be4aee3be5a6ccdf8"
+      },
+      {
+        "name": "TimesaleHttpTest",
+        "exit": 0,
+        "output_sha256": "610ae7e3897379b5c9c8f9feb8d937d85c21961b3b2fa6cd619f6b1ad02bce0b"
+      },
+      {
+        "name": "TimesaleRecoveryTest",
+        "exit": 0,
+        "output_sha256": "cef40b36748d3de5c91661122706c91eb4772e6e28145fd2c03e52b195d25fcc"
+      },
+      {
+        "name": "ResolutionPortalTest",
+        "exit": 0,
+        "output_sha256": "ab289850ff8b0eab480ec2eb96be06b880219e349957afc03dbee261e07d1597"
+      },
+      {
+        "name": "ConsoleIntakeIntegrationTest",
+        "exit": 0,
+        "output_sha256": "b1fab88427e4325ca46c1d73940dccf9b4634d8ededf8304fc72bbdc76734448"
+      },
+      {
+        "name": "ConsoleConnectedTest",
+        "exit": 0,
+        "output_sha256": "18fb2964c1a832a532b9e0bcfebf96ef0db10c7d30d6f4517a32303fb4a1864a"
+      },
+      {
+        "name": "CustomerIntakeTest",
+        "exit": 0,
+        "output_sha256": "6074bbb41e74692e92ecbf8781dc9a84a47b7b4310dde6114aa3cb85b3419573"
+      },
+      {
+        "name": "StaffManagementTest",
+        "exit": 0,
+        "output_sha256": "a85d6846f37dc71005ee05e6d96079e0e8e6394e8238c0bf7fae6c8a521b0ea9"
+      },
+      {
+        "name": "StaffNotificationsTest",
+        "exit": 0,
+        "output_sha256": "f1b9af0971d810a7bcc0c3c139a565d766e99a8a83ea58a0bc000bd1994e2cbe"
+      },
+      {
+        "name": "MainDevelopmentIntegrationTest",
+        "exit": 0,
+        "output_sha256": "36235b20d5b4d45e5db0d61e70d219526bc8c95418a332d58988d5da48ee2ecf"
+      },
+      {
+        "name": "CaseRevisionTest",
+        "exit": 0,
+        "output_sha256": "c4560c69147e1a6ce9653d264f7d914cc6dae321a6a465dea29ffc8adb97d6ae"
+      },
+      {
+        "name": "ResolutionOperationsTest",
+        "exit": 0,
+        "output_sha256": "ed72d1a8b9df87e7753e7e7a3bd229521ea6964ec2e3c783a92708e98ad04a1f"
+      },
+      {
+        "name": "ResolutionEngineBridgeTest",
+        "exit": 0,
+        "output_sha256": "72143cedd3991481558bade739982bd0d66d37ea9e12f2bb87499c395b16cd32"
+      },
+      {
+        "name": "ServerAiModelTest",
+        "exit": 0,
+        "output_sha256": "d87f5460764232a7ea926405e749f84426550ed69987b12dbab1ee1028370a5e"
+      },
+      {
+        "name": "PublicVocServerTest",
+        "exit": 0,
+        "output_sha256": "1779e8eefe73187c388288f822c6de78016dc09643cbab1c41604d0dd1c9bc49"
+      },
+      {
+        "name": "LocalApiRunnerTest",
+        "exit": 0,
+        "output_sha256": "b1d4477cf9ef6bfc22912ee13cd290688d54cf7755b172fe30944118bf17e0d7"
+      },
+      {
+        "name": "node",
+        "exit": 0,
+        "output_sha256": "020b97c89b1aa59b51aa47a99e2b585203734cd86c32eb956bc5fc58c0a70355"
+      }
+    ],
+    "final_frontend_after_visual_polish": {
+      "exit": 0,
+      "output_sha256": "f7a116e91770bc9725e9af68f42eac1050e8e068d22e2f79df82aa8ed903e278"
     },
-    "actual_self_mention_manually_resent": true,
-    "automatic_self_mention_on_this_final_source": "synthetic transport verified; no additional real alert sent",
-    "final_count_second_update_on_this_final_source": "synthetic transport verified",
-    "screenshots_raw_runs_private_messages_and_credentials": "excluded from commit"
+    "live_end_to_end": {
+      "operating_room_is_entry": true,
+      "list_before_control_tab_observed": true,
+      "tab_appeared_at_six_received_zero_classified": true,
+      "actual_AI_confirmed": 100,
+      "rule_approved_inside_workspace": true,
+      "automatic_resolution_and_drafts": 100,
+      "bulk_replies_registered_inside_workspace": 100,
+      "public_customer_answers": 100,
+      "product_counts": {
+        "소프트 립 니트": 52,
+        "스트레이트 데님": 48
+      },
+      "same_case_ids_preserved": true,
+      "all_product_prices_match": true,
+      "Slack_post_count": 1,
+      "same_message_updates": 2,
+      "wire_self_mention_in_all_phases": true,
+      "Slack_link_returns_to_same_workspace_tab": true,
+      "no_Slack_resend_on_reload_or_approval": true,
+      "customer_before_and_after_observed": true,
+      "list_filter_survives_control_tab_navigation": true,
+      "manual_generator_hidden_inside_control": true,
+      "customer_email_SMS_and_real_financial_actions": false
+    },
+    "wire_self_mention_and_normalized_Slack_readback_verified": true,
+    "Slack_pinned_cross_site_document_navigation": 200,
+    "cross_site_background_API_denied": 403,
+    "source_sha256": {
+      "docs/design/voc-console-baseline/app.js": "dfddabfd67dc63ae00e9c0f363bea33818352a486284ae81a79401f545199359",
+      "docs/design/voc-console-baseline/connected.js": "c482427c51ea207d94a6f733fe02dff82fd99ad8450d89ea6b40fe4d61406767",
+      "docs/design/voc-console-baseline/index.html": "ebb61fa67c54ac4d836a906f4d45f30f5ae496f52fe6df07f1316c7919235d70",
+      "docs/design/voc-console-baseline/styles.css": "18e304bde959493313f35d6774e111155d901f5418f92421a6469724e360234b",
+      "docs/design/voc-console-baseline/timesale-workspace.js": "59166cd5d4932467a1361d9c9910c890d40ff49dc7af444bd1410453fcab9279",
+      "docs/development/timesale-local-demo.md": "56004a21ab9ccaa9f37d2a5c5577cc97aa20b79645f2cc5d7358198bb7a14d83",
+      "tools/voc-intake/run-timesale-local.sh": "a823d005b40e9908a726fc6ee35a0c4418b83c6209bc7f229b200d99d3018780",
+      "tools/voc-intake/src/CustomerIntakeConnection.java": "6475d211418f50d7ec2109c2820b991642a362ba10afeb12eb7ceb0b7aa5607a",
+      "tools/voc-intake/src/InquiryConsole.java": "0f1d4b1235ef84c967ed21ec6bb6f4b3729405d47d5d851fc673d9f6b433975c",
+      "tools/voc-intake/src/InquiryPortal.java": "17c836676e14a98a40c0f0ed74e452d52014bcfe733c37d878abb6db148bafef",
+      "tools/voc-intake/src/ResolutionWorkflow.java": "34544e4ec32b353b0c75cc8d18773b5014017e4c56b84eefaf1aab521986c808",
+      "tools/voc-intake/src/StaffNotifications.java": "b2c6ecd663ea710ea32b8e3a4388ca04887814c4029e2d336db10a1e2d67246e",
+      "tools/voc-intake/src/TimesaleAi.java": "d94563a6b6e2746f102b60fb45c6550d73e2c5ca11bd08ee0784166d89a9f5e9",
+      "tools/voc-intake/src/TimesaleBulkReplies.java": "8eab297c946a71265639f0d641f8e6fecfebcacc219664283729df0f81815484",
+      "tools/voc-intake/src/TimesaleCorpus.java": "c71622e96ca03fb047a85847ad5481b3a467cc206ff52702b9dbbc91311c35d2",
+      "tools/voc-intake/src/TimesaleDemoApp.java": "6c7b850d2d254f2bef073da02884ca08fd5053fc88a6f49b383e8f36694e5395",
+      "tools/voc-intake/src/TimesaleDemoService.java": "5d07ff53024ff6781c40696089dc76a6555864369a2557aa88dbe0f6cc26f6d0",
+      "tools/voc-intake/src/TimesaleDetector.java": "0661f0da5b60040db1f9c19c0cf94d29040f20bc612feca097fe80ad637842ce",
+      "tools/voc-intake/src/TimesalePresentation.java": "88caed13eb235c401fec01b9e88b2982053e2f06a38ee553d337139a099acda5",
+      "tools/voc-intake/src/TimesaleRules.java": "c6442c8d0608a2b4e1ea67c287e54e964f4d15cf89a07b563bc6ac87ceb630f9",
+      "tools/voc-intake/src/TimesaleSlackBootstrap.java": "e9616c579659e2f9f03961e21e716b1f648bec5c9d79f7b554feb660ad53bf48",
+      "tools/voc-intake/src/TimesaleSlackNotifications.java": "c9f2f4e05ad6df49118137f064070965b7136057aec6f6d153696aa0fe104b29",
+      "tools/voc-intake/src/TimesaleStateStore.java": "27e8f2d37e825ccffd4986219f5d62a11329591d0875fef932c52366db7fc388",
+      "tools/voc-intake/test/IntakeConnectionTest.cjs": "b5747650f1f8c352aa036e73b91d58d034bc39305753507305738e398edcdbb8",
+      "tools/voc-intake/test/ResolutionPortalTest.java": "5a380473b9dc2ddc55c3d1aa6f718ead38d5736e5c95ddd6a464c76778dde09c",
+      "tools/voc-intake/test/TimesaleAiCompactTest.java": "0ea10d4b8e7ed2a87f10c0d0ebff7a1a963bd0e1997534571628913b46952b54",
+      "tools/voc-intake/test/TimesaleAiFlowTest.java": "df916a4d257c49a04fed62bef272c987c6a769b181b2e9cb8636ebc4ffd65db6",
+      "tools/voc-intake/test/TimesaleAiLiveProbe.java": "4aadd950fb1092ed243de70a8b759ae7692b5e25df8735061ef866a3b7e637c5",
+      "tools/voc-intake/test/TimesaleAiNegativeLiveProbe.java": "e6d7d016b17783da5402faff6ee4b25a4b199b6cff4fabce3d4da81d39fa4988",
+      "tools/voc-intake/test/TimesaleAiTest.java": "70366d0504cbfd935c664c6e8667f8da13693aa099e0acc44993c59179e42aaf",
+      "tools/voc-intake/test/TimesaleApprovalBoundaryTest.java": "fea55a70faa10a62297973e3cae236679d01450fc643f25ac0a5aa208a42bf50",
+      "tools/voc-intake/test/TimesaleAutomationTest.java": "6c403cbf8ec50648ea175cc70691d7b434235c5ee39801b6df95f680a732319d",
+      "tools/voc-intake/test/TimesaleBulkBoundaryTest.java": "721d870987517a272163f210d60df946605acf378f323882ead19c599b0f1641",
+      "tools/voc-intake/test/TimesaleBulkReplyTest.java": "fb569890aa5d300d05972f1b534bb26a5fc86753fafa2e07ef3170a59cc64d4a",
+      "tools/voc-intake/test/TimesaleBulkUiTest.cjs": "af12a8a6e4fe2121bf9522f0673e568da3e4622d0624db261d3753902dcfe43f",
+      "tools/voc-intake/test/TimesaleCorpusTest.java": "5dbf050e70db6d8d4baafcd8e07eab16b0c6fa71cce812f27b1812e49af75720",
+      "tools/voc-intake/test/TimesaleCustomerReplyBoundaryTest.java": "d592dbdc67856dc55ec6a783039638ea9269412b7da7ad31432b0de0e24055a8",
+      "tools/voc-intake/test/TimesaleDetectorTest.java": "2269c527e9d1bad332e6cbfb750011615249b67d28d0fec9a0ae0a3e0e3bbbf1",
+      "tools/voc-intake/test/TimesaleFastNegativeLiveProbe.java": "16848934b69d10b4a19ff0df6a5a542216dad63e25d646792926492f018aea1b",
+      "tools/voc-intake/test/TimesaleFastProfileTest.java": "1dcf3b2000552fca44153331fe4742c9c134354f48d4ae2c0887ac5ffadcd35d",
+      "tools/voc-intake/test/TimesaleFlowTest.java": "091b8165d6b4fe579e076c2c4b7314e930d5b7670953b87dafd6d551c3acddd7",
+      "tools/voc-intake/test/TimesaleHttpTest.java": "ce18d6aa3a94c67a49c1f3597c8b31f6d5ddfe2dd86d817d4e553a21fcd919cb",
+      "tools/voc-intake/test/TimesalePresentationTest.java": "be95bec2f9dcba73951f1ff035ab85ca88fc7073f78ee6612d2849296de69377",
+      "tools/voc-intake/test/TimesalePresentationUiTest.cjs": "22f8dd49a9563156defc5f17e5afc6ee6f3345ee5eff3d57b6b73a22d77227f1",
+      "tools/voc-intake/test/TimesalePreview.java": "bbc11ea0c9ee47eb7c9106b7e96e91c2ba5cbc43c3a63555425f8bf239c33694",
+      "tools/voc-intake/test/TimesalePublicReplyTest.java": "8b64662733c3badc1a2a9f5f0427c58ce90d0e5ef7e0a9044062de3262eb1dd1",
+      "tools/voc-intake/test/TimesaleRecoveryTest.java": "5e5bb4ffb2807ffab70379a07f00a8e2c298db9167cc63b4b4951259af668e9f",
+      "tools/voc-intake/test/TimesaleRulesTest.java": "039e098b13871908b2180039f237421350866f8cd474c55b7121d1d18081e0eb",
+      "tools/voc-intake/test/TimesaleSlackBootstrapTest.java": "c59fbc885da6e7c11e045ee3bee37d6b0109168652e0cb4add57a5e5430fc1e1",
+      "tools/voc-intake/test/TimesaleSlackBoundaryTest.java": "a759abefbd29cedfe727e3f24199b5c0058732997d4346718df25c02a628bfc0",
+      "tools/voc-intake/test/TimesaleSlackTest.java": "a1439a5e4cdcb988162d7630ce13c137ed864c3f0b49dee352bee2792f1d996f",
+      "tools/voc-intake/test/TimesaleSlackUiTest.cjs": "01dced1344e432a2d6da40790569688c04bb7930f360accfa205f6f82f7fc790",
+      "tools/voc-intake/test/TimesaleStateStoreTest.java": "70501119ddb78d317d31b240f0544e845f4dbfcd2f73954c092fd532fb409c90",
+      "tools/voc-intake/test/TimesaleStreamingTest.java": "a488d9b23ab09d00aee040e8657132ef0da6bee309e3c3cc5f6365d5c09b821e",
+      "tools/voc-intake/test/TimesaleUiTest.cjs": "4f9f5ea0a281971f683951ebc46498a63d16c6217502c0ce8322d0e541a8c8d2",
+      "tools/voc-intake/test/TimesaleWorkspaceTest.java": "ba03f5dd777a95e3733357acf6b3238ac2bb4e6753892ccac05d81792fce5eae",
+      "tools/voc-intake/test/TimesaleWorkspaceUiTest.cjs": "f5085303166ee5fe7b2ec3bec278a42b873ae6a40be16ace12eb0feeb7fa28a3",
+      "tools/voc-intake/test/customer-intake-ui.test.cjs": "955ba4a4c372a688f0b91a04ff18cb1fdb84f1e64ee53c0ea910797bb243a709",
+      "tools/voc-intake/ui/customer-storefront.js": "a59cb343aed6bfa38e1c8a578542c3def48c2f5441fe69c402addc5a129a32ff",
+      "tools/voc-intake/ui/timesale.css": "681da3bc85607bf9b9de733bf6a00855fbcd6113f9378de953d87a9a16090295",
+      "tools/voc-intake/ui/timesale.html": "1002e1578627a97a3c5c113221274f1e862b00c8d047f254f2397ffe18995409",
+      "tools/voc-intake/ui/timesale.js": "5005bfc5ba7feca32cff7da8e01116017e299b5ecd7e4358d544a00fb253d7e1",
+      "tools/voc-intake/verify-timesale-local.sh": "b706aa94ca12e92c914691b243dfea3c5a807069c4d06e59de0df08c24676e5f"
+    }
   },
-  "selected_source_sha256": {
-    "docs/development/timesale-local-demo.md": "4ffe45d242d0654d09b72b360e7eca91363c2be4a24aa181087b08e0be2894f3",
-    "tools/voc-intake/run-timesale-local.sh": "a823d005b40e9908a726fc6ee35a0c4418b83c6209bc7f229b200d99d3018780",
-    "tools/voc-intake/src/CustomerIntakeConnection.java": "6475d211418f50d7ec2109c2820b991642a362ba10afeb12eb7ceb0b7aa5607a",
-    "tools/voc-intake/src/ResolutionWorkflow.java": "34544e4ec32b353b0c75cc8d18773b5014017e4c56b84eefaf1aab521986c808",
-    "tools/voc-intake/src/StaffNotifications.java": "b2c6ecd663ea710ea32b8e3a4388ca04887814c4029e2d336db10a1e2d67246e",
-    "tools/voc-intake/src/TimesaleAi.java": "d94563a6b6e2746f102b60fb45c6550d73e2c5ca11bd08ee0784166d89a9f5e9",
-    "tools/voc-intake/src/TimesaleBulkReplies.java": "8eab297c946a71265639f0d641f8e6fecfebcacc219664283729df0f81815484",
-    "tools/voc-intake/src/TimesaleCorpus.java": "c71622e96ca03fb047a85847ad5481b3a467cc206ff52702b9dbbc91311c35d2",
-    "tools/voc-intake/src/TimesaleDemoApp.java": "d158f90c8edfe66b09e872dfb9f8b4802acd9e8daf64aa469cd426c1793b3657",
-    "tools/voc-intake/src/TimesaleDemoService.java": "5d07ff53024ff6781c40696089dc76a6555864369a2557aa88dbe0f6cc26f6d0",
-    "tools/voc-intake/src/TimesaleDetector.java": "0661f0da5b60040db1f9c19c0cf94d29040f20bc612feca097fe80ad637842ce",
-    "tools/voc-intake/src/TimesalePresentation.java": "88caed13eb235c401fec01b9e88b2982053e2f06a38ee553d337139a099acda5",
-    "tools/voc-intake/src/TimesaleRules.java": "c6442c8d0608a2b4e1ea67c287e54e964f4d15cf89a07b563bc6ac87ceb630f9",
-    "tools/voc-intake/src/TimesaleSlackBootstrap.java": "e9616c579659e2f9f03961e21e716b1f648bec5c9d79f7b554feb660ad53bf48",
-    "tools/voc-intake/src/TimesaleSlackNotifications.java": "7480cddf3c26a2cbc06d1c7d72b580a2d4a3e071b50284c88ccbc52bae749a21",
-    "tools/voc-intake/src/TimesaleStateStore.java": "27e8f2d37e825ccffd4986219f5d62a11329591d0875fef932c52366db7fc388",
-    "tools/voc-intake/test/IntakeConnectionTest.cjs": "b5747650f1f8c352aa036e73b91d58d034bc39305753507305738e398edcdbb8",
-    "tools/voc-intake/test/ResolutionPortalTest.java": "5a380473b9dc2ddc55c3d1aa6f718ead38d5736e5c95ddd6a464c76778dde09c",
-    "tools/voc-intake/test/TimesaleAiCompactTest.java": "0ea10d4b8e7ed2a87f10c0d0ebff7a1a963bd0e1997534571628913b46952b54",
-    "tools/voc-intake/test/TimesaleAiFlowTest.java": "df916a4d257c49a04fed62bef272c987c6a769b181b2e9cb8636ebc4ffd65db6",
-    "tools/voc-intake/test/TimesaleAiLiveProbe.java": "4aadd950fb1092ed243de70a8b759ae7692b5e25df8735061ef866a3b7e637c5",
-    "tools/voc-intake/test/TimesaleAiNegativeLiveProbe.java": "e6d7d016b17783da5402faff6ee4b25a4b199b6cff4fabce3d4da81d39fa4988",
-    "tools/voc-intake/test/TimesaleAiTest.java": "70366d0504cbfd935c664c6e8667f8da13693aa099e0acc44993c59179e42aaf",
-    "tools/voc-intake/test/TimesaleApprovalBoundaryTest.java": "fea55a70faa10a62297973e3cae236679d01450fc643f25ac0a5aa208a42bf50",
-    "tools/voc-intake/test/TimesaleAutomationTest.java": "6c403cbf8ec50648ea175cc70691d7b434235c5ee39801b6df95f680a732319d",
-    "tools/voc-intake/test/TimesaleBulkBoundaryTest.java": "721d870987517a272163f210d60df946605acf378f323882ead19c599b0f1641",
-    "tools/voc-intake/test/TimesaleBulkReplyTest.java": "fb569890aa5d300d05972f1b534bb26a5fc86753fafa2e07ef3170a59cc64d4a",
-    "tools/voc-intake/test/TimesaleBulkUiTest.cjs": "af12a8a6e4fe2121bf9522f0673e568da3e4622d0624db261d3753902dcfe43f",
-    "tools/voc-intake/test/TimesaleCorpusTest.java": "5dbf050e70db6d8d4baafcd8e07eab16b0c6fa71cce812f27b1812e49af75720",
-    "tools/voc-intake/test/TimesaleCustomerReplyBoundaryTest.java": "d592dbdc67856dc55ec6a783039638ea9269412b7da7ad31432b0de0e24055a8",
-    "tools/voc-intake/test/TimesaleDetectorTest.java": "2269c527e9d1bad332e6cbfb750011615249b67d28d0fec9a0ae0a3e0e3bbbf1",
-    "tools/voc-intake/test/TimesaleFastNegativeLiveProbe.java": "16848934b69d10b4a19ff0df6a5a542216dad63e25d646792926492f018aea1b",
-    "tools/voc-intake/test/TimesaleFastProfileTest.java": "1dcf3b2000552fca44153331fe4742c9c134354f48d4ae2c0887ac5ffadcd35d",
-    "tools/voc-intake/test/TimesaleFlowTest.java": "091b8165d6b4fe579e076c2c4b7314e930d5b7670953b87dafd6d551c3acddd7",
-    "tools/voc-intake/test/TimesaleHttpTest.java": "ce18d6aa3a94c67a49c1f3597c8b31f6d5ddfe2dd86d817d4e553a21fcd919cb",
-    "tools/voc-intake/test/TimesalePresentationTest.java": "be95bec2f9dcba73951f1ff035ab85ca88fc7073f78ee6612d2849296de69377",
-    "tools/voc-intake/test/TimesalePresentationUiTest.cjs": "22f8dd49a9563156defc5f17e5afc6ee6f3345ee5eff3d57b6b73a22d77227f1",
-    "tools/voc-intake/test/TimesalePreview.java": "7a08d2739e4cf0c9cad19f6e37a7f1b2b512872a7151d2b4be1bcf8f7385b873",
-    "tools/voc-intake/test/TimesalePublicReplyTest.java": "8b64662733c3badc1a2a9f5f0427c58ce90d0e5ef7e0a9044062de3262eb1dd1",
-    "tools/voc-intake/test/TimesaleRecoveryTest.java": "5e5bb4ffb2807ffab70379a07f00a8e2c298db9167cc63b4b4951259af668e9f",
-    "tools/voc-intake/test/TimesaleRulesTest.java": "039e098b13871908b2180039f237421350866f8cd474c55b7121d1d18081e0eb",
-    "tools/voc-intake/test/TimesaleSlackBootstrapTest.java": "c59fbc885da6e7c11e045ee3bee37d6b0109168652e0cb4add57a5e5430fc1e1",
-    "tools/voc-intake/test/TimesaleSlackBoundaryTest.java": "a759abefbd29cedfe727e3f24199b5c0058732997d4346718df25c02a628bfc0",
-    "tools/voc-intake/test/TimesaleSlackTest.java": "a1439a5e4cdcb988162d7630ce13c137ed864c3f0b49dee352bee2792f1d996f",
-    "tools/voc-intake/test/TimesaleSlackUiTest.cjs": "01dced1344e432a2d6da40790569688c04bb7930f360accfa205f6f82f7fc790",
-    "tools/voc-intake/test/TimesaleStateStoreTest.java": "70501119ddb78d317d31b240f0544e845f4dbfcd2f73954c092fd532fb409c90",
-    "tools/voc-intake/test/TimesaleStreamingTest.java": "a488d9b23ab09d00aee040e8657132ef0da6bee309e3c3cc5f6365d5c09b821e",
-    "tools/voc-intake/test/TimesaleUiTest.cjs": "4f9f5ea0a281971f683951ebc46498a63d16c6217502c0ce8322d0e541a8c8d2",
-    "tools/voc-intake/test/customer-intake-ui.test.cjs": "955ba4a4c372a688f0b91a04ff18cb1fdb84f1e64ee53c0ea910797bb243a709",
-    "tools/voc-intake/ui/customer-storefront.js": "a59cb343aed6bfa38e1c8a578542c3def48c2f5441fe69c402addc5a129a32ff",
-    "tools/voc-intake/ui/timesale.css": "16f14c6a1033e0d6c8d153e5475f7f7a311026fff681f1bdc802398ce0e7db39",
-    "tools/voc-intake/ui/timesale.html": "1002e1578627a97a3c5c113221274f1e862b00c8d047f254f2397ffe18995409",
-    "tools/voc-intake/ui/timesale.js": "45308df8c043a1ef89d6971322eb0c0478e5e63058419ac84b4682baada683ca",
-    "tools/voc-intake/verify-timesale-local.sh": "d4750ccbcf8577115718c085909b7c5b37913b4095b00bbf3cb8975e88fb0ed9"
-  }
+  "privacy": "raw runs, credentials, real recipient IDs, private message links and screenshots stay local and are excluded"
 }
