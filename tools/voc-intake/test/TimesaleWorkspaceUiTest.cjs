@@ -78,21 +78,21 @@ test('직원이 선택한 정렬을 바꾸지 않고 시작 실패를 자동 재
  p.controller.sync(meta({phase:'STARTED',received_count:2,confirmed_count:1}));assert.equal(p.nodes.get('sort').value,'original');assert.equal(p.nodes.get('timesale-intake-banner').hidden,true);assert.match(p.calls.find(x=>x.notice).notice,/신규 문의 수신/);assert.equal(p.controller.metricLabel(),'신규 접수');
 });
 
-test('발표용 새 문서 준비는 한 번만 새 회차를 요청하고 30초 예약 상태를 받아 목록을 다시 읽게 한다',async()=>{
+test('발표용 새 문서 준비는 한 번만 새 회차를 요청하고 10초 예약 상태를 받아 목록을 다시 읽게 한다',async()=>{
  const p=page();const nextRun='22222222-2222-4222-8222-222222222222';const visits=[];
  p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};
  p.context.window.performance={getEntriesByType:()=>[{type:'navigate'}]};
  p.context.window.history={replaceState:(_a,_b,url)=>visits.push(url)};
- p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>options?.method==='POST'?{run_id:nextRun,workspace:meta({run_id:nextRun,replay_enabled:true,phase:'SCHEDULED'}),presentation:{state:'SCHEDULED',delay_seconds:30}}:{run_id:run,request_token:'scenario-token'}};};
+ p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>options?.method==='POST'?{run_id:nextRun,workspace:meta({run_id:nextRun,replay_enabled:true,phase:'SCHEDULED'}),presentation:{state:'SCHEDULED',delay_seconds:10}}:{run_id:run,request_token:'scenario-token'}};};
  const active=meta({replay_enabled:true,phase:'STARTED',received_count:100,confirmed_count:100,urgent:true});
  const results=await Promise.all([p.controller.prepare(active),p.controller.prepare(active)]);
  assert.deepEqual(results,[true,true]);assert.equal(p.calls.length,2);assert.equal(p.calls[0].url,'/api/timesale/presentation/state');
  const sent=JSON.parse(p.calls[1].options.body);assert.equal(sent.expected_run,run);assert.equal(sent.mode,'replay');assert.equal(sent.document_id,'33333333-3333-4333-8333-333333333333');
  assert.deepEqual(visits,['/#list']);await p.controller.prepare(meta({run_id:nextRun,replay_enabled:true}));assert.equal(p.calls.length,2,'polling and same-document navigation never start another round');
 });
-test('일반 직원의 새 문서도 제한된 발표 준비 경로만 사용해 30초 유입을 예약한다',async()=>{
+test('일반 직원의 새 문서도 제한된 발표 준비 경로만 사용해 10초 유입을 예약한다',async()=>{
  const p=page();p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};
- p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>options?.method==='POST'?{workspace:meta({replay_enabled:true,can_manage:false}),presentation:{state:'SCHEDULED',delay_seconds:30}}:{run_id:run,request_token:'presentation-only-token'}};};
+ p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>options?.method==='POST'?{workspace:meta({replay_enabled:true,can_manage:false}),presentation:{state:'SCHEDULED',delay_seconds:10}}:{run_id:run,request_token:'presentation-only-token'}};};
  assert.equal(await p.controller.prepare(meta({replay_enabled:true,can_manage:false})),true);assert.deepEqual(p.calls.map(x=>x.url),['/api/timesale/presentation/state','/api/timesale/presentation/open']);assert.equal(p.calls[1].options.headers['X-VOC-Token'],'presentation-only-token');
 });
 test('Slack 링크 진입은 현재 회차를 살피고 F5만 새 회차를 요청한다',async()=>{
@@ -133,7 +133,7 @@ test('사전 로그인은 준비만 한 번 수행하고 완료 전에는 시작
  let finish;const pending=new Promise(resolve=>{finish=resolve;});
  p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>{if(options?.method==='POST'){await pending;return{workspace:meta({run_id:next,staged_preparation_enabled:true,preparation_ready:true,preparation_run_id:next}),presentation:{state:'READY'}};}return{run_id:run,request_token:'preparation-only',workspace:meta({staged_preparation_enabled:true})};}};};
  const one=p.controller.prepareLogin(),two=p.controller.prepareLogin();await new Promise(setImmediate);assert.equal(p.nodes.get('open-operations').disabled,true);assert.equal(p.calls.length,2);assert.equal(JSON.parse(p.calls[1].options.body).mode,'prepare');
- finish();await Promise.all([one,two]);assert.equal(p.nodes.get('open-operations').disabled,false);assert.match(p.nodes.get('login-preparation-status').textContent,/준비 완료/);await p.controller.prepareLogin();assert.equal(p.calls.length,2);
+ finish();await Promise.all([one,two]);assert.equal(p.nodes.get('open-operations').disabled,false);assert.match(p.nodes.get('login-preparation-status').textContent,/준비 완료/);assert.match(p.nodes.get('login-preparation-status').textContent,/10초/);await p.controller.prepareLogin();assert.equal(p.calls.length,2);
  let state=null,reloaded=0;p.context.location.pathname='/';p.context.window.history={replaceState:value=>{state=value;}};p.context.location.reload=()=>{reloaded++;};p.nodes.get('open-operations').click();assert.equal(state?.vocPreparedStart,next);assert.equal(reloaded,1);
 });
 

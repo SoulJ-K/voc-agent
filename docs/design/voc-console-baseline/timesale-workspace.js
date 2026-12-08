@@ -56,7 +56,7 @@
       if(!response.ok)throw Error('사전 준비 결과를 확인하지 못했습니다. 자동으로 다시 요청하지 않습니다.');
       const opened=await response.json(),meta=opened.workspace;
       if(!meta?.preparation_ready||!runPattern.test(meta.run_id||'')||meta.preparation_run_id!==meta.run_id||opened.presentation?.state!=='READY')throw Error('사전 준비 완료를 확인하지 못했습니다. 문의 유입은 시작하지 않았습니다.');
-      preparedLaunchRun=meta.run_id;button.disabled=false;if(status)status.textContent='준비 완료. 운영실 열기를 누르면 그때부터 30초 뒤 가상 문의가 들어옵니다. 지금은 유입 대기 상태입니다.';return true;
+      preparedLaunchRun=meta.run_id;button.disabled=false;if(status)status.textContent='준비 완료. 운영실 열기를 누르면 그때부터 10초 뒤 가상 문의 유입이 시작됩니다. AI 분석과 긴급 알림은 문의가 들어온 뒤 진행됩니다. 지금은 유입 대기 상태입니다.';return true;
     })().catch(error=>{button.disabled=true;if(status)status.textContent=error.message;throw error;});
     return loginTask;
   }
