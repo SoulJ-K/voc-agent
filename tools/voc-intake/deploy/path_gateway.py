@@ -23,7 +23,7 @@ HOP_HEADERS = {'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authoriz
                'forwarded', 'cf-connecting-ip'}
 
 
-def make_server(public_origin, port, operations, support, rewrite_origins=None, *, test_only=False, notice='가상자료 기반 체험 · 실제 AI·Salesforce·고객 발송 미연결'):
+def make_server(public_origin, port, operations, support, rewrite_origins=None, *, test_only=False, notice='가상 문의로 확인하는 VOC 처리 흐름 · 금전 거래와 메일·문자 발송 없음'):
     public = urlsplit(public_origin)
     valid_origin = (public.scheme == 'http' and public.hostname == '127.0.0.1' and public.port is not None) if test_only else (public.scheme == 'https' and public.hostname and public.port is None)
     if not valid_origin or public.path or public.query or public.fragment or public.username:
@@ -188,6 +188,6 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=48760)
     parser.add_argument('--operations', default='http://127.0.0.1:48765')
     parser.add_argument('--support', default='http://127.0.0.1:48766')
-    parser.add_argument('--notice', default='가상자료 기반 체험 · 실제 AI·Salesforce·고객 발송 미연결')
+    parser.add_argument('--notice', default='가상 문의로 확인하는 VOC 처리 흐름 · 금전 거래와 메일·문자 발송 없음')
     args = parser.parse_args()
     make_server(args.origin, args.port, args.operations, args.support, notice=args.notice).serve_forever()
