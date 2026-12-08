@@ -83,3 +83,6 @@ $RECYCLE.BIN/
 !.env.example
 !.env.sample
 !.env.template
+
+# Isolated customer-intake builds and synthetic runtime records (preserve locally).
+/.local/customer-intake-test/

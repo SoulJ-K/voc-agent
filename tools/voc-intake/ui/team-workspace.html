@@ -261,7 +261,17 @@ function resolutionDetail(r){
     '</strong> '+esc(x.quote)+' '+(x.evidence.length?'<small>'+esc(x.evidence.join(', '))+'</small>':'')+'</li>').join('');
   const receipts=[r.carrier_receipt,r.verified_receipt].filter(Boolean);
   const observations=(r.model_history||[]).filter(e=>e.type==='TOOL_OBSERVATION');
-  const audit=r.model_history?.length?'<details><summary>AI 결정과 도구 관측</summary><p class="meta">'+(r.model_mode==='FIXED_TEST_RESPONSE'?'고정 모델 응답':'실제 모델 응답')+'</p><ol>'+
+  const modelRequests=(r.model_history||[]).filter(e=>e.type==='MODEL_REQUEST');
+  const liveModes=new Set(['CODEX_EXEC_CHATGPT','CODEX_APP_SERVER_CHATGPT','CODEX_APP_SERVER_INVESTIGATION','OPENAI_RESPONSES_API']);
+  const liveRequests=modelRequests.filter(e=>liveModes.has(e.mode)).length;
+  const fixedRequests=modelRequests.filter(e=>e.mode==='FIXED_TEST_RESPONSE').length;
+  const unknownRequests=modelRequests.length-liveRequests-fixedRequests;
+  const modelSummary=modelRequests.length?[
+    liveRequests?'실제 모델 호출 요청 '+liveRequests+'회':'',
+    fixedRequests?'고정 대역 모델 호출 요청 '+fixedRequests+'회':'',
+    unknownRequests?'연결 종류 미확인 호출 요청 '+unknownRequests+'회':''
+  ].filter(Boolean).join(' · '):'코드 조회·대조 기록 · 모델 호출 요청 0회';
+  const audit=r.model_history?.length?'<details><summary>규칙·AI 판단과 조회 기록</summary><p class="meta">'+esc(modelSummary)+'</p><ol>'+
     r.model_history.filter(e=>e.type!=='MODEL_REQUEST').map(e=>'<li><small>'+esc(time(e.at))+'</small><p>'+esc(e.type==='TOOL_OBSERVATION'?
       e.data.id+' · '+e.data.source+' · '+e.data.status+' · '+e.data.finding:e.type==='MODEL_DECISION'?
       e.data.step+(e.data.argument==='NONE'?'':' · '+e.data.argument)+' · '+(e.data.evidence.join(', ')||'원본 선택 전'):
