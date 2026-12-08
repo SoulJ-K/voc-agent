@@ -15,9 +15,10 @@ function enterWorkspace(url){
  if(sameLanding){history.replaceState(slackTarget?{vocLoginRun:pinnedRun[1]}:null,'',destination);location.reload();}
  else location.replace(destination);
 }
-// A Slack top-level navigation may omit a Strict cookie. A same-origin read can
+// External presentation and Slack links may omit a Strict cookie. A same-origin read can
 // reuse the already authenticated browser session without granting new access.
-if(slackTarget&&!location.pathname.startsWith('/staff/case/'))void(async()=>{
+const sharedEntry=(slackTarget||location.search==='')&&!location.pathname.includes('/staff/case/');
+if(sharedEntry)void(async()=>{
  try{const response=await fetch('/staff/status',{cache:'no-store'});if(response.ok)enterWorkspace(location.origin+location.pathname);}catch{}
 })();
 form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('button');button.disabled=true;

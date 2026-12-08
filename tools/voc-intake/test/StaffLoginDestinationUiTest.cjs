@@ -28,3 +28,16 @@ test('Slack 외부 진입에 첫 쿠키가 빠져도 동일 브라우저의 기�
 test('임의 query나 일반 로그인에서 기존 로그인 확인을 이용해 문의 유입을 시작하지 않는다',async()=>{
  const result=await signIn('?run_id=invalid','#timesale',{resume:true,submit:false});assert.equal(result.url,'');assert.equal(result.calls.length,0);
 });
+
+test('발표자료의 일반 운영실 링크도 같은 브라우저의 로그인 상태를 이어간다',async()=>{
+ const result=await signIn('','',{resume:true,submit:false});assert.equal(result.url,'http://127.0.0.1:12345/');assert.equal(result.reloads,1);assert.equal(result.state?.vocLoginRun,undefined);assert.deepEqual(result.calls,[{url:'/staff/status',method:'GET'}]);
+});
+test('발표자료에서 로그인 준비 링크를 다시 열어도 대기 화면을 유지한다',async()=>{
+ for(const pathname of ['/','/voc/']){
+  const result=await signIn('','#login-ready',{pathname,resume:true,submit:false});assert.equal(result.url,'http://127.0.0.1:12345'+pathname+'#login-ready');assert.equal(result.reloads,1);
+ }
+});
+test('기존 로그인이 없거나 직접 직원 문의 주소인 경우 자동으로 로그인 권한을 만들지 않는다',async()=>{
+ const absent=await signIn('','',{submit:false});assert.equal(absent.url,'');assert.equal(absent.reloads,0);
+ const scoped=await signIn('','',{pathname:'/staff/case/fictional-inquiry',resume:true,submit:false});assert.equal(scoped.url,'');assert.equal(scoped.calls.length,0);
+});
