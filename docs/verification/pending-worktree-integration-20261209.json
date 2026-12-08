@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "date_KST": "2026-12-09",
+  "base_commit": "f455dd543e4daffb1fea30d40c71b4e40eaa4828",
+  "branch": "codex/pending-worktree-audit-20261209",
+  "audit": {
+    "source_worktrees": 90,
+    "worktrees_with_uncommitted_files": 50,
+    "status_entries_with_repeated_copies": 3390,
+    "unique_path_content_versions": 427,
+    "exact_content_already_in_main_history": 191,
+    "additional_versions_three_way_merge_has_no_change": 21,
+    "existing_local_commits_whose_patches_are_in_main": 18,
+    "direct_clean_candidates": 5,
+    "selected_original_candidates": 2,
+    "remaining_versions_preserved_without_automatic_merge": 213,
+    "new_paths_absent_from_main": 40,
+    "scope": "File/history fingerprints, source-base deltas, candidate dependency and current-implementation review; not an exhaustive product security audit."
+  },
+  "selected": [
+    {
+      "path": ".gitignore",
+      "source_branch": "codex/voc-customer-intake-agent",
+      "reason": "Preserve isolated customer-intake test outputs locally instead of accidentally staging runtime data."
+    },
+    {
+      "path": "tools/voc-intake/ui/team-workspace.html",
+      "source_branch": "codex/voc-code-first-automation",
+      "reason": "Use actual MODEL_REQUEST records rather than configured model mode to describe staff investigation history. Distinguish live/fixed/unknown request modes and request vs response."
+    }
+  ],
+  "excluded_groups": [
+    {
+      "group": "Earlier time-sale engines, UIs, drafts, approvals and streaming snapshots",
+      "reason": "Current main already integrates later Salesforce-backed, edited-rule, public-reply, source-review and run-lock handling. Do not replace current files with older whole-file snapshots."
+    },
+    {
+      "group": "Alternative code-first investigation runner and its dependent queue fixture",
+      "reason": "Standalone older pipeline predates current ResolutionEngineBridge, source-review and run-generation guards. Its remaining automatic routing needs a separate integration decision; keep prototype without splicing it into current execution."
+    },
+    {
+      "group": "Standalone Python pickup CLI",
+      "reason": "Not a dependency of current Java inquiry/pickup processing; adding its command routing would introduce an additional independent runtime and model path."
+    },
+    {
+      "group": "Public installation/service drafts, fixed-preview portfolio runner and guest sessions",
+      "reason": "No current-main dependency; drafts use a different preview/release path from current domain runtime. Do not install, activate or replace current domain."
+    },
+    {
+      "group": "Unreferenced earlier design, evaluation-only datasets and dated development prose",
+      "reason": "Historical/local material rather than required current runtime input. Existing documentation explicitly marks local-only or deferred material. Keep source files; do not publish outdated statuses as current."
+    },
+    {
+      "group": "Compiler arguments, scratch build paths, captures and runtime outputs",
+      "reason": "Generated/private local artifacts; not product source."
+    }
+  ],
+  "verification": {
+    "new_failure_cases_before_fix": 4,
+    "new_cases_pass_after_fix": 4,
+    "node_test_runner_cases": 215,
+    "node_failures": 0,
+    "separate_inquiry_submission_program": "PASS with explicit synthetic repository root argument",
+    "commands": [
+      "node-regression",
+      "submission"
+    ],
+    "results": [
+      {
+        "name": "node-regression",
+        "exit_code": 0,
+        "log_sha256": "69f9984bedf561b8f00a9bc313423c17c341aacbd070b401d79954b9721b27f6",
+        "programs": 20
+      },
+      {
+        "name": "submission",
+        "exit_code": 0,
+        "log_sha256": "150aebc2ecf9ad75194caa3ffa08eba9c834c5af9c63d4ccd7502269a661be62",
+        "programs": 1
+      }
+    ],
+    "git_diff_check": true,
+    "ignore_rule_checked": true,
+    "production_java_sources_changed": false,
+    "full_Java_regression_rerun": false,
+    "browser_render_rerun": false,
+    "no_actual_AI_Salesforce_or_Slack_calls_by_this_work": true,
+    "setup_attempts": "An initial incomplete scratch copy omitted launcher files; a broad test invocation also omitted the legacy submission script root argument. Corrected input export/invocation, without product code changes for either harness failure."
+  },
+  "preservation": {
+    "local": {
+      "same_pointer": true,
+      "same_process": true,
+      "case_staff_trial_and_history_files_exact": true,
+      "background_catalog_cache_refresh_only": true,
+      "exact_files": 7983,
+      "catalog_cache_files_refreshed": 1
+    },
+    "domain": {
+      "same_pointer": true,
+      "same_process": true,
+      "case_staff_trial_and_history_files_exact": true,
+      "background_catalog_cache_refresh_only": true,
+      "exact_files": 9323,
+      "catalog_cache_files_refreshed": 1
+    }
+  },
+  "all_other_source_worktree_files_and_HEADs_exact": true,
+  "runtime_restarted": false,
+  "domain_deployed": false,
+  "inputs_sha256": {
+    ".gitignore": "50588ba28960ed99c11a737d4a5e276d756a2f5186af52ab027a5bc77f8df9d3",
+    "tools/voc-intake/ui/team-workspace.html": "015f4aa543326409e8ed46f33825983ce99d493c8ae7ac8deca7d0240520eda5",
+    "tools/voc-intake/test/customer-reply-refresh.test.cjs": "85c64ec92f04172618e491e1c67731a80877c3b80dac78ba2b6677d22cbd0847"
+  },
+  "local_audit_manifest_sha256": "dfe1c26c6cb290ae035e837232e793b6c5086f6049a63f43b52346c0ee037922"
+}
