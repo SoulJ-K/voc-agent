@@ -112,7 +112,7 @@
   const validUuid = value => typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
   function customerCaseLink(row) {
     if(!row||!validUuid(row.case_identity)||!row.customer_case_url)return '';
-    try{const url=new URL(row.customer_case_url);return url.protocol==='http:'&&url.hostname==='127.0.0.1'&&!url.username&&!url.password&&url.hash==='#case/'+row.case_identity?url.href:'';}catch(_){return '';}
+    try{const url=new URL(row.customer_case_url);if(url.protocol!=='http:'||url.hostname!=='127.0.0.1'||url.username||url.password||!url.port)return '';if(url.pathname==='/'&&!url.search&&url.hash==='#case/'+row.case_identity)return url.href;const parts=url.pathname.split('/');return row.salesforce_case_id&&parts.length===5&&parts[1]==='timesale-public'&&validUuid(parts[2])&&parts[3]===row.case_identity&&/^[0-9]{10,12}\.[A-Za-z0-9_-]{43}$/.test(parts[4])&&!url.search&&!url.hash?url.href:'';}catch(_){return '';}
   }
   function replyAvailability(row,previousReceipt) {
     const unavailable=row.public_reply_unavailable===true,history=Array.isArray(row.public_replies)?row.public_replies:[];
@@ -267,7 +267,7 @@
     function renderBulkEntry() {
       const batch=bulk.snapshot,entries=batch&&batch.entries||[];if(!entries.length){set('bulk-entry-body','검토할 등록 대상이 없습니다.');node('bulk-customer-link').hidden=true;return;}
       if(!entries.some(e=>e.case_identity===selectedBulkCase))selectedBulkCase=entries[0].case_identity;node('bulk-entry-select').value=selectedBulkCase;const entry=entries.find(e=>e.case_identity===selectedBulkCase);
-      set('bulk-entry-meta',text(entry.product_name)+' · 확인된 금액 '+money(entry.amount)+' · '+({PENDING:'등록 전',REGISTERED:'등록 확인',HELD:'확인 보류'}[entry.status]||'상태 확인 중'));set('bulk-entry-body',entry.body);const link=customerCaseLink(entry);node('bulk-customer-link').hidden=!link;if(link)node('bulk-customer-link').href=link;else node('bulk-customer-link').removeAttribute('href');
+      set('bulk-entry-meta',text(entry.product_name)+' · 확인된 금액 '+money(entry.amount)+' · '+({PENDING:'등록 전',REGISTERED:'등록 확인',HELD:'확인 보류'}[entry.status]||'상태 확인 중'));set('bulk-entry-body',entry.body);const currentInquiry=state&&(state.inquiries||[]).find(row=>row.case_identity===entry.case_identity),link=customerCaseLink(currentInquiry||entry);node('bulk-customer-link').hidden=!link;if(link)node('bulk-customer-link').href=link;else node('bulk-customer-link').removeAttribute('href');
     }
     function renderBulk(data,refreshState=true) {
       if(refreshState)bulk.sync(data);const panel=node('bulk-panel');panel.hidden=!bulk.initialized&&!bulk.snapshot;if(panel.hidden)return;
