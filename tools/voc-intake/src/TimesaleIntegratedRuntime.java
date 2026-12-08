@@ -25,16 +25,23 @@ public final class TimesaleIntegratedRuntime {
     }
     private static TimesaleReplayHost.Round replayRound(Path root,Path tool,boolean live,String operations,String customerOrigin)throws Exception {
         var model=live?null:ConsoleIntakeIntegrationTest.storeConsultationModel();
-        AiConnections pool=null;ResolutionWorkflow flow=null;InquiryPortal customer=null;TimesaleDemoService service=null;TimesalePresentation presentation=null;TimesaleDemoApp app=null;
+        AiConnections pool=null;ResolutionWorkflow flow=null;InquiryPortal customer=null;TimesaleDemoService service=null;TimesalePresentation presentation=null;TimesaleDemoApp app=null;SalesforceTimesalePipeline source=null;
         try {
             if(live)pool=new AiConnections(root);
             flow=new ResolutionWorkflow(root,model);
             var intake=live?ResolutionAgent.live(root.resolve("intake-ai"),CustomerIntake.PROMPT):CustomerIntakeTest.synthetic();
             customer=InquiryPortal.forResolution(root,"customer-verified",tool,model,intake);
             service=live?new TimesaleDemoService(root,flow,operations,customerOrigin,java.time.Clock.systemUTC(),pool.classifiers,pool.analyst,TimesaleCorpus.reports(),true):new TimesaleDemoService(root,flow,operations,customerOrigin);
-            presentation=new TimesalePresentation(root,service);app=new TimesaleDemoApp(service,tool.resolve("ui"),presentation);
-            return new TimesaleReplayHost.Round(root,model,flow,customer,service,presentation,app,pool);
-        }catch(Exception failure){if(app!=null)app.close();else if(presentation!=null)presentation.close();if(service!=null)service.close();if(customer!=null)customer.close();if(flow!=null)flow.close();if(pool!=null)pool.close();throw failure;}
+            if(Boolean.getBoolean("voc.timesale.salesforce-source")){
+                VocIntake.require(live,"Salesforce 문의 수집은 실제 AI 연결 모드가 필요합니다.");
+                String policy=System.getenv("VOC_TIMESALE_SALESFORCE_POLICY_FILE");VocIntake.require(policy!=null&&!policy.isBlank(),"할인 문의 100건의 Salesforce 등록·결과기록 승인 설정이 필요합니다.");
+                var transport=SalesforceTimesaleTransport.openLive(root,Path.of(policy));
+                try{source=new SalesforceTimesalePipeline(root,flow,service,transport);}catch(Exception failure){transport.close();throw failure;}
+                presentation=new TimesalePresentation(root,service,source::start);
+            }else presentation=new TimesalePresentation(root,service);
+            app=new TimesaleDemoApp(service,tool.resolve("ui"),presentation);
+            return new TimesaleReplayHost.Round(root,model,flow,customer,service,presentation,app,pool,source);
+        }catch(Exception failure){if(source!=null)source.close();if(app!=null)app.close();else if(presentation!=null)presentation.close();if(service!=null)service.close();if(customer!=null)customer.close();if(flow!=null)flow.close();if(pool!=null)pool.close();throw failure;}
     }
     private static void replay(Path base,Path output,Path tool,Map<String,String> pins,boolean live)throws Exception {
         boolean slack=Boolean.getBoolean("voc.timesale.slack-self");String approval=System.getenv("VOC_TIMESALE_SLACK_REPLAY_POLICY_FILE");
@@ -42,9 +49,10 @@ public final class TimesaleIntegratedRuntime {
         Thread main=Thread.currentThread();var finished=new CountDownLatch(1);
         Thread shutdown=new Thread(()->{main.interrupt();try{finished.await(15,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}},"timesale-replay-close");Runtime.getRuntime().addShutdownHook(shutdown);
         try(var host=new TimesaleReplayHost(base,tool,pins,(root,operations,customer)->replayRound(root,tool,live,operations,customer),
-                slack?Path.of(approval):null,System.getenv("VOC_TIMESALE_SLACK_SELF_RECIPIENT"),slack?System.getenv("VOC_TIMESALE_SLACK_BOT_TOKEN"):null,java.time.Clock.systemUTC())) {
+                slack?Path.of(approval):null,System.getenv("VOC_TIMESALE_SLACK_SELF_RECIPIENT"),slack?System.getenv("VOC_TIMESALE_SLACK_BOT_TOKEN"):null,java.time.Clock.systemUTC(),Boolean.getBoolean("voc.timesale.salesforce-source"))) {
             var urls=ResolutionWorkflow.json("operations",host.operations(),"customer",host.customer(),"runtime",host.round().root.toString(),"baseline",base.toString(),"entry",host.operations()+"/","mode",live?"EXISTING_SALESFORCE_WORKSPACE_LIVE_REPLAY":"EXISTING_WORKSPACE_SYNTHETIC_REPLAY");
             urls.addProperty("replay_enabled",true);urls.addProperty("slack_self_enabled",slack);urls.addProperty("salesforce_catalog_enabled",Boolean.getBoolean("voc.console.salesforce-catalog"));urls.addProperty("staff_accounts",pins.size());urls.addProperty("classification_workers",live?4:0);urls.addProperty("analysis_workers",live?1:0);
+            urls.addProperty("source_mode",Boolean.getBoolean("voc.timesale.salesforce-source")?"SALESFORCE":"LOCAL_SIMULATION");urls.addProperty("refresh_preserves_source_run",Boolean.getBoolean("voc.timesale.salesforce-source"));
             Files.writeString(output,urls.toString(),StandardOpenOption.CREATE_NEW);System.out.println(urls);System.out.flush();new CountDownLatch(1).await();
         }finally{finished.countDown();try{Runtime.getRuntime().removeShutdownHook(shutdown);}catch(IllegalStateException ignored){ /* Shutdown cleanup is already waiting. */ }}
     }
@@ -56,6 +64,7 @@ public final class TimesaleIntegratedRuntime {
         VocIntake.require(Files.isDirectory(root.resolve("cases"))&&Files.isRegularFile(root.resolve("collaboration-staff.json")),"기존 문의와 직원 명부의 복제 자료가 필요합니다");
         var pins=VocConsoleApp.credentials(root);
         boolean live=Boolean.getBoolean("voc.timesale.live");
+        VocIntake.require(!Boolean.getBoolean("voc.timesale.salesforce-source")||live&&Boolean.getBoolean("voc.timesale.replay"),"Salesforce 할인 문의는 실제 AI·단일 수집 회차 모드로 실행해 주세요.");
         System.setProperty("voc.console.staff-collaboration","true");
         System.setProperty("voc.investigation.read-only","true");
         System.setProperty("voc.model.transport","app-server");

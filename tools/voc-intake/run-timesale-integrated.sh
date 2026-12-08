@@ -5,19 +5,24 @@ MODE=--live
 SOURCE_RUNTIME=
 SLACK_SELF=false
 REPLAY=false
+SALESFORCE_SOURCE=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --source-runtime) [[ $# -ge 2 ]] || exit 2; SOURCE_RUNTIME="$2"; shift 2;;
         --live|--synthetic) MODE="$1"; shift;;
         --slack-self) SLACK_SELF=true; shift;;
         --replay) REPLAY=true; shift;;
-        *) printf '%s\n' '사용: run-timesale-integrated.sh --source-runtime <기존 자료> [--live|--synthetic] [--slack-self] [--replay]' >&2; exit 2;;
+        --salesforce-source) SALESFORCE_SOURCE=true; REPLAY=true; shift;;
+        *) printf '%s\n' '사용: run-timesale-integrated.sh --source-runtime <기존 자료> [--live|--synthetic] [--slack-self] [--replay] [--salesforce-source]' >&2; exit 2;;
     esac
 done
 : "${HERMES_HOME:?활성 프로필 경로 필요}"
 [[ -n "$SOURCE_RUNTIME" && -d "$SOURCE_RUNTIME" && ! -L "$SOURCE_RUNTIME" ]] || { printf '%s\n' '복제할 기존 운영실 자료가 필요합니다.' >&2; exit 2; }
 LIVE=true; [[ "$MODE" != --synthetic ]] || LIVE=false
 if [[ "$LIVE" == true ]]; then : "${VOC_APPROVED_ORG_ID:?승인된 Salesforce 개발 조직의 조회 설정 필요}"; fi
+if [[ "$SALESFORCE_SOURCE" == true ]]; then
+    [[ "$LIVE" == true && -n "${VOC_TIMESALE_SALESFORCE_POLICY_FILE:-}" && -f "$VOC_TIMESALE_SALESFORCE_POLICY_FILE" && ! -L "$VOC_TIMESALE_SALESFORCE_POLICY_FILE" ]] || { printf '%s\n' '실제 AI 모드와 할인 문의 100건의 Salesforce 승인 파일이 필요합니다.' >&2; exit 2; }
+fi
 if [[ "$SLACK_SELF" == true ]]; then
     [[ "${VOC_TIMESALE_SLACK_BOT_TOKEN:-}" =~ ^xoxb-[A-Za-z0-9-]+$ ]] || exit 2
     [[ "${VOC_TIMESALE_SLACK_SELF_RECIPIENT:-}" =~ ^[UW][A-Z0-9]{8,30}$ ]] || exit 2
@@ -57,4 +62,4 @@ ANNOTATIONS="$RUN/tools/voc-intake/lib/error_prone_annotations-2.41.0.jar"
 JDK="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}"
 "$JDK/bin/javac" --release 21 --add-modules jdk.httpserver -Xlint:all -Werror -encoding UTF-8 -cp "$JAR:$ANNOTATIONS" -d "$RUN/build" "$RUN/tools/voc-intake/src/"*.java "$RUN/tools/voc-intake/test/"*.java
 printf '통합 실행 복제본: %s\n' "$RUN"
-exec "$JDK/bin/java" --add-modules jdk.httpserver "-Dvoc.timesale.live=$LIVE" "-Dvoc.timesale.replay=$REPLAY" "-Dvoc.timesale.slack-self=$SLACK_SELF" -Dvoc.timesale.ai.profile=fast -Dvoc.portal.salesforce=false "-Dvoc.console.salesforce-catalog=$LIVE" -Dvoc.model.transport=app-server -Dvoc.root="$RUN" -cp "$RUN/build:$JAR:$ANNOTATIONS" TimesaleIntegratedRuntime "$RUN/data" "$RUN/preview-urls.json" "$RUN/tools/voc-intake"
+exec "$JDK/bin/java" --add-modules jdk.httpserver "-Dvoc.timesale.live=$LIVE" "-Dvoc.timesale.replay=$REPLAY" "-Dvoc.timesale.salesforce-source=$SALESFORCE_SOURCE" "-Dvoc.timesale.slack-self=$SLACK_SELF" -Dvoc.timesale.ai.profile=fast -Dvoc.portal.salesforce=false "-Dvoc.console.salesforce-catalog=$LIVE" -Dvoc.model.transport=app-server -Dvoc.root="$RUN" -cp "$RUN/build:$JAR:$ANNOTATIONS" TimesaleIntegratedRuntime "$RUN/data" "$RUN/preview-urls.json" "$RUN/tools/voc-intake"
