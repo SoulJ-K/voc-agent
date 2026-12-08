@@ -1,0 +1,408 @@
+{
+  "date_KST": "2026-12-09",
+  "source_commit": "8a8ba9819d5f66ec5d7e9dce0f30a0e41e7c361c",
+  "main_base": "19b535eeac7d5bcd06b47ee61cdc180ff3e4458f",
+  "source_sha256": {
+    "tools/voc-intake/deploy/path_gateway.py": "2b05e223dae7277d7ab95e5a93d95b427e013b33a8a3c384c6ddc9237d6debb9",
+    "tools/voc-intake/src/TimesaleDemoApp.java": "9010e8fdd90c42b20f7b462c5c5f732d55cb5171be63266cdbbe71011f4a2d49",
+    "tools/voc-intake/src/TimesaleIntegratedRuntime.java": "b5c2361dd1d8caa9b4a12b9b6ef46fb8f450e48c5307b18a248de6915ba54b6f",
+    "tools/voc-intake/src/TimesaleReplayHost.java": "cf261125d3f336c549bbd18ff67129f4f911418b478351535d3a67565b98cdf0",
+    "tools/voc-intake/src/TimesaleSlackNotifications.java": "190cba6358a86f0ed214587b53cdd93785e2a8901f5936da30a4c5583045d874",
+    "tools/voc-intake/src/TimesaleWorkspaceLinks.java": "9d7159ed78d60c188b32a397ae98da8740e78ee2f4b2ec1af50ee81e45f1ffe7",
+    "tools/voc-intake/ui/timesale.js": "686ca74f249d8240a65bbdca19ad8abd2e628f1af988def21672d8c3c09e539a",
+    "docs/design/voc-console-baseline/timesale-workspace.js": "c12bc1e39c824cc9c54328fa168e6fb2f8e91c1f51f3bda3104ed6f600ec3250",
+    "tools/voc-intake/test/ResolutionOperationsTest.java": "88256c4cfeac997325437188604e3202cb1b25a4097d7b007fbf8f9ed76ade9e"
+  },
+  "regression": {
+    "strict_compile": true,
+    "Java_executions": 73,
+    "Node_tests": 201,
+    "Python_gateway_tests": 14,
+    "execution_results": [
+      {
+        "name": "compile",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesalePresentationHoldTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesalePublicWorkspaceLinkTest",
+        "exit_code": 0
+      },
+      {
+        "name": "ExistingCaseRepliesTest",
+        "exit_code": 0
+      },
+      {
+        "name": "ExistingSalesforceReplyTest",
+        "exit_code": 0
+      },
+      {
+        "name": "ExistingReplyFlowTest",
+        "exit_code": 0
+      },
+      {
+        "name": "ExistingCustomerDraftCallbackTest",
+        "exit_code": 0
+      },
+      {
+        "name": "ManualCrmStaffReplyTest",
+        "exit_code": 0
+      },
+      {
+        "name": "OperationsAdminSeederTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleEditedProposalFlowTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleRuleReviewTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleCustomerLinkTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesalePreparedStartTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleConsecutiveRefreshTest",
+        "exit_code": 0
+      },
+      {
+        "name": "SalesforceTimesaleResetTest",
+        "exit_code": 0
+      },
+      {
+        "name": "SalesforceScopedResetRuntimeTest",
+        "exit_code": 0
+      },
+      {
+        "name": "SalesforceSourceFreezeTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleStopConfirmationTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleInquiryDisplayTest",
+        "exit_code": 0
+      },
+      {
+        "name": "SalesforceReplayRuntimeTest",
+        "exit_code": 0
+      },
+      {
+        "name": "SalesforceTimesaleReplayParentTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesalePresentationWindowTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleBulkResponsivenessTest",
+        "exit_code": 0
+      },
+      {
+        "name": "SalesforceTimesaleTransportTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleSalesforceEngineTest",
+        "exit_code": 0
+      },
+      {
+        "name": "SalesforceTimesalePipelineTest",
+        "exit_code": 0
+      },
+      {
+        "name": "SalesforceSingleRunHostTest",
+        "exit_code": 0
+      },
+      {
+        "name": "SalesforceTimesaleCollectorTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleReplayHostTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleReplaySlackParentTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleIntegratedRuntimeTest",
+        "exit_code": 0
+      },
+      {
+        "name": "SalesforceCaseCatalogTest",
+        "exit_code": 0
+      },
+      {
+        "name": "StaffOriginalReadTest",
+        "exit_code": 0
+      },
+      {
+        "name": "CaseEvidenceSourceTest",
+        "exit_code": 0
+      },
+      {
+        "name": "CaseEvidenceWorkflowTest",
+        "exit_code": 0
+      },
+      {
+        "name": "HistoricalBackfillTest",
+        "exit_code": 0
+      },
+      {
+        "name": "HistoricalFeedbackTest",
+        "exit_code": 0
+      },
+      {
+        "name": "LiveConsoleRuntimeTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleWorkspaceTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleSlackTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleSlackBoundaryTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleSlackBootstrapTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesalePresentationTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleAiCompactTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleFastProfileTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleBulkReplyTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleBulkBoundaryTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesalePublicReplyTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleCustomerReplyBoundaryTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleAutomationTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleApprovalBoundaryTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleStreamingTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleStateStoreTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleAiTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleCorpusTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleAiFlowTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleDetectorTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleRulesTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleFlowTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleHttpTest",
+        "exit_code": 0
+      },
+      {
+        "name": "TimesaleRecoveryTest",
+        "exit_code": 0
+      },
+      {
+        "name": "ResolutionPortalTest",
+        "exit_code": 0
+      },
+      {
+        "name": "ConsoleIntakeIntegrationTest",
+        "exit_code": 0
+      },
+      {
+        "name": "ConsoleConnectedTest",
+        "exit_code": 0
+      },
+      {
+        "name": "CustomerIntakeTest",
+        "exit_code": 0
+      },
+      {
+        "name": "StaffManagementTest",
+        "exit_code": 0
+      },
+      {
+        "name": "StaffNotificationsTest",
+        "exit_code": 0
+      },
+      {
+        "name": "MainDevelopmentIntegrationTest",
+        "exit_code": 0
+      },
+      {
+        "name": "CaseRevisionTest",
+        "exit_code": 0
+      },
+      {
+        "name": "ResolutionOperationsTest",
+        "exit_code": 0
+      },
+      {
+        "name": "ResolutionEngineBridgeTest",
+        "exit_code": 0
+      },
+      {
+        "name": "ServerAiModelTest",
+        "exit_code": 0
+      },
+      {
+        "name": "PublicVocServerTest",
+        "exit_code": 0
+      },
+      {
+        "name": "LocalApiRunnerTest",
+        "exit_code": 0
+      },
+      {
+        "name": "node",
+        "exit_code": 0
+      }
+    ],
+    "scope": "Not a full repository regression. Full selected run had an outdated legacy test expecting local-only CRM reply; after test-only fixture correction, strict compile and that full Java test reran. Unchanged production and remaining test input fingerprints matched the earlier passing runs."
+  },
+  "actual_live_domain": {
+    "actual_new_Salesforce_cases": 100,
+    "independently_verified_public_comments": 100,
+    "independently_verified_private_result_comments": 100,
+    "all100_public_customer_views_exact": true,
+    "product_prices": {
+      "TS-KNIT": 28000,
+      "TS-DENIM": 41300
+    },
+    "bulk_processing_seconds": 10.704508,
+    "preexisting_Salesforce_cases_unchanged": 274,
+    "preexisting_comments_unchanged": 6,
+    "no_case_closed": true,
+    "no_existing_case_deleted": true
+  },
+  "AI_and_Slack": {
+    "same_issue_confirmed": 100,
+    "initial_alert_confirmed": 20,
+    "received_at_initial_detection": 31,
+    "classification_mode": "LIVE_LLM",
+    "classification_calls": 13,
+    "analysis_calls": 1,
+    "Slack_connector_independently_read": true,
+    "final_message_confirmed": 100,
+    "message_state": "UPDATED",
+    "public_link": true,
+    "mention": true,
+    "Slack_link_opened_without_new_login": true,
+    "same_host_run_preserved": true
+  },
+  "human_edited_rule": {
+    "mode": "EDITED",
+    "changed_fields": [
+      "ends_at"
+    ],
+    "ends_at": "2026-12-09T11:59:00Z",
+    "rate": 30,
+    "AI_original_preserved": true,
+    "rule_history_count": 1,
+    "automation": {
+      "state": "COMPLETED",
+      "started_at": "2026-12-08T17:09:30.195403Z",
+      "completed_at": "2026-12-08T17:09:31.412765Z",
+      "last_error": "",
+      "rule_version": 1,
+      "confirmed_count": 100,
+      "eligible_count": 100,
+      "excluded_count": 0,
+      "resolved_count": 100,
+      "draft_count": 100,
+      "pending_ai_count": 0,
+      "verified_rule_version": 1
+    },
+    "approval_clicked_once": true
+  },
+  "customer_browser": {
+    "timesale_pending_then_answered_same_inquiry": true,
+    "ordinary_existing_case_public_reply_rendered": true,
+    "all100_HTTPS_customer_fetches_exact": true,
+    "additional_login_from_same_browser_Slack_link": false,
+    "staff_console_cases_after_run": 383
+  },
+  "preservation": {
+    "preexisting_local_test_same_pid": true,
+    "local_pointer_unchanged": true,
+    "local_case_staff_and_test_files_unchanged": true,
+    "domain_baseline_existing_cases": 183,
+    "staff_accounts": 13,
+    "homepage_files13_and_Caddy_sha_unchanged": true
+  },
+  "temporary_access_cleanup": {
+    "new_project_key_absent": true,
+    "new_firewall_rule_absent": true,
+    "created_local_private_key_removed": true,
+    "previous_access_unchanged": true
+  },
+  "limits": [
+    "The public services still depend on this Mac, its processes, network and SSH tunnel; not an always-on server deployment.",
+    "The Slack bot could not independently read its own message (UNAVAILABLE); the connected Slack read tool independently confirmed the actual final100-count message, mention, proposal and public link.",
+    "macOS popup display was not separately rechecked in this run.",
+    "No real payment, refund, new order, email, SMS or automatic case closure.",
+    "Native non-browser public read received403; actual user browser and100 browser HTTPS reads succeeded."
+  ]
+}

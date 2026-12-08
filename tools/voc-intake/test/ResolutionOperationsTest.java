@@ -147,9 +147,11 @@ public final class ResolutionOperationsTest {
     static void resultSystems() throws Exception {
         Path root=ResolutionPortalTest.fixture(),tool=WorkflowTest.ROOT.resolve("tools/voc-intake");String id;
         try(var customer=InquiryPortal.forResolution(root,"customer-verified",tool,ResolutionPortalTest.fixed())){id=submit(customer,root);}
-        Path file=root.resolve("cases/"+id+".json");var row=VocInboxRunner.read(file);row.add("crm_source",obj("case_id","SYNTHETIC-CASE-ONLY"));WorkLifecycle.persist(file,row);
+        Path file=root.resolve("cases/"+id+".json");
         try(var order=InquiryPortal.forResolution(root,"order",tool,ResolutionPortalTest.fixed())) {
             call(order,"/api/resolution-public-reply",obj("case_identity",id,"id",UUID.randomUUID().toString(),"body","공식 가상 반품 기준을 확인했습니다."),200);
+            var row=VocInboxRunner.read(file);row.add("crm_source",obj("case_id","SYNTHETIC-CASE-ONLY"));WorkLifecycle.persist(file,row);
+            call(order,"/api/resolution-public-reply",obj("case_identity",id,"id",UUID.randomUUID().toString(),"body","CRM 연결 없이 새 답변을 등록하면 안 됩니다."),403);
             call(order,"/api/resolution-lifecycle",command(order,id,"RECORD_RESULT","로컬 결과 기록"),200);
             check(view(order,id).getAsJsonObject("completion").get("result_record").getAsString().equals("LOCAL_ONLY"),"CRM inquiry local copy is not CRM reflection");
             call(order,"/api/resolution-lifecycle",command(order,id,"CLOSE_RESOLVED","실제 반영을 주장하면 안 됩니다."),403);
