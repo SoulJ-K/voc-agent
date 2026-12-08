@@ -479,3 +479,9 @@ test('상품 답변은 읽기 쉽게 보이고 긴 출처 식별값은 접힌 �
  const html=screen.html(),summary=html.match(/<section class="investigation-summary"[\s\S]*?<\/section>/)[0];assert.match(summary,/상품 무게는 250g/);
  for(const value of ['원본-문서-식별값','v001-raw-version','SPEC-REFERENCE-01']){assert.ok(!summary.includes(value));assert.ok(html.match(/<details class="investigation-evidence"[\s\S]*?<\/details>/)[0].includes(value));}
 });
+
+test('로그인 완료 대기 화면은 최초 로드와 폴링에서 업무 목록조차 조회하지 않는다',async()=>{
+ let routes=0;const workspace={loginOnly:()=>true,route:()=>{routes++;return true;},prepare:()=>{throw Error('문의 유입 준비 금지');}};
+ const screen=await paymentConsole({},undefined,[],{},workspace);await screen.ctx.poll();
+ assert.deepEqual(screen.reads,[]);assert.deepEqual(screen.requests,[]);assert.equal(routes,2);
+});

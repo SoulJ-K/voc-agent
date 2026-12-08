@@ -285,6 +285,7 @@ if(window.VOC_TOKEN) {
     };
   }
   async function refresh(initial=false){
+    if(window.VocTimesaleWorkspace?.loginOnly?.()){window.VocTimesaleWorkspace.route();return;}
     if(busy)return;busy=true;
     try{let data=await api('/api/console');if(await window.VocTimesaleWorkspace?.prepare?.(data.timesale_demo))data=await api('/api/console');if(typeof data.request_token==='string'&&/^[a-f0-9]{32}$/.test(data.request_token))window.VOC_TOKEN=data.request_token;teamUrls=data.preview_team_urls||{};viewerAccount=data.viewer_account||'';importControls(data);catalogControls(data);window.VocTimesaleWorkspace?.sync(data.timesale_demo);const changed=JSON.stringify(data.cases)!==JSON.stringify(connectedRows);if(!initial&&!changed)return;connectedRows=data.cases;originalLoad();fillFilters();
       document.querySelector('.notice').textContent=window.VOC_STAFF_SESSION
