@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copy the existing local workspace; preserve source records and never enable CRM writes.
+# Copy the existing local workspace; Salesforce writes require a scoped single-run or replay approval.
 set -euo pipefail
 MODE=--live
 SOURCE_RUNTIME=
@@ -21,7 +21,12 @@ done
 LIVE=true; [[ "$MODE" != --synthetic ]] || LIVE=false
 if [[ "$LIVE" == true ]]; then : "${VOC_APPROVED_ORG_ID:?승인된 Salesforce 개발 조직의 조회 설정 필요}"; fi
 if [[ "$SALESFORCE_SOURCE" == true ]]; then
-    [[ "$LIVE" == true && -n "${VOC_TIMESALE_SALESFORCE_POLICY_FILE:-}" && -f "$VOC_TIMESALE_SALESFORCE_POLICY_FILE" && ! -L "$VOC_TIMESALE_SALESFORCE_POLICY_FILE" ]] || { printf '%s\n' '실제 AI 모드와 할인 문의 100건의 Salesforce 승인 파일이 필요합니다.' >&2; exit 2; }
+    [[ "$LIVE" == true ]] || exit 2
+    if [[ -n "${VOC_TIMESALE_SALESFORCE_REPLAY_POLICY_FILE:-}" ]]; then
+        [[ -z "${VOC_TIMESALE_SALESFORCE_POLICY_FILE:-}" && -f "$VOC_TIMESALE_SALESFORCE_REPLAY_POLICY_FILE" && ! -L "$VOC_TIMESALE_SALESFORCE_REPLAY_POLICY_FILE" ]] || exit 2
+    else
+        [[ -n "${VOC_TIMESALE_SALESFORCE_POLICY_FILE:-}" && -f "$VOC_TIMESALE_SALESFORCE_POLICY_FILE" && ! -L "$VOC_TIMESALE_SALESFORCE_POLICY_FILE" ]] || { printf '%s\n' '실제 AI 모드와 할인 문의 100건의 Salesforce 승인 파일이 필요합니다.' >&2; exit 2; }
+    fi
 fi
 if [[ "$SLACK_SELF" == true ]]; then
     [[ "${VOC_TIMESALE_SLACK_BOT_TOKEN:-}" =~ ^xoxb-[A-Za-z0-9-]+$ ]] || exit 2
