@@ -51,7 +51,46 @@ public final class TimesaleReplayHostTest {
             check(host.round()==retained&&timers.size()==1,"parent revocation preserves the current round and creates no new child");
         }
     }
+    private static void staffPreparation(Path tool)throws Exception {
+        Path original=StaffManagementTest.fixture(),container=WorkflowTest.scratch(),base=container.resolve("base");
+        try(var paths=Files.walk(original)){for(var path:paths.sorted().toList()){var out=base.resolve(original.relativize(path));if(Files.isDirectory(path))Files.createDirectories(out);else Files.copy(path,out);}}
+        var time=new Time();var timers=new ArrayList<Timer>();var reports=new ArrayList<String>();for(int i=0;i<100;i++)reports.add("타임세일 할인 금액이 결제 전에 반영되지 않아요. 직원 문의 "+i);
+        var pins=Map.of("staff-admin","staff-scope-admin-password","staff-agent-1","staff-scope-agent-password");
+        try(var host=new TimesaleReplayHost(base,tool,pins,(directory,operations,customer)->round(directory,operations,customer,tool,time,timers,reports),null,null,null,time)) {
+            var employee=ConsoleConnectedTest.StaffBrowser.signIn(hostStaff(host),"staff-agent-1",pins.get("staff-agent-1"));var before=console(employee,200);
+            check(before.has("timesale_demo")&&!before.getAsJsonObject("timesale_demo").get("can_manage").getAsBoolean(),"registered STAFF receives preparation and summary metadata without management authority");
+            var read=StaffSessionTest.request(host.operations(),"/api/timesale/presentation/state",employee.cookie(),null,null);check(read.statusCode()==200,"STAFF can read minimal preparation state");
+            var state=JsonParser.parseString(read.body()).getAsJsonObject();check(state.keySet().equals(Set.of("run_id","request_token","presentation","workspace")),"preparation response exposes no reports, analysis, drafts or business token");
+            String run=state.get("run_id").getAsString(),nonce=state.get("request_token").getAsString();check(!nonce.equals(host.round().app.token),"preparation nonce differs from the management token");
+            post(employee,host.round().app.token,request(UUID.randomUUID().toString(),run,"replay"),403);
+            var opened=post(employee,nonce,request(UUID.randomUUID().toString(),run,"replay"),200);check(opened.keySet().equals(Set.of("run_id","request_token","presentation","workspace","replayed"))&&!opened.getAsJsonObject("workspace").get("can_manage").getAsBoolean(),"prepare response is filtered for STAFF");
+            check(timers.getFirst().calls==1&&timers.getFirst().delay==30000,"STAFF document opens the 30 second countdown");
+            time.now=time.now.plusSeconds(30);timers.getFirst().action.run();synchronized(host.round().service){while(host.round().service.view().getAsJsonArray("inquiries").size()<100)host.round().service.deliverNext();}
+            check(console(employee,200).getAsJsonArray("cases").size()==106,"STAFF keeps existing inquiries and sees the new 100 reports");
+            for(String path:List.of("/api/timesale","/timesale?embedded=1&run_id="+run))check(StaffSessionTest.request(host.operations(),path,employee.cookie(),null,null).statusCode()==403,"STAFF cannot access management detail "+path);
+            for(String path:List.of("/api/timesale/approve","/api/timesale/bulk-preview","/api/timesale/bulk-publish"))check(StaffSessionTest.request(host.operations(),path,employee.cookie(),"{}",nonce).statusCode()==403,"STAFF cannot mutate campaign actions "+path);
+            check(StaffSessionTest.request(host.customer(),"/api/timesale/presentation/state",null,null,null).statusCode()==403,"customer does not receive staff preparation authority");
+            check(StaffSessionTest.request(host.operations(),"/api/timesale/presentation/state",null,null,null).statusCode()==401,"anonymous caller receives no preparation state");
+            var reloaded=post(employee,nonce,request(UUID.randomUUID().toString(),run,"replay"),200);check(console(employee,200).getAsJsonArray("cases").size()==6&&host.round().service.view().getAsJsonArray("inquiries").isEmpty()&&timers.get(1).delay==30000,"STAFF refresh returns to preserved baseline and a new 30 second countdown");
+            check(!reloaded.getAsJsonObject("workspace").get("can_manage").getAsBoolean(),"replay cannot upgrade STAFF management authority");
+            post(employee,nonce,request(UUID.randomUUID().toString(),host.round().run(),"replay"),403);
+            var admin=ConsoleConnectedTest.StaffBrowser.signIn(hostStaff(host),"staff-admin",pins.get("staff-admin"));var detailed=admin.send("/api/timesale",null,200);check(detailed.has("inquiries")&&console(admin,200).getAsJsonObject("timesale_demo").get("can_manage").getAsBoolean(),"ADMIN retains full detail and management metadata");
+            String preparationNonce=host.round().app.presentationToken();
+            for(String path:List.of("/api/timesale/approve","/api/timesale/bulk-preview","/api/timesale/bulk-publish")) {
+                check(StaffSessionTest.request(host.operations(),path,admin.cookie(),"{}",preparationNonce).statusCode()==403,"ADMIN preparation nonce cannot approve or publish");
+                check(StaffSessionTest.request(host.operations(),path,employee.cookie(),"{}",host.round().app.token).statusCode()==403,"STAFF cannot gain control with a management nonce");
+            }
+            Path rosterFile=host.round().root.resolve("collaboration-staff.json");var roster=JsonParser.parseString(Files.readString(rosterFile)).getAsJsonObject();
+            roster.getAsJsonArray("staff").asList().removeIf(entry->"staff-agent-1".equals(entry.getAsJsonObject().get("account").getAsString()));Files.writeString(rosterFile,roster.toString());
+            check(StaffSessionTest.request(host.operations(),"/api/console",employee.cookie(),null,null).statusCode()==403,"revoked employee cannot read the inquiry summary");
+            check(StaffSessionTest.request(host.operations(),"/api/timesale/presentation/state",employee.cookie(),null,null).statusCode()==403,"revoked employee cannot read preparation state");
+            post(employee,preparationNonce,request(UUID.randomUUID().toString(),host.round().run(),"replay"),403);
+
+        }
+        System.out.println("PASS STAFF preparation and summary, baseline+100 replay, no privilege upgrade, filtered state, protected approval/bulk/detail and customer isolation");
+    }
     public static void main(String[] args)throws Exception {
+        staffPreparation(WorkflowTest.ROOT.resolve("tools/voc-intake"));
         Path original=StaffManagementTest.fixture(),container=WorkflowTest.scratch(),base=container.resolve("base"),tool=WorkflowTest.ROOT.resolve("tools/voc-intake");
         try(var paths=Files.walk(original)){for(var path:paths.sorted().toList()){var out=base.resolve(original.relativize(path));if(Files.isDirectory(path))Files.createDirectories(out);else Files.copy(path,out);}}
         var clock=new Time();var timers=new ArrayList<Timer>();var reports=new ArrayList<String>();for(int i=0;i<100;i++)reports.add("타임세일 할인 금액이 결제 전에 반영되지 않아요. 문의 "+i);

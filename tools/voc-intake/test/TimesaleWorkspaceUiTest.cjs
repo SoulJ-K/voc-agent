@@ -36,6 +36,11 @@ test('AI의 같은 이슈 20건 확인과 긴급 등록 이후에만 관제를 �
  assert.equal(p.nodes.get('timesale-tab').hidden,false);assert.equal(p.nodes.get('timesale-intake-banner').hidden,false);assert.equal(p.nodes.get('timesale-tab-count').textContent,'긴급 · 20건');
  p.controller.sync(meta({phase:'STARTED',received_count:45,confirmed_count:37,urgent:true}));assert.equal(p.nodes.get('timesale-tab-count').textContent,'긴급 · 37건');assert.match(p.nodes.get('timesale-status').textContent,/같은 문제 37건/);
 });
+test('일반 직원은 유입 수와 긴급 요약을 보고 관리자 관제 프레임은 열지 않는다',()=>{
+ const p=page();p.context.location.hash='#timesale';p.controller.sync(meta({replay_enabled:true,can_manage:false,phase:'STARTED',received_count:60,confirmed_count:20,urgent:true}));
+ assert.equal(p.controller.receivedCount(),60);assert.equal(p.nodes.get('timesale-intake-banner').hidden,false);assert.equal(p.nodes.get('timesale-tab').hidden,true);
+ assert.match(p.nodes.get('timesale-status').textContent,/운영 관리자/);assert.equal(p.controller.route(),false);assert.equal(p.nodes.get('timesale-frame').getAttribute('src'),null);
+});
 test('관제는 같은 운영실 안에 열리고 조회 갱신이 작성 중인 프레임을 다시 만들지 않는다',()=>{
  const p=page();p.context.location.hash='#timesale';p.controller.sync(meta({phase:'STARTED',received_count:45,confirmed_count:37,urgent:true}));assert.equal(p.controller.route(),true);
  const frame=p.nodes.get('timesale-frame');assert.equal(frame.getAttribute('src'),'/timesale?embedded=1&run_id='+run);assert.equal(frame.srcWrites,1);assert.equal(p.nodes.get('list-view').hidden,true);
@@ -58,9 +63,14 @@ test('발표용 새 문서 준비는 한 번만 새 회차를 요청하고 30초
  p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>options?.method==='POST'?{run_id:nextRun,workspace:meta({run_id:nextRun,replay_enabled:true,phase:'SCHEDULED'}),presentation:{state:'SCHEDULED',delay_seconds:30}}:{run_id:run,request_token:'scenario-token'}};};
  const active=meta({replay_enabled:true,phase:'STARTED',received_count:100,confirmed_count:100,urgent:true});
  const results=await Promise.all([p.controller.prepare(active),p.controller.prepare(active)]);
- assert.deepEqual(results,[true,true]);assert.equal(p.calls.length,2);
+ assert.deepEqual(results,[true,true]);assert.equal(p.calls.length,2);assert.equal(p.calls[0].url,'/api/timesale/presentation/state');
  const sent=JSON.parse(p.calls[1].options.body);assert.equal(sent.expected_run,run);assert.equal(sent.mode,'replay');assert.equal(sent.document_id,'33333333-3333-4333-8333-333333333333');
  assert.deepEqual(visits,['/#list']);await p.controller.prepare(meta({run_id:nextRun,replay_enabled:true}));assert.equal(p.calls.length,2,'polling and same-document navigation never start another round');
+});
+test('일반 직원의 새 문서도 제한된 발표 준비 경로만 사용해 30초 유입을 예약한다',async()=>{
+ const p=page();p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};
+ p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>options?.method==='POST'?{workspace:meta({replay_enabled:true,can_manage:false}),presentation:{state:'SCHEDULED',delay_seconds:30}}:{run_id:run,request_token:'presentation-only-token'}};};
+ assert.equal(await p.controller.prepare(meta({replay_enabled:true,can_manage:false})),true);assert.deepEqual(p.calls.map(x=>x.url),['/api/timesale/presentation/state','/api/timesale/presentation/open']);assert.equal(p.calls[1].options.headers['X-VOC-Token'],'presentation-only-token');
 });
 test('Slack 링크 진입은 현재 회차를 살피고 F5만 새 회차를 요청한다',async()=>{
  for(const [type,mode] of [['navigate','inspect'],['reload','replay']]){
