@@ -133,6 +133,9 @@ class GatewayTest(unittest.TestCase):
 
     def test_timesale_query_and_embedded_routes_stay_in_the_voc_mount(self):
         run='11111111-1111-4111-8111-111111111111'
+        with self.request('/voc?run_id='+run) as response:
+            self.assertEqual(response.status,308)
+            self.assertEqual(response.headers['Location'],'/voc/?run_id='+run)
         for route in ['/?run_id='+run, '/timesale?embedded=1&run_id='+run]:
             with self.request('/voc'+route) as response:
                 self.assertEqual(response.status,200)
