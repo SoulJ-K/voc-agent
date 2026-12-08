@@ -19,6 +19,7 @@ final class ResolutionWorkflow implements AutoCloseable {
     @FunctionalInterface interface SalesforceReplyWriter {
         JsonObject publish(JsonObject row,Actor actor,JsonObject payload)throws Exception;
         default void decorate(JsonObject row,JsonObject view)throws Exception { }
+        default String customerDraft(JsonObject row)throws Exception {return optional(row,"customer_reply_draft");}
     }
     private volatile SalesforceReplyWriter salesforceReplyWriter;
     private final CaseReader caseReader;
@@ -2027,8 +2028,8 @@ final class ResolutionWorkflow implements AutoCloseable {
             new JsonPrimitive(true).equals(row.get("presentation_admin_assigned"))&&member.account().equals(optional(row,"owner_account"));
     }
     private static boolean crmReplyNeedsWriter(JsonObject row){return row.has("crm_source")&&!row.has("timesale_salesforce");}
-    private static String customerDraftOriginal(JsonObject row){
-        if(crmReplyNeedsWriter(row))return optional(row,"customer_reply_draft");return value(row,"draft");
+    private String customerDraftOriginal(JsonObject row)throws Exception{
+        if(crmReplyNeedsWriter(row)){var writer=salesforceReplyWriter;return writer==null?optional(row,"customer_reply_draft"):writer.customerDraft(row.deepCopy());}return value(row,"draft");
     }
 
     private JsonObject managementView(JsonObject row,CaseStaffAccess.Member manager) throws Exception {
