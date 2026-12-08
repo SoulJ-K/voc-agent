@@ -17,8 +17,8 @@ final class TimesaleRules {
                 .orElseThrow(() -> invalid("행사 대상 상품이 아닙니다."));
         }
     }
-    private record Pricing(int version, int rate, Set<String> eligible, boolean approved, Instant effective) {
-        boolean effective(Instant at) { return approved && !at.isBefore(effective); }
+    private record Pricing(int version, int rate, Set<String> eligible, boolean approved, Instant effective,Instant ends) {
+        boolean effective(Instant at) { return approved && !at.isBefore(effective)&&at.isBefore(ends); }
     }
 
     /** verified checks the local quote outcome; it never asserts a real payment or external lookup. */
@@ -28,24 +28,43 @@ final class TimesaleRules {
         Product p=c.product(productId);
         Pricing r=pricing(pricing,c);
         boolean during=c.active(at), approved=r.effective(at);
-        int expectedRate=during ? (approved ? r.rate() : c.rate()) : 0;
+        boolean selected=r.eligible().contains(productId);
+        int expectedRate=during ? (approved ? (selected?r.rate():0) : r.approved()&& !at.isBefore(r.ends())?0:c.rate()) : 0;
         // An approved rule is not applied before its effective time; draft settings reproduce the fault.
         int actualRate=during && r.eligible().contains(productId) && (!r.approved() || approved) ? r.rate() : 0;
         long expected=discounted(p.price(),expectedRate), actual=discounted(p.price(),actualRate);
         JsonObject result=new JsonObject();
         result.addProperty("product_id",p.id());result.addProperty("product_name",p.name());
         result.addProperty("campaign_id",c.id());result.addProperty("original_price",p.price());
-        result.addProperty("expected_price",expected);result.addProperty("checkout_price",actual);
-        result.addProperty("discount_applied",actual < p.price());result.addProperty("verified",expected==actual);
+        result.addProperty("advertised_price",discounted(p.price(),c.rate()));result.addProperty("expected_price",expected);result.addProperty("checkout_price",actual);
+        result.addProperty("included",!r.approved()||selected);result.addProperty("comparison_basis",approved?(selected?"APPROVED_RULE":"OUTSIDE_APPROVED_SCOPE"):r.approved()&&!at.isBefore(r.ends())?"EXPIRED_RULE":"ADVERTISED");
+        result.addProperty("discount_applied",actual < p.price());result.addProperty("verified",expected==actual&&(!r.approved()||during&&approved&&selected));
         result.addProperty("source_verified",true);result.addProperty("external_verified",false);
         result.addProperty("rule_version",r.version());result.addProperty("quoted_at",at.toString());
-        result.addProperty("rule_active",during && approved);
+        result.addProperty("rule_active",during && approved&&selected);
         result.addProperty("reason",!during ? "행사 기간 밖이므로 원래 가격을 적용합니다." :
-            r.approved() && !approved ? "승인 규칙의 적용 시각 전이므로 새 규칙을 아직 적용하지 않았습니다." :
+            r.approved() && !approved ? "승인 규칙의 유효기간 밖이므로 할인 적용을 확인할 수 없습니다." :
+            approved&&!selected?"담당자가 승인한 상품 범위에서 제외되어 할인 적용·해결 확인을 진행하지 않습니다.":
             expected!=actual ? "행사 안내와 가상 결제 계산의 할인 금액이 일치하지 않습니다." :
             approved ? "현재 승인 규칙과 가상 결제 계산의 금액이 일치합니다." :
             "가상 결제 계산이 행사 안내 금액과 일치합니다. 회사 대응 규칙은 아직 승인되지 않았습니다.");
         return result;
+    }
+
+    static JsonObject reviewRule(JsonObject campaign,JsonObject pricing,int expectedVersion,JsonObject requested,Instant now){
+        Campaign c=campaign(campaign);Pricing old=pricing(pricing,c);authorize(MANAGER,expectedVersion,old,now,c);
+        require(requested.keySet().equals(Set.of("discount_percent","product_ids","ends_at")),"할인율·대상 상품·종료 시각만 수정할 수 있습니다.");
+        int rate=integer(requested,"discount_percent",1,80);var selected=strings(requested,"product_ids");require(!selected.isEmpty()&&new HashSet<>(selected).size()==selected.size(),"대상 상품은 비어 있거나 중복될 수 없습니다.");for(String id:selected)c.product(id);
+        Instant ends=instant(requested,"ends_at");require(ends.isAfter(now)&&!ends.isAfter(c.ends()),"종료 시각은 현재 이후이며 원래 행사 종료 이내여야 합니다.");
+        var rule=new JsonObject();rule.addProperty("discount_percent",rate);rule.add("product_ids",VocIntake.JSON.toJsonTree(selected));rule.addProperty("starts_at","ON_APPROVAL");rule.addProperty("ends_at",ends.toString());return rule;
+    }
+    static JsonArray reviewPrices(JsonObject campaign,JsonObject rule){
+        Campaign c=campaign(campaign);int rate=integer(rule,"discount_percent",1,80);var included=new HashSet<>(strings(rule,"product_ids"));var prices=new JsonArray();
+        for(var p:c.products()){var row=ResolutionWorkflow.json("product_id",p.id(),"product_name",p.name());row.addProperty("original_price",p.price());row.addProperty("advertised_price",discounted(p.price(),c.rate()));row.addProperty("preview_price",included.contains(p.id())?discounted(p.price(),rate):p.price());row.addProperty("included",included.contains(p.id()));prices.add(row);}return prices;
+    }
+    static JsonObject approveReviewed(JsonObject campaign,JsonObject pricing,String actor,int expectedVersion,JsonObject reviewed,Instant now){
+        require(MANAGER.equals(actor)&&"ON_APPROVAL".equals(string(reviewed,"starts_at")),"담당자 승인 즉시 적용하는 검토 규칙이 필요합니다.");var requested=reviewed.deepCopy();requested.remove("starts_at");var validated=reviewRule(campaign,pricing,expectedVersion,requested,now);
+        Campaign c=campaign(campaign);Pricing old=pricing(pricing,c);var result=approved(c,pricing,old,integer(validated,"discount_percent",1,80),actor,now,"REVIEWED_APPROVAL");result.add("eligible_products",validated.get("product_ids").deepCopy());result.add("ends_at",validated.get("ends_at").deepCopy());return result;
     }
 
     /** Actor is provided by the trusted host, never read from a request payload. */
@@ -62,7 +81,7 @@ final class TimesaleRules {
         authorize(actor,expectedVersion,old,now,c);
         require(old.effective(now),"현재 유효한 승인 규칙이 있어야 변경할 수 있습니다.");
         require(discountPercent>=1 && discountPercent<=80,"새 할인율은 1~80 사이의 정수여야 합니다.");
-        return approved(c,pricing,old,discountPercent,actor,now,"REVISE");
+        var result=approved(c,pricing,old,discountPercent,actor,now,"REVISE");result.add("eligible_products",pricing.get("eligible_products").deepCopy());result.addProperty("ends_at",old.ends().toString());return result;
     }
 
     private static void authorize(String actor,int expectedVersion,Pricing old,Instant now,Campaign campaign) {
@@ -78,6 +97,7 @@ final class TimesaleRules {
         next.add("eligible_products",eligible);next.addProperty("discount_percent",rate);
         next.addProperty("status","ACTIVE");next.addProperty("approved_by",actor);
         next.addProperty("effective_at",now.toString());next.addProperty("decision",decision);
+        next.addProperty("starts_at",now.toString());next.addProperty("ends_at",c.ends().toString());
         next.addProperty("previous_version",old.version());next.addProperty("synthetic",true);
         return next;
     }
@@ -97,6 +117,7 @@ final class TimesaleRules {
         require(contains(strings(pricing,"eligible_products"),product),"승인 규칙의 대상 상품이 아닙니다.");
         Instant quoted=instant(after,"quoted_at"), effective=instant(pricing,"effective_at");
         require(!quoted.isBefore(effective) && bool(after,"rule_active"),"현재 유효한 규칙으로 확인한 결과가 필요합니다.");
+        if(pricing.has("ends_at"))require(quoted.isBefore(instant(pricing,"ends_at")),"승인 규칙 종료 이후에는 새 해결·답변을 준비하지 않습니다.");
         require(bool(after,"verified") && bool(after,"source_verified"),"할인 적용 결과가 아직 확인되지 않았습니다.");
         long expected=amount(after,"expected_price"), actual=amount(after,"checkout_price"), original=amount(after,"original_price");
         require(expected==actual && actual==discounted(original,integer(pricing,"discount_percent",1,80)),
@@ -108,6 +129,8 @@ final class TimesaleRules {
         result.addProperty("campaign_id",campaign);result.addProperty("product_id",product);
         result.addProperty("original_price",original);result.addProperty("checkout_price",actual);
         result.addProperty("expected_price",expected);
+        if(after.has("advertised_price"))result.add("advertised_price",after.get("advertised_price").deepCopy());
+        result.addProperty("comparison_basis","APPROVED_RULE");if(pricing.has("ends_at"))result.add("rule_ends_at",pricing.get("ends_at").deepCopy());
         result.addProperty("status","RESOLVED");result.addProperty("rule_version",version);
         result.addProperty("action",previous==actual ? "ALREADY_CORRECT" : "DISCOUNT_REAPPLIED");
         result.addProperty("customer_sent",false);result.addProperty("case_closed",false);
@@ -154,7 +177,8 @@ final class TimesaleRules {
             require(version>0 && rate>0 && MANAGER.equals(string(source,"approved_by")),"승인된 행사 규칙의 권한과 버전을 확인해 주세요.");
             effective=instant(source,"effective_at");
         }
-        return new Pricing(version,rate,Set.copyOf(eligible),approved,effective);
+        Instant ends=source.has("ends_at")?instant(source,"ends_at"):c.ends();require(!ends.isAfter(c.ends())&&(!approved||ends.isAfter(effective)),"승인 규칙의 종료 시각이 행사 범위를 벗어났습니다.");
+        return new Pricing(version,rate,Set.copyOf(eligible),approved,effective,ends);
     }
     private static long discounted(long amount,int percent) {
         require(amount>=0 && amount<=MAX_PRICE && percent>=0 && percent<=80,"가상 할인 계산 범위를 확인해 주세요.");

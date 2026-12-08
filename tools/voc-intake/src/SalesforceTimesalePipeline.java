@@ -12,6 +12,8 @@ final class SalesforceTimesalePipeline implements AutoCloseable {
         JsonArray query(String soql)throws Exception;
         JsonObject view()throws Exception;
         JsonObject publicReceipt(String caseId,String requestId,String body,JsonObject resolution)throws Exception;
+        default boolean supportsBulkReplies(){return false;}
+        default JsonArray publicReceipts(JsonArray requests)throws Exception{throw new IllegalArgumentException("묶음 답변 연결이 필요합니다.");}
         @Override default void close(){ }
     }
     private final TimesaleDemoService service;
@@ -32,6 +34,8 @@ final class SalesforceTimesalePipeline implements AutoCloseable {
             @Override public JsonArray query(String soql)throws Exception{return transport.query(soql);}
             @Override public JsonObject view()throws Exception{return transport.view();}
             @Override public JsonObject publicReceipt(String caseId,String requestId,String body,JsonObject resolution)throws Exception{return transport.publicReceipt(caseId,requestId,body,resolution);}
+            @Override public boolean supportsBulkReplies(){return true;}
+            @Override public JsonArray publicReceipts(JsonArray requests)throws Exception{return transport.publicReceipts(requests);}
             @Override public void close(){transport.close();}
         },products());
     }
@@ -53,7 +57,11 @@ final class SalesforceTimesalePipeline implements AutoCloseable {
         VocIntake.require(tag.matches("FASHION-TRIAL-[A-Z0-9]{8,32}"),"Salesforce 문의의 고정 수집 범위가 필요합니다.");
         journal=root.resolve("timesale-salesforce-pipeline.json");VocInboxRunner.noLinks(journal);
         VocIntake.require(!Files.exists(journal),"이미 사용한 Salesforce 발생기를 자동으로 재시작하지 않습니다.");
-        service.configureSalesforce(tag,products,source::publicReceipt);
+        service.configureSalesforce(tag,products,new TimesaleDemoService.SalesforceReplies(){
+            @Override public JsonObject register(String caseId,String requestId,String body,JsonObject resolution)throws Exception{return source.publicReceipt(caseId,requestId,body,resolution);}
+            @Override public boolean supportsBatch(){return source.supportsBulkReplies();}
+            @Override public JsonArray registerBatch(JsonArray requests)throws Exception{return source.publicReceipts(requests);}
+        });
         collector=new SalesforceAutoIntake(root,workflow,workflow.actor("crm-intake"),source::query,tag,service::ingestSalesforce);
         // The boundary must be durable before the first external POST. Creating the host cannot create Cases.
         collector.poll();

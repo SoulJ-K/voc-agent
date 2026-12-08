@@ -50,8 +50,8 @@ public final class SalesforceTimesalePipelineTest {
             var source=new SalesforceTimesalePipeline(root,workflow,service,remote,SalesforceTimesalePipeline.products(),5,5);
             var presentation=new TimesalePresentation(root,service,clock,timer,source::start)) {
             WorkflowTest.require(service.view().getAsJsonArray("inquiries").isEmpty()&&remote.writes==1,"host preparation never imports the preflight Case or creates the remaining 99");
-            presentation.open();presentation.open();WorkflowTest.require(timer.calls==1&&timer.delay==30000&&remote.writes==1,"one fixed 30 second countdown owns external generation");
-            clock.now=clock.now.plusSeconds(30);timer.action.run();
+            presentation.open();presentation.open();WorkflowTest.require(timer.calls==1&&timer.delay==10000&&remote.writes==1,"one fixed 10 second countdown owns external generation");
+            clock.now=clock.now.plusSeconds(10);timer.action.run();
             var result=TimesaleAiFlowTest.await(service,view->view.getAsJsonObject("ai").get("classified").getAsInt()==100&&view.getAsJsonObject("ai").get("state").getAsString().equals("READY"),30);
             WorkflowTest.require(remote.writes==100&&remote.cases.size()==100,"the preflight record is reused and only 99 remaining external records are created");
             WorkflowTest.require(legacyCalls.get()==0,"accepted Salesforce discount Cases do not run a second unrelated investigation");
@@ -81,6 +81,6 @@ public final class SalesforceTimesalePipelineTest {
         }
         System.out.println("PASS completed intake stops further source queries and preserves all 100 Salesforce reply writers");
         System.out.println("PASS uncertain writes stop, first Case verifies alone, revoked source stays visibly failed");
-        System.out.println("PASS no local bypass, one 30 second external start, preflight+99, original Case IDs, no duplicate AI or source cohort");
+        System.out.println("PASS no local bypass, one 10 second external start, preflight+99, original Case IDs, no duplicate AI or source cohort");
     }
 }

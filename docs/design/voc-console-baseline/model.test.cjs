@@ -56,3 +56,15 @@ test('실제 문의는 시안과 분리하고 개인 배정 건이 선택한 정
  assert.equal(rows[0].id,'unassigned','원래 배열을 변경하지 않음');
  assert.equal(M.filter(rows,{source:'work'}).length,3);
 });
+
+test('자연어 제목으로 표시해도 원래 Salesforce 이슈 제목과 문의 번호를 검색한다',()=>{
+ const rows=Array.from({length:100},(_,i)=>({id:'crm-'+i,displayId:String(1907+i).padStart(8,'0'),title:'마지막 화면에서 혜택이 사라졌어요 '+i,original:'라이브에서 본 금액으로 사고 싶어요.',source:'Salesforce',catalogSource:'salesforce',server:{subject:'[FASHION-TRIAL-SYNTHETIC100] TS-'+String(i+1).padStart(3,'0')+' · 타임세일 문의',timesale_display:{label:'답변 등록 완료'}}}));
+ const before=JSON.stringify(rows);
+ assert.equal(M.filter(rows,{q:'타임세일'}).length,100);
+ assert.equal(M.filter(rows,{q:'타임 세일'}).length,100);
+ assert.equal(M.filter(rows,{q:'００００１９０７'}).length,1);
+ assert.equal(M.filter(rows,{q:'답변 등록 완료'}).length,100);
+ assert.equal(M.filter(rows,{q:'없는 문의'}).length,0);
+ assert.equal(M.filter(rows,{q:'타임세일',source:'local'}).length,0);
+ assert.equal(JSON.stringify(rows),before);
+});

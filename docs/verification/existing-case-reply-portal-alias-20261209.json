@@ -1,0 +1,115 @@
+{
+  "source_commit": "1d86824d3ee20f37836efd2017c0016b7d308589",
+  "checks": [
+    {
+      "name": "compile",
+      "exit_code": 0
+    },
+    {
+      "name": "ManualCrmStaffReplyTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingCaseRepliesTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingCustomerDraftCallbackTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingReplyFlowTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingSalesforceReplyTest",
+      "exit_code": 0
+    },
+    {
+      "name": "StaffOriginalReadTest",
+      "exit_code": 0
+    },
+    {
+      "name": "TimesaleSalesforceEngineTest",
+      "exit_code": 0
+    },
+    {
+      "name": "TimesalePreparedStartTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingReplyUiTest.cjs",
+      "exit_code": 0
+    },
+    {
+      "name": "ConsoleContractTest.cjs",
+      "exit_code": 0
+    }
+  ],
+  "source_sha256": {
+    "tools/voc-intake/test/ExistingCaseRepliesTest.java": "42200f35b5199b9aa37f5d4f9ee0e9c771bde56be20e93868f3e3affadd96223",
+    "tools/voc-intake/test/ExistingSalesforceReplyTest.java": "0184a9567016f505583dd70e7c87eb5bb7ea606ac50a50900a986926859222e0",
+    "tools/voc-intake/src/ResolutionWorkflow.java": "bd4325fa81f60ddd830f684e80fbe00f251a9ff677d9edf11facfb4925218c57",
+    "tools/voc-intake/src/ExistingCaseReplies.java": "58c902d441670e5808349e976df3072b942f46d5ffb82e646ef1762222f36d59"
+  },
+  "runtime_preservation_and_drafts": {
+    "legacy_customer_drafts_verified": 124,
+    "actual_AI_rewrites": 118,
+    "source_gap_pending_acknowledgements": 6,
+    "existing_order_case_read_only_verification": true,
+    "original_case_draft_editable_by_own_team": true,
+    "all183_case_bytes_preserved": true,
+    "staff13_bytes_preserved": true,
+    "new_Salesforce_writes": 0,
+    "new_Slack_posts": 0,
+    "emergency_intake_started": false,
+    "presentation_prepared": true
+  },
+  "legacy_portal_alias_read_only": {
+    "read_only": true,
+    "cases": [
+      {
+        "case_number": "00001174",
+        "customer_draft_available": true,
+        "bound_customer_link": true,
+        "can_public_reply": true,
+        "status": "WAITING_CUSTOMER"
+      },
+      {
+        "case_number": "00001175",
+        "customer_draft_available": true,
+        "bound_customer_link": true,
+        "can_public_reply": true,
+        "status": "PRODUCT_ANSWERED"
+      },
+      {
+        "case_number": "00001172",
+        "customer_draft_available": true,
+        "bound_customer_link": true,
+        "can_public_reply": true,
+        "status": "PRODUCT_ANSWERED"
+      },
+      {
+        "case_number": "00001173",
+        "customer_draft_available": true,
+        "bound_customer_link": true,
+        "can_public_reply": true,
+        "status": "WAITING_TEAM"
+      }
+    ],
+    "new_CRM_posts": 0
+  },
+  "presentation": {
+    "ready": true,
+    "delay_seconds": 10,
+    "scheduled": false,
+    "new_emergency100_started": false
+  },
+  "notification_popup": {
+    "test_messages": 1,
+    "user_confirmed": "LG_MONITOR",
+    "inquiry_data_changed": false
+  },
+  "prior_live_reply_scope": "One newly authorized synthetic OP003 original Case public reply and private result at source8518e30; same retained reply rendered in final customer browser. No fresh original149 Case POST or emergency100 replay on final source.",
+  "verification_scope": "Strict compile and ten scoped regressions; not a full project regression. Failed harness runs preserved privately; final frozen9 uses correct profile environment and canonical actor key."
+}

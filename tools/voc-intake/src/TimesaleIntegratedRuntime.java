@@ -29,6 +29,7 @@ public final class TimesaleIntegratedRuntime {
         try {
             if(live)pool=new AiConnections(root);
             flow=new ResolutionWorkflow(root,model);
+            var existingReplies=ExistingCaseReplies.fromHost(root);if(existingReplies!=null){flow.enableSalesforceReplies(existingReplies);existingReplies.customerOrigin(customerOrigin);}
             var intake=live?ResolutionAgent.live(root.resolve("intake-ai"),CustomerIntake.PROMPT):CustomerIntakeTest.synthetic();
             customer=InquiryPortal.forResolution(root,"customer-verified",tool,model,intake);
             service=live?new TimesaleDemoService(root,flow,operations,customerOrigin,java.time.Clock.systemUTC(),pool.classifiers,pool.analyst,TimesaleCorpus.reports(),true):new TimesaleDemoService(root,flow,operations,customerOrigin);

@@ -3,7 +3,9 @@
   const teams=['고객지원팀','매장운영팀','결제운영팀','상품운영팀','물류품질팀'];
   const priorities=['긴급','높음','보통','낮음'];
   const states=['접수','미배정','조사 중','담당자 응답 대기'];
-  const filter=(rows,f={})=>rows.filter(x=>(!f.source||f.source==='all'||(f.source==='work'?x.catalogSource!=='demo':x.catalogSource===f.source))&&(!f.team||x.team===f.team)&&(!f.state||x.state===f.state)&&(!f.priority||x.priority===f.priority)&&(!f.q||[x.id,x.displayId,x.title,x.original,x.source].join(' ').toLocaleLowerCase().includes(f.q.trim().toLocaleLowerCase())));
+  const searchValue=value=>String(value??'').normalize('NFKC').toLocaleLowerCase().replace(/\s+/gu,'');
+  const matchesSearch=(row,query)=>!query||[row.id,row.displayId,row.title,row.original,row.source,row.server?.subject,row.server?.timesale_display?.label].some(value=>searchValue(value).includes(searchValue(query)));
+  const filter=(rows,f={})=>rows.filter(x=>(!f.source||f.source==='all'||(f.source==='work'?x.catalogSource!=='demo':x.catalogSource===f.source))&&(!f.team||x.team===f.team)&&(!f.state||x.state===f.state)&&(!f.priority||x.priority===f.priority)&&matchesSearch(x,f.q));
   function initialView(hash,defaults={}) {
     const params=new URLSearchParams(hash.split('?')[1]||'');
     return {source:params.has('source')?params.get('source'):defaults.source||'',
