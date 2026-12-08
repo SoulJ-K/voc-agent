@@ -14,6 +14,7 @@ final class TimesaleDemoApp implements AutoCloseable {
     private final HttpServer server;
     private final ExecutorService workers=Executors.newFixedThreadPool(4);
     private String workspaceOrigin;
+    private boolean authenticatedWorkspaceOnly;
     final String token=UUID.randomUUID().toString().replace("-","");
     TimesaleDemoApp(TimesaleDemoService service,Path ui) throws Exception {
         this(service,ui,null);
@@ -24,7 +25,12 @@ final class TimesaleDemoApp implements AutoCloseable {
         server.setExecutor(workers);server.createContext("/",this::handle);server.start();
     }
     String origin(){return "http://127.0.0.1:"+server.getAddress().getPort();}
-    void bindWorkspace(String origin){VocIntake.require(workspaceOrigin==null&&origin.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}"),"하나의 로컬 운영실에만 관제를 연결합니다.");workspaceOrigin=origin;}
+    synchronized void bindWorkspace(String origin){
+        VocIntake.require((workspaceOrigin==null||workspaceOrigin.equals(origin))&&origin.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}"),"하나의 로컬 운영실에만 관제를 연결합니다.");workspaceOrigin=origin;
+    }
+    synchronized void bindAuthenticatedWorkspace(String origin){bindWorkspace(origin);authenticatedWorkspaceOnly=true;}
+    boolean matchesRunQuery(String query)throws Exception{return query!=null&&query.equals("run_id="+workspaceView().get("run_id").getAsString());}
+    boolean matchesEmbeddedQuery(String query)throws Exception{return query!=null&&query.equals("embedded=1&run_id="+workspaceView().get("run_id").getAsString());}
     static boolean workspaceRoute(String path){return path.equals("/timesale")||path.equals("/timesale.js")||path.equals("/timesale.css")||path.equals("/api/timesale")||path.startsWith("/api/timesale/");}
     JsonObject workspaceView()throws Exception {
         var source=service.view();int confirmed=0;for(var raw:source.getAsJsonArray("inquiries"))if(new JsonPrimitive(true).equals(raw.getAsJsonObject().get("matched")))confirmed++;
@@ -43,6 +49,7 @@ final class TimesaleDemoApp implements AutoCloseable {
     }
     private JsonObject view() throws Exception {var value=service.view();value.addProperty("request_token",token);value.add("presentation",presentation==null?TimesalePresentation.disabled():presentation.view());return value;}
     private void handle(HttpExchange x) throws java.io.IOException {
+        if(authenticatedWorkspaceOnly){try{send(x,403,"text/plain","직원 운영실에서 로그인해 주세요.");}finally{x.close();}return;}
         handle(x,origin());
     }
     private void handle(HttpExchange x,String expectedOrigin) throws java.io.IOException {

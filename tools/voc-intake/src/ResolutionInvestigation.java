@@ -148,6 +148,7 @@ final class ResolutionInvestigation {
                 case READ_REFUND -> refund(id, step, argument);
                 case READ_PRODUCT_SPEC -> product(id,step,argument);
                 case READ_POLICY -> policy(id, step, argument);
+                case READ_CASE_RECORDS -> caseRecords(id,step,argument);
                 case SEARCH_OWN_CHECKOUT -> checkout(id, step, argument);
                 case READ_PAYMENT_RECONCILIATION -> reconcile(sources, row, id, step, argument);
                 default -> throw new IllegalArgumentException("읽기 작업만 실행 가능");
@@ -167,6 +168,7 @@ final class ResolutionInvestigation {
             case READ_PAYMENT_RECONCILIATION -> "주문 금액·별도 결제 원본";
             case READ_PRODUCT_SPEC -> "선택 옵션 공식 상품 원본";
             case READ_POLICY -> argument.equals("RETURN_POLICY") ? "반품 정책 원본" : "결제 정책 원본";
+            case READ_CASE_RECORDS -> "Salesforce 문의 연결 원본 · 장애 로그·처리 절차·주문·상품";
             case SEARCH_OWN_CHECKOUT -> "결제 시도·별도 결제사 인증·연결 주문 원본";
             default -> throw new IllegalArgumentException("조회 도구 필요");
         };
@@ -196,6 +198,19 @@ final class ResolutionInvestigation {
         options.addAll(List.of(more));
         return new Lookup(id, step, arg, "VERIFIED", source(step, arg), note,
             VocInboxRunner.digest(binding), List.copyOf(options), binding);
+    }
+
+    private Lookup caseRecords(String id,ResolutionAgent.Step step,String arg) throws Exception {
+        VocIntake.require(row.has("crm_source")&&sources.caseEvidence!=null,"승인된 내부 문의 원본 연결 필요");
+        var bundle=sources.caseEvidence.read(row);
+        var options=Arrays.stream(ResolutionAgent.Team.values()).map(t->"HANDOFF:"+t.name()).toList();
+        if(!SalesforceCaseEvidence.available(bundle))return new Lookup(id,step,arg,"NO_MATCH",source(step,arg),
+            "현재 문의의 식별자·주문번호로 연결되는 로그·절차·주문·상품 원본이 없습니다.","",options,bundle);
+        var facts=bundle.deepCopy();var c=facts.getAsJsonObject("case");
+        // The original is already present separately; the model receives only the server's exact link keys.
+        c.remove("Description");c.remove("Subject");
+        String finding="서버의 현재 문의 연결로 직접 조회했습니다. 발생 시각과 조회 시각은 구분합니다. 고객 본인 확인은 미확인입니다. 원본 자료: "+ResolutionAgent.withoutCardLikeData(facts.toString());
+        return new Lookup(id,step,arg,"VERIFIED",source(step,arg),finding,SalesforceCaseEvidence.fingerprint(bundle),options,bundle);
     }
 
     static List<JsonObject> matchingOrders(ResolutionSources sources, JsonObject row, ResolutionSources.Search search) throws Exception {

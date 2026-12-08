@@ -30,3 +30,6 @@
 .has-timesale-workspace>.topbar{position:sticky;top:0;z-index:20;background:#fff}.has-timesale-workspace .timesale-view{scroll-margin-top:86px}
 
 .has-timesale-workspace #add-open{display:none!important}
+.queue-views{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.queue-views[hidden]{display:none}.queue-views button[aria-pressed="true"]{color:var(--blue);border-color:var(--blue);background:#edf4ff;font-weight:700}
+
+.has-timesale-workspace .metrics{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}

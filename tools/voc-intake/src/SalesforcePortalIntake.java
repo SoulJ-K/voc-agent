@@ -65,6 +65,26 @@ final class SalesforcePortalIntake {
         transport=Objects.requireNonNull(selected);
     }
     private static String text(JsonObject row,String field) { return VocIntake.string(row,field); }
+    /** Recover only journaled attempts. submit() will read back an attempt and never repeat its POST. */
+    List<JsonObject> pendingReceipts() throws Exception {
+        check();var result=new ArrayList<JsonObject>();
+        Path base=root.resolve("salesforce-portal").resolve(text(policy,"approval_id"));
+        if(continuous)base=base.resolve("submissions");
+        if(!Files.isDirectory(base,LinkOption.NOFOLLOW_LINKS))return result;
+        var entries=new ArrayList<Path>();
+        if(continuous){try(var paths=Files.list(base)){entries.addAll(paths.filter(p->Files.isDirectory(p,LinkOption.NOFOLLOW_LINKS)).sorted().toList());}}
+        else entries.add(base);
+        for(Path entry:entries){
+            VocInboxRunner.noLinks(entry);
+            if(!Files.isRegularFile(entry.resolve("binding.json"),LinkOption.NOFOLLOW_LINKS)||!Files.isRegularFile(entry.resolve("attempt.json"),LinkOption.NOFOLLOW_LINKS))continue;
+            if(Files.isRegularFile(entry.resolve("verified.json"),LinkOption.NOFOLLOW_LINKS)){
+                var verified=VocInboxRunner.read(entry.resolve("verified.json"));
+                if(Files.isRegularFile(root.resolve("cases").resolve(ResolutionWorkflow.crmIdentity(text(verified,"Id"))+".json"),LinkOption.NOFOLLOW_LINKS))continue;
+            }
+            result.add(VocInboxRunner.read(entry.resolve("binding.json")));
+        }
+        return result;
+    }
     static String bodyDigest(String body) { return ReviewLedger.hash(body); }
     private void check() throws Exception {
         VocIntake.require(Files.notExists(root.resolve("stop"),LinkOption.NOFOLLOW_LINKS) &&

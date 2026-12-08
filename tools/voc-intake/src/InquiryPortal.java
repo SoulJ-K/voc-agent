@@ -142,10 +142,18 @@ public final class InquiryPortal implements AutoCloseable {
         return Map.copyOf(result);
     }
     String origin() {return publicContext!=null?publicContext.origin().toString():server==null ? staffSession.hubOrigin() : "http://127.0.0.1:"+server.getAddress().getPort();}
-    /** Local demo host only; customer and public portals never receive this control authority. */
-    synchronized void enableTimesale(TimesaleDemoApp app) {
-        VocIntake.require(timesaleWorkspace==null&&publicContext==null&&staffSession==null&&resolutionActor!=null&&!resolutionActor.isCustomer()&&resolutionActor.team().equals(ResolutionAgent.Team.CATALOG.label),"가상 전시운영 운영실에서만 타임세일 관제를 연결합니다.");
-        Objects.requireNonNull(app).bindWorkspace(origin());timesaleWorkspace=app;
+    /** Host registration only. Registered ADMIN sessions may control the shared local campaign. */
+    private boolean timesaleAuthority() throws Exception {
+        if(publicContext!=null||resolutionActor==null||resolutionActor.isCustomer()||resolutionActor.store()!=null)return false;
+        if(staffSession==null)return resolutionActor.team().equals(ResolutionAgent.Team.CATALOG.label);
+        var member=CaseStaffAccess.load(resolution.rootDirectory()).get(resolutionActor.key());
+        return member!=null&&member.administrator();
+    }
+    synchronized void enableTimesale(TimesaleDemoApp app) throws Exception {
+        VocIntake.require(timesaleWorkspace==null&&timesaleAuthority(),"현재 운영실의 등록된 관리자만 타임세일 관제를 연결합니다.");
+        Objects.requireNonNull(app);
+        if(staffSession==null)app.bindWorkspace(origin());else app.bindAuthenticatedWorkspace(origin());
+        timesaleWorkspace=app;
     }
     int recoverPublic() throws Exception {
         VocIntake.require(publicContext!=null,"공개 호스트의 복구 확인만 허용");int count=0;
@@ -215,13 +223,15 @@ public final class InquiryPortal implements AutoCloseable {
             var allowed=Set.of("case_identity","subject","description","original_description","status","case_state","revision_pending","source_unavailable","resolution","public_replies","origin_context","intake_context_ref","question","guidance","customer_progress","received_at");
             row.keySet().removeIf(key->!allowed.contains(key));
         }
+        view.addProperty("request_token",token);
         if(autoIntake!=null) view.add("auto_intake",autoIntake.view());
         return view;
     }
     private JsonObject consoleView(HttpExchange exchange) throws Exception {
         var actor=requestActor(exchange);
         var data = resolution.consoleList(actor);
-        if(timesaleWorkspace!=null)data.add("timesale_demo",timesaleWorkspace.workspaceView());
+        if(timesaleWorkspace!=null&&timesaleAuthority())data.add("timesale_demo",timesaleWorkspace.workspaceView());
+        var runtime=VocConsoleApp.status();if(runtime!=null)data.add("runtime",runtime);
         if(staffSession!=null) data.addProperty("viewer_account",actor.key());
         if (!Boolean.getBoolean("voc.console.fixed-preview") || staffSession!=null) return data;
         var teamUrls = new JsonObject();
@@ -234,6 +244,9 @@ public final class InquiryPortal implements AutoCloseable {
         data.add("preview_team_urls", teamUrls);
         return data;
     }
+
+    JsonObject automationView() throws Exception {return autoIntake==null?new JsonObject():autoIntake.view();}
+    int recoverPortalSubmissions() throws Exception {return resolution==null?0:resolution.recoverPortalSubmissions();}
 
     boolean canOpenStaffNotification(String caseId) throws Exception {
         return staffSession != null && resolution != null && resolutionActor != null &&
@@ -278,7 +291,7 @@ public final class InquiryPortal implements AutoCloseable {
             VocIntake.require(site==null || (!site.equals("cross-site") && (!site.equals("same-site") || documentNavigation)) || pinnedWorkspace&&documentNavigation,"다른 사이트 차단");
             }
             String method=x.getRequestMethod(),path=x.getRequestURI().getRawPath();
-            if(timesaleWorkspace!=null&&TimesaleDemoApp.workspaceRoute(path)){timesaleWorkspace.handleWorkspace(x);return;}
+            if(TimesaleDemoApp.workspaceRoute(path)){VocIntake.require(timesaleWorkspace!=null&&timesaleAuthority(),"현재 운영실의 관리자 권한이 필요합니다.");timesaleWorkspace.handleWorkspace(x);return;}
             String query=x.getRequestURI().getRawQuery();
             VocIntake.require(query==null||timesaleWorkspace!=null&&path.equals("/")&&query.equals("run_id="+timesaleWorkspace.workspaceView().get("run_id").getAsString()),"현재 실행의 고정된 화면 주소만 허용합니다.");
             if(publicContext!=null&&!PublicRuntime.route(method,path)){respond(x,404,"application/json","{\"error\":\"공개 고객 경로가 아닙니다.\"}");return;}

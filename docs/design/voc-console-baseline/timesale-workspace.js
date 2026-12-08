@@ -46,5 +46,5 @@
     void arm(meta);if(location.hash==='#timesale')route();
   }
   node('sort')?.addEventListener('change',()=>{userSorted=true;});
-  window.VocTimesaleWorkspace={sync,route,metricLabel:()=>current?.enabled===true?'신규 접수':'추가한 시험 문의'};
+  window.VocTimesaleWorkspace={sync,route,receivedCount:()=>current?.enabled===true?Math.max(0,Number(current.received_count)||0):null,metricLabel:()=>current?.enabled===true?'신규 접수':'추가한 시험 문의'};
 })();

@@ -106,6 +106,7 @@ final class StaffLogin implements AutoCloseable {
     final WorkspaceFactory factory;
     final Path ui;
     final boolean sharedWorkspace;
+    private TimesaleDemoApp timesaleWorkspace;
     private final List<HttpServer> aliases=new ArrayList<>();
     final Map<String,Session> sessions=new HashMap<>();
     final ScheduledExecutorService cleaner=Executors.newSingleThreadScheduledExecutor();
@@ -124,6 +125,10 @@ final class StaffLogin implements AutoCloseable {
         cleaner.scheduleWithFixedDelay(this::clean,1,1,TimeUnit.MINUTES);
     }
     String origin(){return "http://127.0.0.1:"+server.getAddress().getPort();}
+    synchronized void bindTimesale(TimesaleDemoApp app) {
+        VocIntake.require(sharedWorkspace&&timesaleWorkspace==null,"공유 직원 운영실에만 관제를 연결합니다.");
+        app.bindAuthenticatedWorkspace(origin());timesaleWorkspace=app;
+    }
     void addSharedAlias(int port) throws IOException {
         if(!sharedWorkspace || port<=0 || port==server.getAddress().getPort())return;
         var alias=HttpServer.create(new InetSocketAddress("127.0.0.1",port),8);
@@ -165,7 +170,8 @@ final class StaffLogin implements AutoCloseable {
     private synchronized void handle(HttpExchange x) throws IOException {
         try {
             VocIntake.require(origin().substring(7).equals(x.getRequestHeaders().getFirst("Host")),"호스트 오류");
-            String path=x.getRequestURI().toString();
+            String path=x.getRequestURI().getRawPath(),query=x.getRequestURI().getRawQuery();
+            VocIntake.require(query==null||timesaleWorkspace!=null&&("GET".equals(x.getRequestMethod())&&(path.equals("/")&&timesaleWorkspace.matchesRunQuery(query)||path.equals("/timesale")&&timesaleWorkspace.matchesEmbeddedQuery(query))),"현재 실행의 화면 링크만 허용합니다.");
             String caseId=path.startsWith(StaffNotifications.CASE_PATH)?path.substring(StaffNotifications.CASE_PATH.length()):null;
             VocIntake.require(caseId==null || StaffNotifications.uuid(caseId),"문의 링크 확인 필요");
             var current=sessions.get(cookie(x));

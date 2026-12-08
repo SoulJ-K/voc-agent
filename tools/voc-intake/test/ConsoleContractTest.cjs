@@ -70,7 +70,7 @@ async function paymentConsole(overrides={},respond,productReferences=[],consoleD
  const ctx={window:{VOC_TOKEN:'test-csrf',VOC_STAFF_SESSION:true},document:{querySelector:node},$:lookup,crypto:{randomUUID:()=>`request-${++sequence}`},
   esc:value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),
   renderDetail(){},loadRows(){ctx.rows=[];},rows:[],lastList:'#list',options:()=>'',renderRows(){},tell(){},read:(key,fallback)=>storage.has(key)?storage.get(key):fallback,write:(key,value)=>{storage.set(key,value);return true;},
-  location:{hash:'#case/payment-case'},setInterval(fn){ctx.poll=fn;},
+  location:{hash:'#case/payment-case'},setInterval(fn){ctx.poll=fn;},URLSearchParams,updateFilters(){},
   fetch:async(route,options)=>{
    if(options.method==='POST'){
     const payload=JSON.parse(options.body);requests.push({route,payload,headers:options.headers});
@@ -361,4 +361,58 @@ test('정정 응답 유실은 저장된 요청 번호부터 읽고 재전송하�
 test('문의 변경 보류 중에는 이전 답변을 권하지 않고 이전 엔진 근거를 구분한다',async()=>{
  const screen=await paymentConsole({status:'HELD',source_change:{reason:'ORDER_CHANGED',description:'변경 원문',order_id:'F-ONE'},draft:'변경 전 초안',engine:{headline:'표시 확인됨',decision_provider:'CODE_RULES',works:[],can_open:false},can_public_reply:false});
  assert.doesNotMatch(screen.html(),/고객 문의에 답변을 남길 수 있습니다/);assert.match(screen.html(),/변경 전 주문·결제 처리 근거/);
+});
+
+test('Salesforce 1042는 시안 VOC-1042와 출처·번호·상세를 구분한다',async()=>{
+ const record={case_identity:'sf:500aj00003v4JmiAAE',case_number:'00001042',salesforce_id:'500aj00003v4JmiAAE',source:'salesforce',
+  catalog_only:true,subject:'배송조회 오류 shp-404',description:' 배송 조회하면 shp-404 라고만 떠요.\n언제 받을 수 있나요?  ',
+  owner:'미배정',status:'CATALOG_ONLY',salesforce_status:'Closed',salesforce_priority:'Low'};
+ const screen=await paymentConsole(record,null,[],{salesforce_catalog:{count:147,state:'CURRENT',last_success_at:'2026-12-07T00:00:00Z'}});
+ assert.match(screen.html(),/00001042/);assert.match(screen.html(),/배송조회 오류 shp-404/);assert.match(screen.html(),/Salesforce Closed/);
+ assert.match(screen.html(),/내부 업무 · 미연결/);assert.doesNotMatch(screen.html(),/<form|AI가 확인한 내용/);
+ const row=screen.ctx.rows[0];assert.equal(row.displayId,'00001042');assert.equal(row.id,'sf:500aj00003v4JmiAAE');
+ assert.equal(row.original,record.description);assert.equal(row.catalogSource,'salesforce');assert.equal(screen.requests.length,0);
+ const M=require(path.join(ui,'model.js')),seed=require(path.join(ui,'data.js'));
+ const mixed=[...seed.map(x=>({...x,catalogSource:'demo'})),row];
+ assert.equal(M.filter(mixed,{source:'salesforce',q:'1042'}).length,1);
+ assert.equal(M.filter(mixed,{source:'demo',q:'1042'})[0].id,'VOC-1042');
+ assert.equal(M.filter(mixed,{source:'salesforce',q:'언제 받을'}).length,1);
+});
+
+test('전체 목록 실패·오래된 보관 자료·마지막 성공 시각을 표시한다',async()=>{
+ const screen=await paymentConsole({},null,[],{salesforce_catalog:{count:147,state:'STALE',last_success_at:'2026-12-07T00:00:00Z',error:'전체 조회 실패'}});
+ assert.match(screen.node('catalog-status').textContent,/오래된 보관 목록/);
+ assert.match(screen.node('catalog-status').textContent,/마지막 성공/);assert.match(screen.node('catalog-status').textContent,/전체 조회 실패/);
+});
+
+test('다른 팀 원문을 읽어도 답변·배정 폼은 제공하지 않는다',async()=>{
+ const screen=await paymentConsole({original_only:true,owner:'배송팀',status:'WAITING_EXTERNAL',subject:'배송 확인',description:'다른 팀 원문',
+  can_payment_decide:false,can_public_reply:false},null,[],{default_source:'work',default_team:'결제팀'});
+ assert.match(screen.html(),/다른 팀 원문/);assert.match(screen.html(),/내부 업무 · 외부 확인 대기/);
+ assert.doesNotMatch(screen.html(),/<form|data-management|id="public-reply-form"/);
+ assert.deepEqual(JSON.parse(JSON.stringify(screen.ctx.window.VOC_LIST_DEFAULTS)),{source:'work',team:'결제팀'});
+ assert.equal(screen.requests.length,0);
+});
+test('서버의 개인 배정 표시를 내 배정 정렬 정보로 전달한다',async()=>{
+ const screen=await paymentConsole({assigned_to_me:true,can_payment_decide:false},null,[],{default_source:'work',default_team:'결제팀'});
+ assert.equal(screen.ctx.rows[0].assignedToMe,true);
+ const colleague=await paymentConsole({assigned_to_me:false,my_work:true,can_payment_decide:false});
+ assert.equal(colleague.ctx.rows[0].assignedToMe,false,'팀 업무와 개인 배정을 혼동하지 않음');
+});
+
+test('Salesforce 전체 목록과 신규 유입 건수를 같은 운영실에서 구분해 표시한다',async()=>{
+ const cases=[...Array.from({length:149},(_,i)=>({case_identity:'sf:display-'+i,case_number:String(1000+i).padStart(8,'0'),source:'salesforce',subject:'보존한 문의 '+i,owner:'결제팀',status:'READY',accessible:true})),...Array.from({length:100},(_,i)=>({case_identity:'timesale-'+i,source:'local',subject:'새로 접수한 문의 '+i,owner:'전시운영팀',status:'WAITING_TEAM',accessible:true}))];
+ const screen=await paymentConsole({},null,[],{cases,salesforce_catalog:{count:149,state:'CURRENT',last_success_at:'2026-12-08T00:00:00Z'},default_source:'work'});
+ screen.ctx.filters=()=>({source:'work',team:'',state:'',priority:'',q:''});
+ screen.ctx.window.VocTimesaleWorkspace={receivedCount:()=>100};
+ screen.ctx.renderRows();
+ assert.equal(screen.ctx.rows.length,249);assert.match(screen.node('data-count').textContent,/Salesforce 전체 149건/);
+ assert.match(screen.node('metrics').innerHTML,/전체 문의<\/span><strong>249/);
+ assert.match(screen.node('metrics').innerHTML,/신규 접수<\/span><strong>100/);
+ assert.doesNotMatch(screen.node('metrics').innerHTML,/시험 문의/);
+});
+
+test('업무에 연결된 Salesforce 문의도 원래 번호와 출처를 상세 제목에 유지한다',async()=>{
+ const screen=await paymentConsole({case_number:'00001138',source:'salesforce',salesforce_status:'New',can_payment_decide:false,description:'현재 원문',original_description:'처음 접수한 원문'});
+ assert.match(screen.html(),/00001138 · Salesforce/);assert.match(screen.html(),/처음 접수한 원문/);assert.match(screen.html(),/현재 원문/);
 });

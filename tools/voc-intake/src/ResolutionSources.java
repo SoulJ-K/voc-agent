@@ -16,8 +16,10 @@ final class ResolutionSources {
     static final Map<String,String> CLUES = Map.of("store", "매장명", "item", "상품명", "size", "사이즈",
         "id", "원문 주문번호", "amount", "결제액", "payment_day", "결제일", "payment_period", "결제 시간대");
     final Path directory;
+    final SalesforceCaseEvidence caseEvidence;
 
-    ResolutionSources(Path directory) { this.directory = directory; }
+    ResolutionSources(Path directory) { this(directory,SalesforceCaseEvidence.fromHost(directory.getParent())); }
+    ResolutionSources(Path directory,SalesforceCaseEvidence evidence) { this.directory = directory;caseEvidence=evidence; }
 
     record Search(List<JsonObject> orders, List<String> clues) {}
 
