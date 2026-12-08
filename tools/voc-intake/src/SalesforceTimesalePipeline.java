@@ -108,7 +108,10 @@ final class SalesforceTimesalePipeline implements AutoCloseable {
     }
     @Override public void close(){
         closed=true;producer.shutdownNow();observer.shutdownNow();
-        try{producer.awaitTermination(5,TimeUnit.SECONDS);observer.awaitTermination(5,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+        try{
+            boolean produced=producer.awaitTermination(5,TimeUnit.SECONDS),observed=observer.awaitTermination(5,TimeUnit.SECONDS);
+            VocIntake.require(produced&&observed,"이전 Salesforce 생성·수집 작업의 종료를 확인하지 못해 새 회차를 보류합니다.");
+        }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IllegalStateException("이전 Salesforce 작업 종료 확인이 중단됐습니다.",interrupted);}
         source.close();
     }
 }
