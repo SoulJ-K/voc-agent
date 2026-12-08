@@ -19,8 +19,10 @@ public final class SalesforceTimesalePipelineTest {
         @Override public void close(){ }
     }
     private static final class Remote implements SalesforceTimesalePipeline.Source {
-        final Map<String,JsonObject> cases=new LinkedHashMap<>();int writes;
+        final Map<String,JsonObject> cases=new LinkedHashMap<>();int writes,attempts,firstBatch;volatile boolean revoked;int failAt=-1;
         @Override public synchronized JsonArray seedBatch(int from,int count,List<String> reports){
+            attempts++;if(firstBatch==0)firstBatch=count;
+            if(revoked||failAt>=0&&from>=failAt)throw new IllegalStateException("synthetic policy revoked or uncertain create");
             WorkflowTest.require(from==cases.size()&&from+count<=100,"only the next approved external range can be created");
             var result=new JsonArray();for(int i=from;i<from+count;i++){
                 String id="500"+String.format(Locale.ROOT,"%015d",i+1),at=Instant.now().toString();var row=SalesforceAutoIntakeTest.make(id,at);
@@ -28,10 +30,11 @@ public final class SalesforceTimesalePipelineTest {
             }return result;
         }
         @Override public synchronized JsonArray query(String soql){
+            if(revoked)throw new IllegalStateException("synthetic source policy revoked");
             WorkflowTest.require(soql.contains("FASHION-TRIAL-PIPELINE100"),"all receiver reads retain the approved source scope");
             var result=new JsonArray();for(var entry:cases.entrySet())if(!soql.contains("Id IN (")||soql.contains("'"+entry.getKey()+"'"))result.add(entry.getValue().deepCopy());return result;
         }
-        @Override public synchronized JsonObject view(){var result=ResolutionWorkflow.json("trial_tag","FASHION-TRIAL-PIPELINE100");result.addProperty("delivered",cases.size());return result;}
+        @Override public synchronized JsonObject view(){if(revoked)throw new IllegalStateException("synthetic source policy revoked");var result=ResolutionWorkflow.json("trial_tag","FASHION-TRIAL-PIPELINE100");result.addProperty("delivered",cases.size());return result;}
         @Override public JsonObject publicReceipt(String caseId,String requestId,String body,JsonObject resolution){throw new AssertionError("source intake cannot publish a reply");}
     }
     public static void main(String[] args)throws Exception {
@@ -50,6 +53,20 @@ public final class SalesforceTimesalePipelineTest {
             source.start(300);presentation.open();WorkflowTest.require(remote.writes==100&&timer.calls==1,"repeat start and document refresh do not create another cohort");
             var intake=result.getAsJsonObject("salesforce_intake");WorkflowTest.require(intake.get("received_count").getAsInt()==100&&intake.get("created_count").getAsInt()==100,"source creation and original receiver intake are independently counted");
         }
+        Path failureRoot=ResolutionPortalTest.fixture();var uncertain=new Remote();uncertain.failAt=1;
+        try(var workflow=new ResolutionWorkflow(failureRoot,ResolutionPortalTest.fixed());var service=new TimesaleDemoService(failureRoot,workflow,"","",Clock.systemUTC(),new TimesaleAi(TimesaleAiFlowTest::response),TimesaleCorpus.reports(),false);
+            var source=new SalesforceTimesalePipeline(failureRoot,workflow,service,uncertain,SalesforceTimesalePipeline.products(),5,5)) {
+            source.start(300);TimesaleAiFlowTest.await(service,v->v.getAsJsonObject("salesforce_intake").get("state").getAsString().equals("FAILED"),5);
+            int attempts=uncertain.attempts;Thread.sleep(100);WorkflowTest.require(uncertain.writes==1&&uncertain.firstBatch==1&&uncertain.attempts==attempts,"first Case is verified alone and an uncertain next write is never repeated");
+            uncertain.revoked=true;Thread.sleep(50);WorkflowTest.require(service.view().getAsJsonObject("salesforce_intake").get("state").getAsString().equals("FAILED"),"revoked source read cannot hide the projected failure");
+        }
+        Path revokedRoot=ResolutionPortalTest.fixture();var revoked=new Remote();
+        try(var workflow=new ResolutionWorkflow(revokedRoot,ResolutionPortalTest.fixed());var service=new TimesaleDemoService(revokedRoot,workflow,"","",Clock.systemUTC(),new TimesaleAi(TimesaleAiFlowTest::response),TimesaleCorpus.reports(),false);
+            var source=new SalesforceTimesalePipeline(revokedRoot,workflow,service,revoked,SalesforceTimesalePipeline.products(),5,5)) {
+            revoked.revoked=true;try{source.start(300);}catch(IllegalStateException expected){ /* A revoked source cannot be started. */ }
+            WorkflowTest.require(revoked.writes==0&&service.view().getAsJsonObject("salesforce_intake").get("state").getAsString().equals("FAILED"),"revocation before start creates no Salesforce record and remains visibly failed");
+        }
+        System.out.println("PASS uncertain writes stop, first Case verifies alone, revoked source stays visibly failed");
         System.out.println("PASS no local bypass, one 30 second external start, preflight+99, original Case IDs, no duplicate AI or source cohort");
     }
 }
