@@ -7,6 +7,7 @@ import java.util.*;
 /** A local observer of newly created synthetic Cases in voc. Never sends Salesforce mutations. */
 final class SalesforceAutoIntake {
     interface Reader { JsonArray query(String soql) throws Exception; }
+    @FunctionalInterface interface Accepted { void accept(JsonObject original) throws Exception; }
     private static final String FILTER = "(Subject LIKE '[FASHION-AUTO-%' OR Subject LIKE '[FASHION-VOC-%' OR Subject LIKE '[FASHION-DEMO-%')";
     private static final String FIELDS = "Id,CreatedDate,SystemModstamp,LastModifiedDate,OwnerId,Status,Subject,CaseNumber,Description,Origin,Product__c,Order_Number__c,ContactId,AccountId,AssetId";
     private final String filter;
@@ -15,6 +16,8 @@ final class SalesforceAutoIntake {
     private final ResolutionWorkflow workflow;
     private final ResolutionWorkflow.Actor actor;
     private final Reader reader;
+    private final Accepted accepted;
+    private final String checkpointName;
     private volatile String health="시작 경계 확인 중";
 
     SalesforceAutoIntake(Path root,ResolutionWorkflow workflow,ResolutionWorkflow.Actor actor,Reader reader) {
@@ -22,6 +25,12 @@ final class SalesforceAutoIntake {
     }
 
     SalesforceAutoIntake(Path root,ResolutionWorkflow workflow,ResolutionWorkflow.Actor actor,Reader reader,String trialTag) {
+        this(root,workflow,actor,reader,trialTag,null);
+    }
+
+    /** A separate host-owned source scope reuses the same receive/watermark path without touching unrelated Cases. */
+    SalesforceAutoIntake(Path root,ResolutionWorkflow workflow,ResolutionWorkflow.Actor actor,Reader reader,String trialTag,Accepted accepted) {
+        VocIntake.require(accepted==null||trialTag!=null,"공통 이슈 수집은 고정된 가상 문의 범위가 필요합니다.");
         if (trialTag == null) {
             filter = FILTER;
             subjectPattern = "\\[FASHION-(?:AUTO|VOC|DEMO)-[A-Za-z0-9-]+\\] .+";
@@ -34,6 +43,8 @@ final class SalesforceAutoIntake {
         this.workflow=workflow;
         this.actor=actor;
         this.reader=reader;
+        this.accepted=accepted;
+        checkpointName=accepted==null?"salesforce-auto-state":"salesforce-auto-"+trialTag.toLowerCase(Locale.ROOT);
     }
 
     private static String text(JsonObject row,String key) { return VocIntake.string(row,key); }
@@ -46,7 +57,14 @@ final class SalesforceAutoIntake {
         return id;
     }
 
-    private Path checkpoint() { return root.resolve("salesforce-auto-state.json"); }
+    private Path checkpoint() { return root.resolve(checkpointName+".json"); }
+    private void receive(JsonObject row,JsonObject state)throws Exception {
+        workflow.ingestSalesforce(actor,row,true);
+        if(accepted==null)return;
+        accepted.accept(row.deepCopy());
+        if(!state.has("tracked_ids"))state.add("tracked_ids",new JsonArray());
+        var ids=state.getAsJsonArray("tracked_ids");var key=new JsonPrimitive(id(row));if(!ids.contains(key))ids.add(key);
+    }
 
     private void changeBoundary(JsonObject state)throws Exception {
         var newest=reader.query("SELECT Id,SystemModstamp FROM Case WHERE "+filter+" ORDER BY SystemModstamp DESC LIMIT 1");
@@ -70,7 +88,7 @@ final class SalesforceAutoIntake {
     }
 
     void poll() throws Exception {
-        Path lockPath = root.resolve(".salesforce-poll.lock");
+        Path lockPath = root.resolve(accepted==null?".salesforce-poll.lock":"."+checkpointName+".lock");
         VocInboxRunner.noLinks(lockPath);
         VocInboxRunner.noLinks(checkpoint());
         try(var channel=FileChannel.open(lockPath,StandardOpenOption.CREATE,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
@@ -105,7 +123,7 @@ final class SalesforceAutoIntake {
                         state.addProperty("duplicates",state.get("duplicates").getAsLong()+1);
                         state.addProperty("last_duplicate",text(row,"CaseNumber"));
                     }
-                    workflow.ingestSalesforce(actor,row,true);
+                    receive(row,state);
                     if(at.isAfter(high))high=at;
                 }
                 if(batch.size()<200)break;
@@ -113,16 +131,18 @@ final class SalesforceAutoIntake {
                 String nextCursor=ResolutionRevisions.modified(last)+":"+id(last);VocIntake.require(!nextCursor.equals(lastPage),"문의 변경 조회 페이지가 전진하지 않습니다");lastPage=nextCursor;
                 page="SystemModstamp > "+ResolutionRevisions.modified(last)+" OR (SystemModstamp = "+ResolutionRevisions.modified(last)+" AND Id > '"+id(last)+"')";
             }
-            var tracked=workflow.trackedSalesforceIds(actor);
+            List<String> tracked;
+            if(accepted==null)tracked=workflow.trackedSalesforceIds(actor);
+            else {tracked=new ArrayList<>();if(state.has("tracked_ids"))for(var raw:state.getAsJsonArray("tracked_ids"))tracked.add(raw.getAsString());}
             for(int offset=0;offset<tracked.size();offset+=200){
                 var ids=tracked.subList(offset,Math.min(offset+200,tracked.size()));
                 String joined=ids.stream().map(value->"'"+value+"'").collect(java.util.stream.Collectors.joining(","));
                 var current=reader.query("SELECT "+FIELDS+" FROM Case WHERE "+filter+" AND Id IN ("+joined+") ORDER BY SystemModstamp,Id LIMIT 200");
                 var seen=new HashSet<String>();
-                for(var raw:current){var row=raw.getAsJsonObject();if(ids.contains(id(row))&&text(row,"Subject").matches(subjectPattern)){workflow.ingestSalesforce(actor,row,true);seen.add(id(row));}}
+                for(var raw:current){var row=raw.getAsJsonObject();if(ids.contains(id(row))&&text(row,"Subject").matches(subjectPattern)){receive(row,state);seen.add(id(row));}}
                 for(String trackedId:ids)if(!seen.contains(trackedId))workflow.missingSalesforce(actor,trackedId);
             }
-            workflow.dispatchSalesforceBacklog(actor);
+            if(accepted==null)workflow.dispatchSalesforceBacklog(actor);
             state.addProperty("last_poll",Instant.now().toString());
             state.addProperty("change_watermark",high.toString());
             state.addProperty("watermark",high.toString());
