@@ -39,7 +39,7 @@
       const opened=await response.json();
       if(!opened.workspace?.enabled||!runPattern.test(opened.workspace.run_id||'')||['FAILED','INTERRUPTED'].includes(opened.presentation?.state))
         throw Error('새 발표 회차의 준비 상태를 확인하지 못했습니다.');
-      if(mode==='replay'&&opened.workspace.source_mode!=='SALESFORCE')window.history?.replaceState(null,'','/#list');
+      if(mode==='replay'&&(opened.replayed===true||opened.workspace.source_mode!=='SALESFORCE'))window.history?.replaceState(null,'','/#list');
       prepared=true;return true;
     })();
     return preparation;
