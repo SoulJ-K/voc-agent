@@ -439,3 +439,43 @@ test('F5의 새 회차 준비가 끝나기 전에 이전 100건을 잠깐 표시
  assert.equal(screen.ctx.rows.length,158);assert.ok(screen.ctx.rows.every(r=>!r.id.startsWith('old-timesale')));
  assert.equal(screen.ctx.window.VOC_TOKEN,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');assert.equal(reads,2);
 });
+
+test('기본 조사 결과는 현재 판단만 요약하고 원본 검증 기록은 닫힌 이력에 보존한다',async()=>{
+ const fingerprint='f'.repeat(64),raw='[가상 원본 v001] Q1 · 배경입니다. · 근거 [{"record_id":"SIM-ORIGINAL-01","field":"allowed","value":true}]';
+ const history=[{kind:'SYNTHETIC_SOURCE_CONNECTED',at:'2026-12-07T11:16:53Z',text:'가상 자료 연결 · 원본 지문 '+fingerprint},
+  {kind:'SYNTHETIC_SOURCE_FINDINGS',at:'2026-12-07T11:17:12Z',text:raw},
+  {kind:'HELD',at:'2026-12-07T10:00:00Z',text:'과거 연결은 확인하지 못했습니다.'}];
+ const checks=[{id:'Q2',status:'CONFIRMED',role:'REQUEST',finding:'해당 상품은 부대 사서함으로 배송할 수 있습니다. 배송은 3~5일 걸립니다.',origin:'NEWLY_GENERATED_SYNTHETIC_OPERATIONS',evidence:[{record_id:'SIM-ORIGINAL-01',field:'allowed',value:true}]},
+  {id:'Q3',status:'CONFIRMED',role:'BACKGROUND',finding:'결제 전 가능 여부만 문의했습니다.'}];
+ const before=JSON.stringify({history,checks});
+ const screen=await paymentConsole({status:'READY',can_payment_decide:false,headline:'조사 결과를 확인했습니다.',history,completion_check:checks});
+ const html=screen.html(),summary=html.match(/<section class="investigation-summary"[\s\S]*?<\/section>/)?.[0];
+ assert.ok(summary,'기본 결과 영역이 있어야 한다');assert.match(summary,/부대 사서함으로 배송/);assert.match(summary,/가상 자료/);
+ for(const hidden of [fingerprint,'record_id','SIM-ORIGINAL-01','Q1 ·','과거 연결은 확인하지 못했습니다.'])assert.ok(!summary.includes(hidden),hidden+'는 기본 결과가 아니다');
+ const evidence=html.match(/<details class="investigation-evidence"[\s\S]*?<\/details>/)?.[0];assert.ok(evidence);assert.match(evidence,/<summary>근거·처리 이력<\/summary>/);assert.doesNotMatch(evidence,/<details[^>]*\bopen\b/);
+ assert.ok(evidence.includes(fingerprint)&&evidence.includes('SIM-ORIGINAL-01')&&evidence.includes('과거 연결은 확인하지 못했습니다.'));
+ assert.ok(evidence.includes(raw.replaceAll('"','&quot;')));assert.equal(JSON.stringify({history,checks}),before);
+});
+
+test('현재 미확인 결과와 변경 전 결과를 확인 완료로 표시하지 않는다',async()=>{
+ const checks=[{id:'Q1',status:'UNCONFIRMED',role:'REQUEST',finding:'현재 결제 상태를 추가로 확인해야 합니다.'}];
+ const screen=await paymentConsole({headline:'확인이 필요합니다.',completion_check:checks,can_payment_decide:false});
+ const summary=screen.html().match(/<section class="investigation-summary"[\s\S]*?<\/section>/)?.[0]||'';
+ assert.match(summary,/추가 확인 필요/);assert.doesNotMatch(summary,/확인 완료/);
+ const changed=await paymentConsole({source_change:{},completion_check:[{...checks[0],status:'CONFIRMED'}],can_payment_decide:false});
+ assert.match(changed.html(),/이전 문의 기준/);
+});
+
+test('여러 현재 요청을 누락하지 않고 요약·접힌 기록 모두 HTML을 안전하게 표시한다',async()=>{
+ const checks=Array.from({length:5},(_,i)=>({id:'Q'+i,status:i===4?'UNCONFIRMED':'CONFIRMED',role:'REQUEST',finding:i===4?'다섯 번째 요청은 아직 확인하지 못했습니다.':'현재 요청 '+i+' <img src=x onerror=alert(1)>',evidence:[{record_id:'raw-'+i,field:'<source>',value:true}]}));
+ const screen=await paymentConsole({can_payment_decide:false,completion_check:checks,history:[{at:'2026-12-08T00:00:00Z',kind:'SYNTHETIC_SOURCE_FINDINGS',text:'원본 <script>alert(1)</script>'}]});
+ const html=screen.html(),summary=html.match(/<section class="investigation-summary"[\s\S]*?<\/section>/)[0];
+ assert.match(summary,/다섯 번째 요청은 아직/);assert.match(summary,/추가 확인 필요/);assert.ok(summary.includes('&lt;img'));assert.ok(!html.includes('<img src=x')&&!html.includes('<script>alert(1)'));
+ const evidence=html.match(/<details class="investigation-evidence"[\s\S]*?<\/details>/)[0];assert.ok(evidence.includes('원본 &lt;script&gt;alert(1)&lt;/script&gt;'));
+});
+
+test('상품 답변은 읽기 쉽게 보이고 긴 출처 식별값은 접힌 영역에만 둔다',async()=>{
+ const screen=await paymentConsole({can_payment_decide:false,headline:'공식 상품 사양을 확인했습니다.',product_answers:[{answer:'상품 무게는 250g입니다.',document:'원본-문서-식별값',version:'v001-raw-version',reference:'SPEC-REFERENCE-01'}]});
+ const html=screen.html(),summary=html.match(/<section class="investigation-summary"[\s\S]*?<\/section>/)[0];assert.match(summary,/상품 무게는 250g/);
+ for(const value of ['원본-문서-식별값','v001-raw-version','SPEC-REFERENCE-01']){assert.ok(!summary.includes(value));assert.ok(html.match(/<details class="investigation-evidence"[\s\S]*?<\/details>/)[0].includes(value));}
+});
