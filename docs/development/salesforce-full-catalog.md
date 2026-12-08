@@ -38,7 +38,7 @@ Salesforce `voc` 개발 조직의 Case 147건을 Closed 30건까지 포함하여
 재현 명령은 scratch 복제본에서만 실행한다:
 
 ```sh
-HERMES_HOME=<user-home>/.hermes TMPDIR=<새 scratch 임시 폴더> \
+HERMES_HOME=<활성-프로필> TMPDIR=<새 scratch 임시 폴더> \
   bash <새 scratch 복제본>/tools/voc-intake/test-inquiry-portal.sh salesforce-catalog
 ```
 
@@ -74,7 +74,7 @@ ego-browser에서 실제 렌더링을 확인했다. 관리자 Salesforce 보기 
 
 ## 증거와 남은 경계
 
-로컬 증거 폴더: `<user-home>/.hermes/cache/scratch/voc-full-catalog-u7z71mgy/`.
+로컬 증거 폴더: `<활성-프로필>/cache/scratch/voc-full-catalog-u7z71mgy/`.
 
 - `compile-final.log`, `java-final-results.json`, 각 검사 `.log`, `node-final.log`: 실제 실행 원출력·종료 코드.
 - `final-input-fingerprints.json`: 최종 입력 파일 지문. 검사 뒤 작업본과 대조하여 불일치 0건.
@@ -89,7 +89,7 @@ ego-browser에서 실제 렌더링을 확인했다. 관리자 Salesforce 보기 
 
 사용자가 기존 고정 서버 반영과 데이터·로그인 계정 보존을 명시적으로 요청했다. 기존 PID 9050의 환경 설정과 실행 인자를 출력하지 않고 메모리에서 확인했다. 13개 비밀번호 설정이 기존 명부와 일치하며 Slack 알림은 비활성임을 확인했다. 현재 조사 실행 중인 문의가 없는 것도 확인했다.
 
-새 실행 폴더 `<user-home>/.hermes/cache/scratch/voc-fixed-catalog-runtime-kzulu3mv/`에 검증한 소스 복제본과 새 build를 준비했다. 최종 입력 지문은 이전 검증본과 모두 동일하며 Java 21 경고를 오류로 처리하는 컴파일은 종료 코드 0이다. 기존 공유 자료 36개 파일의 지문과 로컬 백업을 실행 폴더 안에 보존했다. 비밀번호와 인증 환경 값은 기록하지 않았다.
+새 실행 폴더 `<활성-프로필>/cache/scratch/voc-fixed-catalog-runtime-kzulu3mv/`에 검증한 소스 복제본과 새 build를 준비했다. 최종 입력 지문은 이전 검증본과 모두 동일하며 Java 21 경고를 오류로 처리하는 컴파일은 종료 코드 0이다. 기존 공유 자료 36개 파일의 지문과 로컬 백업을 실행 폴더 안에 보존했다. 비밀번호와 인증 환경 값은 기록하지 않았다.
 
 원래 환경 설정·계정 비밀번호를 유지한 독립 포트 사전 실행에서 147건과 13개 로그인을 확인한 뒤 사전 서버를 종료했다. 기존 고정 서버를 종료하고 같은 인자·환경·공유 자료를 사용하되 새 실행 폴더와 `-Dvoc.console.salesforce-catalog=true`를 적용한 PID 37254로 전환했다. 원래 실행 폴더는 수정하지 않았다. 실패 시 원래 실행본을 다시 시작하는 복구 경로를 준비했으나 복구가 필요한 실패는 없었다.
 
@@ -132,7 +132,7 @@ ego-browser에서 실제 렌더링을 확인했다. 관리자 Salesforce 보기 
 
 신규 Java·Node 검사를 먼저 실행하여 기존 기능 부재로 실패함을 확인했다. 활성 프로필 새 scratch의 독립 build에서 Java 검사 10개 묶음이 모두 통과했다. 최종 build-final에서는 핵심 4개 묶음을 다시 통과했고 Node 35개도 모두 통과했다. 합성 검사에서 타 팀 원문 열람 뒤 직접 답변·배정 요청이 거절되는 것과 고객 원문 범위가 유지되는 것을 확인했다. 실제 공유 자료에 시험 답변·배정 요청을 보내지 않았다.
 
-새 실행 폴더 `<user-home>/.hermes/cache/scratch/voc-staff-originals-m2bmqfmw/`를 사용했다. 기존 환경과 비밀번호를 메모리로 승계한 독립 포트 사전 실행에서 13개 계정 각각에 Salesforce 147건의 번호·제목·원문·상태가 독립 조회와 일치함을 확인했다. 전체 업무 목록은 156건이다. 개인 배정 표시 3건은 원본 소유 계정과 대조했다. 기존 연결 2건의 처리 이력·공개 답변과 공유 자료 36개 파일은 동일하다.
+새 실행 폴더 `<활성-프로필>/cache/scratch/voc-staff-originals-m2bmqfmw/`를 사용했다. 기존 환경과 비밀번호를 메모리로 승계한 독립 포트 사전 실행에서 13개 계정 각각에 Salesforce 147건의 번호·제목·원문·상태가 독립 조회와 일치함을 확인했다. 전체 업무 목록은 156건이다. 개인 배정 표시 3건은 원본 소유 계정과 대조했다. 기존 연결 2건의 처리 이력·공개 답변과 공유 자료 36개 파일은 동일하다.
 
 사전 브라우저에서 결제팀 직원의 최초 목록이 결제팀 3건이며, 그중 개인 배정 2건이 최상단에 표시됨을 확인했다. 타 팀 원문 열람은 가능하고 그 화면의 처리 폼은 0개였다. 미배정 옵션·145건 보기·명시적 전체 문의 156건을 확인한 뒤 고정 실행본을 PID 40783으로 교체했다. 기존 게이트웨이·SSH·공개 서버 설정은 바꾸지 않았다.
 

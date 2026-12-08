@@ -227,6 +227,17 @@ final class TimesaleDemoService implements AutoCloseable {
         return binding!=null&&binding.has("report_id")&&binding.has("campaign_id")&&binding.has("product_id")&&
             row.get("id").equals(binding.get("report_id"))&&row.get("campaign_id").equals(binding.get("campaign_id"))&&row.get("product_id").equals(binding.get("product_id"));
     }
+    private boolean currentDraftMatches(JsonObject row){
+        try{
+            var observed=quote(str(row,"product_id"));var recorded=row.getAsJsonObject("after_quote");
+            if(recorded==null||!new JsonPrimitive(true).equals(observed.get("verified"))||
+                !new JsonPrimitive(true).equals(observed.get("source_verified"))||!new JsonPrimitive(true).equals(observed.get("rule_active"))||
+                !pricing().get("version").equals(row.get("rule_version"))||!pricing().get("version").equals(observed.get("rule_version")))return false;
+            for(String field:List.of("campaign_id","product_id","product_name","original_price","expected_price","checkout_price","rule_version"))
+                if(!observed.get(field).equals(recorded.get(field)))return false;
+            return true;
+        }catch(Exception unavailable){return false;}
+    }
     private String customerCaseUrl(String id){
         try{
             var origin=java.net.URI.create(customer);
@@ -243,7 +254,7 @@ final class TimesaleDemoService implements AutoCloseable {
             var summary=workflow.replySummary(workflow.actor("catalog"),str(row,"case_identity"));
             VocIntake.require(new JsonPrimitive("customer-verified").equals(summary.get("customer_key")),"현재 시연 고객과 원본 문의의 소유자가 다릅니다.");
             row.add("public_replies",summary.get("public_replies").deepCopy());row.add("public_reply_count",summary.get("public_reply_count").deepCopy());
-            row.addProperty("can_public_reply",canPublish(row,summary));row.addProperty("customer_case_url",customerCaseUrl(str(row,"case_identity")));
+            row.addProperty("can_public_reply",canPublish(row,summary)&&currentDraftMatches(row));row.addProperty("customer_case_url",customerCaseUrl(str(row,"case_identity")));
         }catch(Exception unavailable){row.addProperty("public_reply_unavailable",true);}
     }
     synchronized JsonObject publicReply(JsonObject payload) throws Exception {
@@ -255,6 +266,14 @@ final class TimesaleDemoService implements AutoCloseable {
         VocIntake.require(target!=null&&matched(target),"이번 공통 이슈에 연결된 문의만 답변을 등록할 수 있습니다.");
         var actor=workflow.actor("catalog");var before=workflow.replySummary(actor,selected);
         VocIntake.require(canPublish(target,before),"현재 담당 권한과 원본의 해결 확인·답변 초안 준비 상태를 다시 확인해 주세요.");
+        boolean alreadyRecorded=false;
+        for(var raw:before.getAsJsonArray("public_replies")){
+            var reply=raw.getAsJsonObject();if(id.equals(str(reply,"id"))&&body.equals(str(reply,"body"))){alreadyRecorded=true;break;}
+        }
+        VocIntake.require(alreadyRecorded||currentDraftMatches(target),"현재 할인 금액 또는 규칙이 초안 생성 당시와 다릅니다. 최신 일괄 미리보기에서 금액을 다시 확인해 주세요.");
+        return recordPublicReply(actor,selected,id,body);
+    }
+    private JsonObject recordPublicReply(ResolutionWorkflow.Actor actor,String selected,String id,String body)throws Exception{
         workflow.publicReply(actor,ResolutionWorkflow.json("case_identity",selected,"id",id,"body",body));
         var after=workflow.replySummary(actor,selected);JsonObject confirmed=null;
         for(var raw:after.getAsJsonArray("public_replies")){var reply=raw.getAsJsonObject();if(id.equals(str(reply,"id"))&&body.equals(str(reply,"body"))){confirmed=reply;break;}}
@@ -307,7 +326,8 @@ final class TimesaleDemoService implements AutoCloseable {
                 var receipt=ResolutionWorkflow.json("case_identity",identity,"id",str(entry,"request_id"),"body",str(entry,"body"));receipt.addProperty("registered",true);return receipt;
             }
             TimesaleBulkReplies.candidateMatches(bulkCandidate(identity),entry);
-            return publicReply(ResolutionWorkflow.json("case_identity",identity,"id",str(entry,"request_id"),"body",str(entry,"body")));
+            // A frozen bulk review validates current prices independently of the historical single-case draft.
+            return recordPublicReply(workflow.actor("catalog"),identity,str(entry,"request_id"),str(entry,"body"));
         }
     }
     synchronized JsonObject bulkPreview(String opening,String closing)throws Exception{healthy();return bulkReplies.preview(opening,closing);}
