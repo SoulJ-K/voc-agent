@@ -276,6 +276,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         if(timesaleSalesforceTag==null||!optional(original,"Subject").startsWith("["+timesaleSalesforceTag+"] "))return false;
         String body=optional(original,"Description"),sourceId=value(original,"Id");
         VocIntake.require(timesaleSalesforceProducts.containsKey(body),"행사 태그의 원문이 승인된 100건 범위와 다릅니다");
+        String product=optional(original,"Product__c");VocIntake.require(product.isEmpty()||product.equals(timesaleSalesforceProducts.get(body)),"Salesforce 원래 문의의 상품이 승인한 행사 원문·상품 연결과 다릅니다");
         VocIntake.require(optional(original,"ContactId").isEmpty()&&optional(original,"SuppliedEmail").isEmpty(),"실제 연락처가 연결된 문의는 가상 행사 수집에 사용할 수 없습니다");
         String prior=timesaleSalesforceClaims.putIfAbsent(body,sourceId);VocIntake.require(prior==null||prior.equals(sourceId),"같은 행사 원문에 서로 다른 Salesforce 문의가 있어 중복 집계를 보류합니다");return true;
     }
@@ -589,6 +590,7 @@ final class ResolutionWorkflow implements AutoCloseable {
     private JsonObject receiveSalesforce(Actor actor,JsonObject original,boolean auto,SalesforcePortalIntake.Receipt receipt,boolean historical) throws Exception {
         String sourceId=value(original,"Id");
         String id = crmIdentity(sourceId);
+        boolean timesaleOriginal=scopedTimesaleSalesforce(original);
         VocInboxRunner.noLinks(file(id));
         if (Files.exists(file(id))) {
             var existing=read(id);
@@ -659,7 +661,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             save(row);
             return project(row,actor);
         }
-        if(scopedTimesaleSalesforce(original)) {
+        if(timesaleOriginal) {
             String product=timesaleSalesforceProducts.get(body);row.addProperty("source","SALESFORCE_TIMESALE");assignTeam(row,ResolutionAgent.Team.CATALOG.label);
             var binding=json("engine","LIVE_LLM_PENDING","report_id",id,"campaign_id","TS-WINTER","product_id",product);binding.addProperty("pending",true);row.add("timesale_finding",binding);
             row.add("timesale_salesforce",json("case_id",sourceId,"case_number",value(original,"CaseNumber"),"run_tag",timesaleSalesforceTag));
