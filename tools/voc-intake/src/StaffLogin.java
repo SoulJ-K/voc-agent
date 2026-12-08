@@ -110,6 +110,7 @@ final class StaffLogin implements AutoCloseable {
     final boolean sharedWorkspace;
     private TimesaleDemoApp timesaleWorkspace;
     private long generation;
+    private boolean workspacesFrozen;
     private final List<HttpServer> aliases=new ArrayList<>();
     final Map<String,Session> sessions=new HashMap<>();
     final ScheduledExecutorService cleaner=Executors.newSingleThreadScheduledExecutor();
@@ -134,7 +135,16 @@ final class StaffLogin implements AutoCloseable {
     }
     synchronized void replaceTimesale(TimesaleDemoApp app) {
         VocIntake.require(sharedWorkspace&&timesaleWorkspace!=null,"기존 재연 운영실 연결이 필요합니다.");
-        app.bindAuthenticatedWorkspace(origin());timesaleWorkspace=app;generation++;
+        app.bindAuthenticatedWorkspace(origin());timesaleWorkspace=app;generation++;workspacesFrozen=false;
+    }
+    /** Preserve credentials and sessions while stopping every old portal before a scoped source reset. */
+    synchronized void freezeWorkspaces()throws Exception {
+        VocIntake.require(sharedWorkspace,"공유 운영실에만 회차 동결을 적용합니다.");workspacesFrozen=true;
+        for(var session:sessions.values())session.workspace.close();
+    }
+    synchronized void awaitWorkspacesStopped()throws Exception {
+        VocIntake.require(workspacesFrozen,"이전 운영실의 새 작업을 먼저 중단해야 합니다.");
+        for(var session:sessions.values())session.workspace.awaitStopped();
     }
     private void refreshWorkspace(Session session)throws Exception {
         if(session.generation==generation)return;
@@ -183,6 +193,7 @@ final class StaffLogin implements AutoCloseable {
     private synchronized void handle(HttpExchange x) throws IOException {
         try {
             VocIntake.require(origin().substring(7).equals(x.getRequestHeaders().getFirst("Host")),"호스트 오류");
+            if(workspacesFrozen){send(x,503,"text/plain","이전 시험 문의의 종료·정리 결과를 확인하고 있습니다. 확인 전 새 문의 유입은 보류합니다.");return;}
             String path=x.getRequestURI().getRawPath(),query=x.getRequestURI().getRawQuery();
             VocIntake.require(query==null||timesaleWorkspace!=null&&("GET".equals(x.getRequestMethod())&&(path.equals("/")&&timesaleWorkspace.matchesRunQuery(query)||path.equals("/timesale")&&timesaleWorkspace.matchesEmbeddedQuery(query))),"현재 실행의 화면 링크만 허용합니다.");
             String caseId=path.startsWith(StaffNotifications.CASE_PATH)?path.substring(StaffNotifications.CASE_PATH.length()):null;

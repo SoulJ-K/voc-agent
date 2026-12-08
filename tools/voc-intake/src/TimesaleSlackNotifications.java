@@ -141,6 +141,8 @@ final class TimesaleSlackNotifications implements AutoCloseable {
     }
     private void notSent(boolean update)throws Exception {synchronized(this){state.addProperty(update?"update_state":"state","NOT_SENT");if(!update)state.addProperty("update_state","NOT_SENT");state.addProperty("last_error","발송 직전 권한이 바뀌어 Slack 요청을 보내지 않았습니다.");if(!storageFailed)save();}}
     private void unknown(boolean update)throws Exception {synchronized(this){state.addProperty(update?"update_state":"state","UNKNOWN");if(!update)state.addProperty("update_state","INTERRUPTED");state.addProperty("last_error","Slack 응답 또는 발송 기록이 불확실합니다. 자동으로 다시 발송하거나 수정하지 않습니다.");if(!storageFailed)save();}}
+    void awaitStopped()throws InterruptedException{awaitStopped(WorkerStop.TIMEOUT_MILLIS);}
+    void awaitStopped(long timeoutMillis)throws InterruptedException{WorkerStop.await("Slack 알림",this,timeoutMillis,worker);}
     @Override public synchronized void close(){if(closed)return;closed=true;try{
         if(text(state,"state").equals("QUEUED"))state.addProperty("state","INTERRUPTED");
         if(text(state,"update_state").equals("QUEUED"))state.addProperty("update_state","INTERRUPTED");if(!storageFailed)save();
