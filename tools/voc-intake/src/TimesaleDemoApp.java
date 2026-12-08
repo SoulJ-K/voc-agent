@@ -39,10 +39,11 @@ final class TimesaleDemoApp implements AutoCloseable {
     JsonObject workspaceView()throws Exception {
         var source=service.view();int confirmed=0;for(var raw:source.getAsJsonArray("inquiries"))if(new JsonPrimitive(true).equals(raw.getAsJsonObject().get("matched")))confirmed++;
         String run=source.get("run_id").getAsString();var value=ResolutionWorkflow.json("run_id",run,"embedded_url","/timesale?embedded=1&run_id="+run+"#issue-panel");
-        value.addProperty("enabled",true);value.addProperty("auto_start_enabled",presentation!=null&&replay==null);value.addProperty("received_count",source.getAsJsonArray("inquiries").size());value.addProperty("confirmed_count",confirmed);
+        boolean held=Boolean.getBoolean("voc.timesale.presentation-hold");
+        value.addProperty("enabled",true);value.addProperty("auto_start_enabled",!held&&presentation!=null&&replay==null);value.addProperty("received_count",source.getAsJsonArray("inquiries").size());value.addProperty("confirmed_count",confirmed);
         var issue=source.get("issue");value.addProperty("urgent",issue.isJsonObject()&&new JsonPrimitive(true).equals(issue.getAsJsonObject().getAsJsonObject("notification").get("sent")));
         if(source.has("source_mode"))value.add("source_mode",source.get("source_mode").deepCopy());
-        value.addProperty("can_manage",true);value.addProperty("can_prepare",presentation!=null);value.addProperty("replay_enabled",replay!=null);value.addProperty("phase",presentation==null?"MANUAL":presentation.view().get("state").getAsString());return value;
+        value.addProperty("can_manage",true);value.addProperty("can_prepare",!held&&presentation!=null);value.addProperty("replay_enabled",!held&&replay!=null);value.addProperty("phase",presentation==null?"MANUAL":presentation.view().get("state").getAsString());return value;
     }
     JsonObject workspaceView(boolean canManage)throws Exception {var value=workspaceView();value.addProperty("can_manage",canManage);return value;}
     String presentationToken(){return prepareToken;}
@@ -80,6 +81,7 @@ final class TimesaleDemoApp implements AutoCloseable {
             }
             if(!method.equals("POST")){send(x,405,"text/plain","허용되지 않은 요청입니다.");return;}
             if(!expectedOrigin.equals(x.getRequestHeaders().getFirst("Origin")) || !(canManage&&token.equals(x.getRequestHeaders().getFirst("X-VOC-Token"))||route.equals("/api/timesale/presentation/open")&&prepareToken.equals(x.getRequestHeaders().getFirst("X-VOC-Token")))){send(x,403,"text/plain","현재 로컬 가상 담당자의 요청인지 확인해 주세요.");return;}
+            if(Boolean.getBoolean("voc.timesale.presentation-hold")){send(x,423,"application/json",ResolutionWorkflow.json("error","문의 유입 검증을 대기 중입니다. 기존 문의는 계속 확인할 수 있습니다.").toString());return;}
             if(!Objects.toString(x.getRequestHeaders().getFirst("Content-Type"),"").startsWith("application/json")){send(x,415,"text/plain","JSON 요청이 필요합니다.");return;}
             byte[] input=x.getRequestBody().readNBytes(16385);if(input.length>16384){send(x,413,"text/plain","요청 크기를 줄여 주세요.");return;}
             var body=VocIntake.parseObject(new String(input,StandardCharsets.UTF_8));

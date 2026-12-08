@@ -143,8 +143,10 @@ def make_server(public_origin, port, operations, support, rewrite_origins=None, 
                     text = raw.decode('utf-8')
                     for old, new in mappings.items():
                         text = text.replace(old, new)
-                    text = re.sub(r'''(["'`])(/(?:api/|staff/|timesale(?=[.?/#"'`])|presentation(?=[?#"'`])|(?=[?#"'`])))''', lambda m: m[1] + mount + m[2], text)
+                    # A slash used by split('/') is a separator, not a root URL.
+                    text = re.sub(r'''(["'`])(/(?:api/|staff/|timesale(?=[.?/#"'`])|presentation(?=[?#"'`])|(?=[?#])))''', lambda m: m[1] + mount + m[2], text)
                     if 'text/html' in content_type:
+                        text = re.sub(r'''(\b(?:href|src|action)\s*=\s*["'])/(?=["'])''', lambda m: m[1] + mount + '/', text)
                         import html
                         text = re.sub(r'(<body[^>]*>)', lambda m: m[1] + '<p role="note">' + html.escape(notice) + '</p>', text, count=1)
                     raw = text.encode()

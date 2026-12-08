@@ -29,7 +29,7 @@ class Upstream(BaseHTTPRequestHandler):
         self.end_headers()
         if self.path=='/api/timesale':
             self.wfile.write(json.dumps({'workspace':{'embedded_url':'/timesale?embedded=1&run_id=11111111-1111-4111-8111-111111111111'},'slack_notification':{'link':'http://127.0.0.1:42/?run_id=11111111-1111-4111-8111-111111111111#timesale'},'body':'원문 http://127.0.0.1:42/ 주소는 그대로 보존'}).encode());return
-        self.wfile.write(b'''<script>fetch('/api/view');fetch("/staff/status");const home='http://127.0.0.1:42/';history.replaceState(null,'','/#list');const frame='/timesale?embedded=1&run_id=';</script><script src='/timesale.js'></script><link href="/timesale.css" rel="stylesheet">''')
+        self.wfile.write(b'''<script>fetch('/api/view');fetch("/staff/status");const home='http://127.0.0.1:42/';history.replaceState(null,'','/#list');const frame='/timesale?embedded=1&run_id=';const parts='#case/example'.slice(1).split('/');</script><script src='/timesale.js'></script><link href="/timesale.css" rel="stylesheet"><a href="/">Home</a>''')
 
     def do_POST(self):
         self.requests.append((self.path, dict(self.headers)))
@@ -152,6 +152,14 @@ class GatewayTest(unittest.TestCase):
             self.assertIn('href="/voc/timesale.css"',body)
             self.assertIn("history.replaceState(null,'','/voc/#list')",body)
             self.assertIn("'/voc/timesale?embedded=1&run_id='",body)
+
+    def test_route_separators_are_not_urls(self):
+        for mount in ['/voc', '/support']:
+            with self.request(mount+'/') as response:
+                body=response.read().decode()
+                self.assertIn(".split('/')",body)
+                self.assertNotIn(".split('"+mount+"/')",body)
+                self.assertIn('href="'+mount+'/"',body)
 
     def test_only_url_metadata_is_translated_not_original_inquiry_text(self):
         with self.request('/voc/api/timesale') as response:
