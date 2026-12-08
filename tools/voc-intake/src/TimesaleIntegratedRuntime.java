@@ -102,7 +102,7 @@ public final class TimesaleIntegratedRuntime {
                 VocIntake.require(token!=null&&token.matches("xoxb-[A-Za-z0-9-]+")&&approval!=null&&!approval.isBlank(),"승인된 담당자 Slack 설정 필요");
                 var state=service.view();String run=state.get("run_id").getAsString(),campaign=state.getAsJsonObject("campaign").get("id").getAsString();
                 TimesaleSlackBootstrap.bind(root,run,campaign,Path.of(approval),recipient,java.time.Clock.systemUTC());
-                service.attachSlack(new TimesaleSlackNotifications(root,run,campaign,staff.origin()+"/?run_id="+run+"#timesale",java.time.Clock.systemUTC(),TimesaleSlackNotifications.transport(token)));
+                service.attachSlack(new TimesaleSlackNotifications(root,run,campaign,TimesaleWorkspaceLinks.issue(staff.origin(),run),java.time.Clock.systemUTC(),TimesaleSlackNotifications.transport(token)));
             }
             var urls=ResolutionWorkflow.json("operations",staff.origin(),"customer",customer.origin(),"runtime",root.toString(),"entry",staff.origin()+"/","mode",live?"EXISTING_SALESFORCE_WORKSPACE_WITH_LIVE_TIMESALE":"EXISTING_WORKSPACE_SYNTHETIC_TIMESALE");
             urls.addProperty("slack_self_enabled",Boolean.getBoolean("voc.timesale.slack-self"));urls.addProperty("salesforce_catalog_enabled",Boolean.getBoolean("voc.console.salesforce-catalog"));
