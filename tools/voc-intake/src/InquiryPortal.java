@@ -389,11 +389,12 @@ public final class InquiryPortal implements AutoCloseable {
         finally {x.close();}
     }
     String html(JsonObject view) throws Exception {return InquiryWorkspace.html(view,token,tool);}
-    void awaitStopped()throws InterruptedException{awaitStopped(WorkerStop.TIMEOUT_MILLIS);}
-    void awaitStopped(long timeoutMillis)throws InterruptedException{
+    void awaitStopped()throws InterruptedException{awaitStopped(WorkerStop.TIMEOUT_MILLIS,SalesforceCaseCatalog.FREEZE_TIMEOUT_MILLIS);}
+    void awaitStopped(long timeoutMillis)throws InterruptedException{awaitStopped(timeoutMillis,timeoutMillis);}
+    void awaitStopped(long workerTimeoutMillis,long catalogTimeoutMillis)throws InterruptedException{
         WorkerStop.unlocked(this);List<InquiryServer> details;synchronized(this){if(!closed)throw new IllegalStateException("운영실 종료 요청을 먼저 수행해 주세요.");details=List.copyOf(allDetails);}
-        WorkerStop.await("운영실 화면",this,timeoutMillis,displayWorker,executor);
-        for(var detail:details)detail.awaitStopped(timeoutMillis);if(resolution!=null)resolution.awaitStopped(timeoutMillis);
+        WorkerStop.await("운영실 화면",this,workerTimeoutMillis,displayWorker,executor);
+        for(var detail:details)detail.awaitStopped(workerTimeoutMillis);if(resolution!=null)resolution.awaitStopped(workerTimeoutMillis,catalogTimeoutMillis);
     }
     @Override public synchronized void close() {if(closed)return;closed=true;if(resolution!=null) resolution.close();displayWorker.shutdownNow();for(InquiryServer detail:allDetails)detail.close();opened.clear();if(server!=null)server.stop(0);executor.shutdownNow();}
     public static void main(String[] args) {

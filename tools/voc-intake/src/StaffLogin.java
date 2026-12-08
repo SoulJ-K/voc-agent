@@ -193,7 +193,7 @@ final class StaffLogin implements AutoCloseable {
     private synchronized void handle(HttpExchange x) throws IOException {
         try {
             VocIntake.require(origin().substring(7).equals(x.getRequestHeaders().getFirst("Host")),"호스트 오류");
-            if(workspacesFrozen){send(x,503,"text/plain","이전 시험 문의의 종료·정리 결과를 확인하고 있습니다. 확인 전 새 문의 유입은 보류합니다.");return;}
+            if(workspacesFrozen){send(x,503,"text/plain","기존 문의와 직원 계정은 보존되어 있습니다. 화면 전환에 실패해 새 문의 유입은 보류합니다.");return;}
             String path=x.getRequestURI().getRawPath(),query=x.getRequestURI().getRawQuery();
             VocIntake.require(query==null||timesaleWorkspace!=null&&("GET".equals(x.getRequestMethod())&&(path.equals("/")&&timesaleWorkspace.matchesRunQuery(query)||path.equals("/timesale")&&timesaleWorkspace.matchesEmbeddedQuery(query))),"현재 실행의 화면 링크만 허용합니다.");
             String caseId=path.startsWith(StaffNotifications.CASE_PATH)?path.substring(StaffNotifications.CASE_PATH.length()):null;
