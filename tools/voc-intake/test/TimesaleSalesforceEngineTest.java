@@ -24,8 +24,12 @@ public final class TimesaleSalesforceEngineTest {
                 if(call==1){writes.incrementAndGet();throw new java.io.IOException("synthetic external acknowledgement lost");}
                 var result=ResolutionWorkflow.json("case_id",caseId,"request_id",requestId,"body",body,"comment_id","00aAAAAAAAAAAAAAAA","result_comment_id","00aBBBBBBBBBBBBBBB","verified_at",Instant.now().toString());for(String flag:List.of("registered","published","result_recorded"))result.addProperty(flag,true);return result;
             });
+            var wrongProduct=original(0,bodies.get(0));wrongProduct.addProperty("Product__c","TS-DENIM");
+            rejects(()->workflow.ingestSalesforce(workflow.actor("crm-intake"),wrongProduct,true),"a Salesforce product mismatch is rejected before creating the original mirror");
+            check(!Files.exists(root.resolve("cases").resolve(ResolutionWorkflow.crmIdentity(wrongProduct.get("Id").getAsString())+".json")),"mismatched product never becomes a collected inquiry");
             rejects(()->service.ingestSalesforce(original(0,bodies.get(0))),"raw original cannot bypass the existing Salesforce collector and workflow mirror");service.beginSalesforceIntake();
-            for(int i=0;i<20;i++){var o=original(i,bodies.get(i));workflow.ingestSalesforce(workflow.actor("crm-intake"),o,true);service.ingestSalesforce(o);}
+            for(int i=0;i<20;i++){var o=original(i,bodies.get(i));o.addProperty("Product__c","TS-KNIT");workflow.ingestSalesforce(workflow.actor("crm-intake"),o,true);service.ingestSalesforce(o);}
+            rejects(()->workflow.ingestSalesforce(workflow.actor("crm-intake"),wrongProduct,true),"an already collected source cannot switch to the wrong product");
             service.finishSalesforceIntake();TimesaleAiFlowTest.await(service,v->v.getAsJsonObject("ai").get("classified").getAsInt()==20&&v.getAsJsonObject("ai").get("state").getAsString().equals("READY"),20);
             var duplicate=original(99,bodies.get(0));rejects(()->workflow.ingestSalesforce(workflow.actor("crm-intake"),duplicate,true),"two Salesforce IDs may not claim the same approved original");
             var tampered=original(0,"승인하지 않은 원문");rejects(()->service.ingestSalesforce(tampered),"unapproved source content does not enter the issue engine");
@@ -55,7 +59,7 @@ public final class TimesaleSalesforceEngineTest {
             });
             service.beginSalesforceIntake();
             for(int i=0;i<bodies.size();i++){
-                var row=original(i,bodies.get(i));workflow.ingestSalesforce(workflow.actor("crm-intake"),row,true);service.ingestSalesforce(row);service.ingestSalesforce(row);
+                var row=original(i,bodies.get(i));row.addProperty("Product__c",products.get(bodies.get(i)));workflow.ingestSalesforce(workflow.actor("crm-intake"),row,true);service.ingestSalesforce(row);service.ingestSalesforce(row);
             }
             service.finishSalesforceIntake();var view=TimesaleAiFlowTest.await(service,v->v.getAsJsonObject("ai").get("classified").getAsInt()==100&&v.getAsJsonObject("ai").get("state").getAsString().equals("READY"),20);
             check(view.getAsJsonArray("inquiries").size()==100,"duplicate Salesforce observations are counted once");check(legacyCalls.get()==0,"scoped Salesforce inquiries never enter the unrelated single-case model queue");
