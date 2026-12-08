@@ -18,6 +18,7 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
         JsonArray query(String soql,VisibilityFollowup.Step guard)throws Exception;
         void createCases(JsonArray records,VisibilityFollowup.Step guard)throws Exception;
         void createComment(JsonObject payload,VisibilityFollowup.Step guard)throws Exception;
+        default void createComments(JsonArray records,VisibilityFollowup.Step guard)throws Exception {for(var raw:records){guard.run();var payload=raw.getAsJsonObject().deepCopy();payload.remove("attributes");createComment(payload,guard);}}
         default void deleteCases(List<String> caseIds,VisibilityFollowup.Step guard)throws Exception {throw new IllegalArgumentException("시험 문의 삭제 전용 연결이 필요합니다.");}
         default JsonArray queryAll(String soql,VisibilityFollowup.Step guard)throws Exception {throw new IllegalArgumentException("삭제 결과 독립 조회 연결이 필요합니다.");}
     }
@@ -138,6 +139,55 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
         var result=json("ParentId",caseId,"CommentBody",resultBody,"IsPublished",false);var publicComment=comment(directory,"public",pub);var resultComment=comment(directory,"result",result);check();lastError="";
         var receipt=json("registered",true,"case_id",caseId,"comment_id",text(publicComment,"Id"),"published",true,"body",body,"request_id",requestId,"result_comment_id",text(resultComment,"Id"),"result_recorded",true,"verified_at",Instant.now().toString());WorkLifecycle.persist(directory.resolve("receipt.json"),receipt);return receipt;
     }
+    private record BatchReply(String caseId,String requestId,String body,Path directory,JsonObject pub,JsonObject result){ }
+    private BatchReply prepareBatchReply(String caseId,String requestId,String body,JsonObject resolution,JsonObject binding)throws Exception {
+        uuid(requestId);VocIntake.require(body!=null&&!body.isBlank()&&body.length()<=2000,"직원이 검토한 2000자 이내 답변이 필요합니다.");
+        VocIntake.require(resolution!=null&&text(resolution,"status").equals("RESOLVED")&&text(resolution,"campaign_id").equals("TS-WINTER")&&text(resolution,"product_id").equals(text(binding,"product_id"))&&integer(resolution,"rule_version")>0&&WorkLedger.integer(resolution,"checkout_price")>0,"승인 규칙과 상품별 해결 확인 근거가 필요합니다.");Instant.parse(text(resolution,"verified_at"));
+        Path directory=replies.resolve(caseId);SalesforceConnection.safe(directory);Files.createDirectories(directory);var claim=json("case_id",caseId,"request_id",requestId,"body",body,"resolution_sha256",hash(materialProof(resolution)),"run_id",runId());Path claimFile=directory.resolve("claim.json"),proofFile=directory.resolve("resolution.json");
+        if(Files.exists(claimFile)){
+            var prior=read(claimFile);for(String field:List.of("case_id","request_id","body","run_id"))VocIntake.require(Objects.equals(prior.get(field),claim.get(field)),"원래 직원 검토 요청과 다릅니다.");
+            VocIntake.require(Objects.equals(prior.get("resolution_sha256"),claim.get("resolution_sha256"))||Files.isRegularFile(directory.resolve("public-attempt.json")),"새 금액으로 바뀐 답변은 다시 검토해야 합니다.");claim=prior;
+        }else writeOnce(claimFile,claim);
+        if(!Files.exists(proofFile)){VocIntake.require(text(claim,"resolution_sha256").equals(hash(materialProof(resolution))),"원래 결과 근거를 확인해 주세요.");writeOnce(proofFile,resolution);}var savedResolution=read(proofFile);VocIntake.require(text(claim,"resolution_sha256").equals(hash(materialProof(savedResolution))),"보존한 결과 근거가 변경됐습니다.");
+        var pub=json("ParentId",caseId,"CommentBody",body,"IsPublished",true);
+        String marker="[VOC-TS-RESULT:"+runId()+":"+requestId+"]";String resultBody=marker+"\n직원이 검토한 고객 답변을 같은 문의에 등록했습니다.\n"+savedResolution+"\n가상 할인 계산 결과이며 실제 금전 거래·환불·Case 종결은 수행하지 않았습니다.";VocIntake.require(resultBody.length()<=4000,"원래 문의에 기록할 결과 근거가 너무 깁니다.");
+        var result=json("ParentId",caseId,"CommentBody",resultBody,"IsPublished",false);return new BatchReply(caseId,requestId,body,directory,pub,result);
+    }
+    private Map<String,JsonObject> batchBindings(Set<String> ids)throws Exception {
+        var bindings=new LinkedHashMap<String,JsonObject>();try(var paths=Files.list(seeds)){for(var d:paths.toList()){
+            Path verified=d.resolve("verified.json");if(!Files.isRegularFile(verified))continue;var original=read(verified);String id=text(original,"Id");if(!ids.contains(id))continue;
+            var binding=read(d.resolve("binding.json"));VocIntake.require(Files.isRegularFile(d.resolve("attempt.json"))&&read(d.resolve("attempt.json")).equals(binding)&&text(binding,"run_id").equals(runId())&&text(binding,"policy_sha256").equals(policyHash)&&bindings.put(id,binding)==null,"직접 등록·확인한 원래 Salesforce 문의만 묶음 게시합니다.");
+        }}VocIntake.require(bindings.keySet().equals(ids),"승인한 원래 문의의 생성 영수증이 필요합니다.");
+        String joined=ids.stream().map(id->"'"+id+"'").collect(java.util.stream.Collectors.joining(","));check();var rows=transport.query("SELECT "+CASE_FIELDS+" FROM Case WHERE Id IN ("+joined+") LIMIT 101",this::check);check();var seen=new HashSet<String>();
+        for(var raw:rows){var row=raw.getAsJsonObject();String id=text(row,"Id");VocIntake.require(ids.contains(id)&&seen.add(id),"묶음 원래 문의 조회 범위가 다릅니다.");verifyCase(row,bindings.get(id));}VocIntake.require(seen.equals(ids),"묶음 원래 문의를 모두 독립 확인해야 합니다.");return bindings;
+    }
+    private Map<String,JsonArray> batchComments(Set<String> ids)throws Exception {
+        String joined=ids.stream().map(id->"'"+id+"'").collect(java.util.stream.Collectors.joining(","));check();var rows=transport.query("SELECT Id,ParentId,CommentBody,IsPublished FROM CaseComment WHERE ParentId IN ("+joined+") LIMIT 201",this::check);check();VocIntake.require(rows.size()<=200,"승인한 최대 200개 댓글의 완전한 조회가 필요합니다.");
+        var groups=new LinkedHashMap<String,JsonArray>();ids.forEach(id->groups.put(id,new JsonArray()));for(var raw:rows){var row=raw.getAsJsonObject();VocIntake.require(ids.contains(text(row,"ParentId")),"다른 문의의 댓글을 포함할 수 없습니다.");groups.get(text(row,"ParentId")).add(row);}return groups;
+    }
+    /** One reviewed fixed cohort, one collection attempt, and independent per-Case receipts only. */
+    synchronized JsonArray publicReceipts(JsonArray requests)throws Exception {
+        check();VocIntake.require(!requests.isEmpty()&&requests.size()<=100,"고정 검토한 원래 문의 최대 100건만 묶음 게시합니다.");var ids=new LinkedHashSet<String>();var requestIds=new HashSet<String>();
+        for(var raw:requests){var request=raw.getAsJsonObject();String id=text(request,"case_id"),requestId=text(request,"request_id");uuid(requestId);VocIntake.require(id.matches("500[A-Za-z0-9]{15}")&&ids.add(id)&&requestIds.add(requestId),"고정한 문의와 요청의 중복을 허용하지 않습니다.");}
+        checkOrg();var bindings=batchBindings(ids);var prepared=new ArrayList<BatchReply>();
+        for(var raw:requests){var request=raw.getAsJsonObject();String id=text(request,"case_id");prepared.add(prepareBatchReply(id,text(request,"request_id"),text(request,"body"),request.getAsJsonObject("resolution"),bindings.get(id)));}
+        var before=batchComments(ids);var writes=new JsonArray();
+        // Validate every existing comment before any attempt is committed or sent.
+        for(var pair:prepared){var rows=before.get(pair.caseId());for(var raw:rows){var row=raw.getAsJsonObject();VocIntake.require(!NextAction.bool(row,"IsPublished")||Objects.equals(row.get("CommentBody"),pair.pub().get("CommentBody")),"이미 다른 고객 답변이 등록된 문의는 묶음 게시하지 않습니다.");}
+            for(var named:List.of(Map.entry("public",pair.pub()),Map.entry("result",pair.result()))){var request=named.getValue();Path directory=pair.directory();sameOrCreate(directory.resolve(named.getKey()+"-request.json"),request);Path attempt=directory.resolve(named.getKey()+"-attempt.json");boolean tried=Files.exists(attempt,LinkOption.NOFOLLOW_LINKS);
+                if(tried)VocIntake.require(read(attempt).equals(request),"원래 댓글 시도와 다릅니다.");var found=matchingComment(rows,request);VocIntake.require(found==null||tried,"이 실행의 등록 시도 없이 존재하는 댓글은 사용하지 않습니다.");
+            }
+        }
+        for(var pair:prepared)for(var named:List.of(Map.entry("public",pair.pub()),Map.entry("result",pair.result()))){Path attempt=pair.directory().resolve(named.getKey()+"-attempt.json");if(!Files.exists(attempt,LinkOption.NOFOLLOW_LINKS)){
+            check();writeOnce(attempt,named.getValue());var payload=named.getValue().deepCopy();payload.add("attributes",json("type","CaseComment"));writes.add(payload);
+        }}
+        if(!writes.isEmpty()){check();try{transport.createComments(writes,this::check);}catch(Exception unknown){lastError="Salesforce 묶음 댓글 응답 미확인 · 중복 송신 없이 독립 조회합니다.";}check();}
+        var observed=writes.isEmpty()?before:batchComments(ids);var receipts=new JsonArray();
+        for(var pair:prepared){var rows=observed.get(pair.caseId());var pub=matchingComment(rows,pair.pub());var result=matchingComment(rows,pair.result());if(pub==null||result==null)continue;
+            WorkLifecycle.persist(pair.directory().resolve("public-verified.json"),pub);WorkLifecycle.persist(pair.directory().resolve("result-verified.json"),result);
+            var receipt=json("registered",true,"case_id",pair.caseId(),"comment_id",text(pub,"Id"),"published",true,"body",pair.body(),"request_id",pair.requestId(),"result_comment_id",text(result,"Id"),"result_recorded",true,"verified_at",Instant.now().toString());WorkLifecycle.persist(pair.directory().resolve("receipt.json"),receipt);receipts.add(receipt);
+        }if(receipts.size()==requests.size())lastError="";return receipts;
+    }
     private static JsonObject materialProof(JsonObject resolution){var material=new JsonObject();for(String key:List.of("campaign_id","product_id","status","rule_version","checkout_price"))material.add(key,resolution.get(key).deepCopy());return material;}
     @Override public synchronized void close(){if(closed)return;closed=true;try{lease.release();leaseChannel.close();}catch(IOException ignored){ /* A closed process still cannot duplicate a journaled request. */ }if(transport instanceof AutoCloseable closeable)try{closeable.close();}catch(Exception ignored){ /* No retry or extra external action. */ }}
 
@@ -150,6 +200,7 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
         public JsonArray query(String soql,VisibilityFollowup.Step guard)throws Exception{return selected(guard).query(soql,guard);}
         public void createCases(JsonArray records,VisibilityFollowup.Step guard)throws Exception{selected(guard).createCases(records,guard);}
         public void createComment(JsonObject payload,VisibilityFollowup.Step guard)throws Exception{selected(guard).createComment(payload,guard);}
+        public void createComments(JsonArray records,VisibilityFollowup.Step guard)throws Exception{selected(guard).createComments(records,guard);}
         public void deleteCases(List<String> ids,VisibilityFollowup.Step guard)throws Exception{selected(guard).deleteCases(ids,guard);}
         public JsonArray queryAll(String soql,VisibilityFollowup.Step guard)throws Exception{return selected(guard).queryAll(soql,guard);}
         @Override public synchronized void close(){closed=true;if(selected!=null)selected.close();}
@@ -185,6 +236,7 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
         public JsonArray query(String soql,VisibilityFollowup.Step guard)throws Exception {var result=call("GET",SalesforceConnection.API+"query?q="+URLEncoder.encode(soql,StandardCharsets.UTF_8),null,guard).getAsJsonObject();VocIntake.require(NextAction.bool(result,"done")&&!result.has("nextRecordsUrl")&&result.getAsJsonArray("records").size()==WorkLedger.integer(result,"totalSize"),"완전한 Salesforce 독립 조회가 필요합니다.");return result.getAsJsonArray("records");}
         public void createCases(JsonArray records,VisibilityFollowup.Step guard)throws Exception {var payload=new JsonObject();payload.addProperty("allOrNone",false);payload.add("records",records);call("POST",SalesforceConnection.API+"composite/sobjects",payload,guard);}
         public void createComment(JsonObject payload,VisibilityFollowup.Step guard)throws Exception {call("POST",SalesforceConnection.API+"sobjects/CaseComment",payload,guard);}
+        public void createComments(JsonArray records,VisibilityFollowup.Step guard)throws Exception {VocIntake.require(!records.isEmpty()&&records.size()<=200,"검토한 최대 200개 댓글만 전송합니다.");var payload=new JsonObject();payload.addProperty("allOrNone",false);payload.add("records",records);call("POST",SalesforceConnection.API+"composite/sobjects",payload,guard);}
         public void deleteCases(List<String> ids,VisibilityFollowup.Step guard)throws Exception {VocIntake.require(!ids.isEmpty()&&ids.size()<=200&&ids.stream().allMatch(id->id.matches("500[A-Za-z0-9]{15}"))&&new HashSet<>(ids).size()==ids.size(),"정확한 시험 Case 최대 200건만 삭제합니다.");call("DELETE",SalesforceConnection.API+"composite/sobjects?ids="+String.join(",",ids)+"&allOrNone=true",null,guard);}
         public JsonArray queryAll(String soql,VisibilityFollowup.Step guard)throws Exception {var result=call("GET",SalesforceConnection.API+"queryAll?q="+URLEncoder.encode(soql,StandardCharsets.UTF_8),null,guard).getAsJsonObject();VocIntake.require(NextAction.bool(result,"done")&&!result.has("nextRecordsUrl")&&result.getAsJsonArray("records").size()==WorkLedger.integer(result,"totalSize"),"삭제 결과의 완전한 독립 조회가 필요합니다.");return result.getAsJsonArray("records");}
         @Override public void close(){client.close();}

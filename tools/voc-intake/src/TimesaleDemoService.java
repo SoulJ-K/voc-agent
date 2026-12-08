@@ -36,7 +36,11 @@ final class TimesaleDemoService implements AutoCloseable {
     private ScheduledFuture<?> pending;
     private JsonObject state;
     private boolean storageFailed;
-    @FunctionalInterface interface SalesforceReplies {JsonObject register(String caseId,String requestId,String body,JsonObject resolution)throws Exception;}
+    @FunctionalInterface interface SalesforceReplies {
+        JsonObject register(String caseId,String requestId,String body,JsonObject resolution)throws Exception;
+        default boolean supportsBatch(){return false;}
+        default JsonArray registerBatch(JsonArray requests)throws Exception{throw new IllegalArgumentException("Salesforce 묶음 게시 연결이 필요합니다.");}
+    }
     private String salesforceTag;
     private Map<String,String> salesforceProducts=Map.of();
     private SalesforceReplies salesforceReplies;
@@ -335,9 +339,7 @@ final class TimesaleDemoService implements AutoCloseable {
         var request=ResolutionWorkflow.json("case_identity",selected,"id",id,"body",body);var row=bulkRow(selected);
         if(row.has("salesforce_case_id")) {
             VocIntake.require(salesforceReplies!=null,"Salesforce 원래 문의의 답변 기록 연결이 필요합니다");
-            if(!state.has("salesforce_reply_requests"))state.add("salesforce_reply_requests",new JsonArray());var requests=state.getAsJsonArray("salesforce_reply_requests");JsonObject requestRecord=null;
-            for(var raw:requests){var candidate=raw.getAsJsonObject();if(id.equals(str(candidate,"request_id"))){VocIntake.require(selected.equals(str(candidate,"case_identity"))&&body.equals(str(candidate,"body")),"같은 Salesforce 답변 요청의 대상이나 본문이 달라졌습니다");requestRecord=candidate;break;}}
-            if(requestRecord==null){requestRecord=ResolutionWorkflow.json("request_id",id,"case_identity",selected,"body",body);requestRecord.add("resolution",TimesaleRules.resolution(row,row.getAsJsonObject("before_quote"),quote(str(row,"product_id")),pricing()));requests.add(requestRecord);persist();}
+            var requestRecord=salesforceReplyRequest(row,selected,id,body);persist();
             var receipt=salesforceReplies.register(str(row,"salesforce_case_id"),id,body,requestRecord.getAsJsonObject("resolution").deepCopy());
             workflow.publicReplyFromSalesforceTimesale(actor,request,receipt);
         } else workflow.publicReply(actor,request);
@@ -348,6 +350,29 @@ final class TimesaleDemoService implements AutoCloseable {
         receipt.addProperty("registered",true);receipt.add("public_reply_count",after.get("public_reply_count").deepCopy());
         return receipt;
     }
+    private JsonObject salesforceReplyRequest(JsonObject row,String selected,String id,String body)throws Exception {
+        if(!state.has("salesforce_reply_requests"))state.add("salesforce_reply_requests",new JsonArray());var requests=state.getAsJsonArray("salesforce_reply_requests");JsonObject requestRecord=null;
+        for(var raw:requests){var candidate=raw.getAsJsonObject();if(id.equals(str(candidate,"request_id"))){VocIntake.require(selected.equals(str(candidate,"case_identity"))&&body.equals(str(candidate,"body")),"같은 Salesforce 답변 요청의 대상이나 본문이 달라졌습니다");requestRecord=candidate;break;}}
+        if(requestRecord==null){requestRecord=ResolutionWorkflow.json("request_id",id,"case_identity",selected,"body",body);requestRecord.add("resolution",TimesaleRules.resolution(row,row.getAsJsonObject("before_quote"),quote(str(row,"product_id")),pricing()));requests.add(requestRecord);}
+        return requestRecord;
+    }
+    private synchronized void bulkRegisterBatch(JsonArray entries)throws Exception {
+        healthy();VocIntake.require(salesforceReplies!=null&&salesforceReplies.supportsBatch()&&entries.size()<=100,"승인한 Salesforce 문의 최대 100건의 묶음 연결이 필요합니다.");
+        synchronized(ResolutionWorkflow.class){
+            var requests=new JsonArray();var byCase=new LinkedHashMap<String,JsonObject>();
+            for(var raw:entries){var entry=raw.getAsJsonObject();String identity=str(entry,"case_identity");
+                if(TimesaleBulkReplies.ownReply(bulkOriginalReplies(identity),entry))continue;
+                TimesaleBulkReplies.candidateMatches(bulkCandidate(identity),entry);var row=bulkRow(identity);VocIntake.require(row.has("salesforce_case_id"),"같은 Salesforce 원래 문의만 묶음 게시합니다.");
+                var request=salesforceReplyRequest(row,identity,str(entry,"request_id"),str(entry,"body")).deepCopy();request.addProperty("case_id",str(row,"salesforce_case_id"));
+                VocIntake.require(byCase.put(str(row,"salesforce_case_id"),entry.deepCopy())==null,"묶음 원래 문의가 중복됐습니다.");requests.add(request);
+            }
+            persist();if(requests.isEmpty())return;var receipts=salesforceReplies.registerBatch(requests);var seen=new HashSet<String>();
+            for(var raw:receipts){var receipt=raw.getAsJsonObject();String caseId=str(receipt,"case_id");var entry=byCase.get(caseId);
+                VocIntake.require(entry!=null&&seen.add(caseId)&&str(entry,"request_id").equals(str(receipt,"request_id"))&&str(entry,"body").equals(str(receipt,"body")),"묶음 영수증은 검토한 원래 문의·요청·답변과 같아야 합니다.");
+            }
+            for(var raw:receipts){var receipt=raw.getAsJsonObject();var entry=byCase.get(str(receipt,"case_id"));workflow.publicReplyFromSalesforceTimesale(workflow.actor("catalog"),ResolutionWorkflow.json("case_identity",str(entry,"case_identity"),"id",str(entry,"request_id"),"body",str(entry,"body")),receipt);}
+        }
+    }
     TimesaleBulkReplies.Host bulkHost(){
         return new TimesaleBulkReplies.Host(){
             @Override public Object monitor(){return TimesaleDemoService.this;}
@@ -355,6 +380,8 @@ final class TimesaleDemoService implements AutoCloseable {
             @Override public JsonObject candidate(String identity)throws Exception{return bulkCandidate(identity);}
             @Override public JsonArray replies(String identity)throws Exception{return bulkOriginalReplies(identity);}
             @Override public JsonObject register(JsonObject entry)throws Exception{return bulkRegister(entry);}
+            @Override public boolean batchRegistration(){return salesforceReplies!=null&&salesforceReplies.supportsBatch();}
+            @Override public void registerBatch(JsonArray entries)throws Exception{bulkRegisterBatch(entries);}
         };
     }
     private JsonObject bulkRow(String identity){
