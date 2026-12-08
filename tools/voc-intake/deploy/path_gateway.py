@@ -81,7 +81,9 @@ def make_server(public_origin, port, operations, support, rewrite_origins=None, 
             if mount is None:
                 return self.reply(404)
             if path == mount:
-                return self.reply(308, '', mount + '/')
+                if query and not (self.command == 'GET' and mount == '/voc' and re.fullmatch('run_id=' + RUN_ID, query)):
+                    return self.reply(400)
+                return self.reply(308, '', mount + '/' + ('?' + query if query else ''))
             route = path[len(mount):]
             if query:
                 allowed_query = (self.command == 'GET' and mount == '/voc' and

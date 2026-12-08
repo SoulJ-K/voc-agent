@@ -118,7 +118,7 @@
   }
   function customerCaseLink(row,publicBase) {
     if(!row||!validUuid(row.case_identity)||!row.customer_case_url)return '';
-    try{const url=new URL(row.customer_case_url),base=publicWorkspaceBase(publicBase),local=url.protocol==='http:'&&url.hostname==='127.0.0.1',publicLink=base&&url.origin===base.origin&&url.pathname==='/support/'&&!url.search;return (local||publicLink)&&!url.username&&!url.password&&url.hash==='#case/'+row.case_identity?url.href:'';}catch(_){return '';}
+    try{const url=new URL(row.customer_case_url),base=publicWorkspaceBase(publicBase),local=url.protocol==='http:'&&url.hostname==='127.0.0.1',publicLink=base&&url.origin===base.origin&&url.pathname==='/support/'&&!url.search;return (base?publicLink:local)&&!url.username&&!url.password&&url.hash==='#case/'+row.case_identity?url.href:'';}catch(_){return '';}
   }
   function replyAvailability(row,previousReceipt) {
     const unavailable=row.public_reply_unavailable===true,history=Array.isArray(row.public_replies)?row.public_replies:[];
@@ -182,7 +182,7 @@
   }
   function slackIssueLink(value,publicBase) {
     const base=publicWorkspaceBase(publicBase);
-    if(base){try{const url=new URL(value);if(url.protocol==='https:')return !url.username&&!url.password&&url.origin===base.origin&&url.pathname===base.pathname&&url.hash==='#timesale'&&url.searchParams.getAll('run_id').length===1&&validUuid(url.searchParams.get('run_id'))&&[...url.searchParams.keys()].every(key=>key==='run_id')?url.href:'';}catch(_){return '';}}
+    if(base){try{const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password&&url.origin===base.origin&&url.pathname===base.pathname&&url.hash==='#timesale'&&url.searchParams.getAll('run_id').length===1&&validUuid(url.searchParams.get('run_id'))&&[...url.searchParams.keys()].every(key=>key==='run_id')?url.href:'';}catch(_){return '';}}
 
     try{const url=new URL(value);if(url.protocol!=='http:'||url.hostname!=='127.0.0.1'||url.username||url.password)return '';if(url.pathname==='/'&&url.hash==='#timesale'&&url.searchParams.getAll('run_id').length===1&&/^[a-f0-9-]{36}$/.test(url.searchParams.get('run_id'))&&[...url.searchParams.keys()].every(key=>key==='run_id'))return url.href;if(!['/timesale','/presentation'].includes(url.pathname))return '';for(const key of url.searchParams.keys())if(!['run_id','issue_id','run','issue'].includes(key))return '';url.hash='issue-panel';return url.href;}catch(_){return '';}
   }
@@ -264,8 +264,8 @@
       else entries.forEach(value=>target.appendChild(create('li','',message(value))));
     }
     function localLink(id, value) {
-      const target=node(id);let mounted=false;try{const base=publicWorkspaceBase(),url=new URL(value);mounted=!!base&&url.origin===base.origin&&!url.username&&!url.password&&(url.pathname.startsWith('/voc/')||url.pathname.startsWith('/support/'));}catch(_){}
-      if(mounted||typeof value === 'string' && /^http:\/\/127\.0\.0\.1(?::\d{1,5})?(?:\/|$)/.test(value)) { target.href=value;target.target='_blank';target.rel='noopener';target.hidden=false; }
+      const target=node(id),base=publicWorkspaceBase();let mounted=false;try{const url=new URL(value);mounted=!!base&&url.origin===base.origin&&!url.username&&!url.password&&(url.pathname.startsWith('/voc/')||url.pathname.startsWith('/support/'));}catch(_){}
+      if(mounted||!base&&typeof value === 'string' && /^http:\/\/127\.0\.0\.1(?::\d{1,5})?(?:\/|$)/.test(value)) { target.href=value;target.target='_blank';target.rel='noopener';target.hidden=false; }
       else {target.hidden=true;target.removeAttribute('href');}
     }
     function attendAutomation(key) {
