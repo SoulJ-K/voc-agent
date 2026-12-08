@@ -24,10 +24,12 @@ class Upstream(BaseHTTPRequestHandler):
     def do_GET(self):
         self.requests.append((self.path, dict(self.headers)))
         self.send_response(200)
-        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Type', 'application/json' if self.path=='/api/timesale' else 'text/html; charset=utf-8')
         self.send_header('Set-Cookie', 'voc_guest_42=abc; Path=/; HttpOnly; SameSite=Strict')
         self.end_headers()
-        self.wfile.write(b'''<script>fetch('/api/view');fetch("/staff/status");const home='http://127.0.0.1:42/';</script>''')
+        if self.path=='/api/timesale':
+            self.wfile.write(json.dumps({'workspace':{'embedded_url':'/timesale?embedded=1&run_id=11111111-1111-4111-8111-111111111111'},'slack_notification':{'link':'http://127.0.0.1:42/?run_id=11111111-1111-4111-8111-111111111111#timesale'},'body':'원문 http://127.0.0.1:42/ 주소는 그대로 보존'}).encode());return
+        self.wfile.write(b'''<script>fetch('/api/view');fetch("/staff/status");const home='http://127.0.0.1:42/';history.replaceState(null,'','/#list');const frame='/timesale?embedded=1&run_id=';</script><script src='/timesale.js'></script><link href="/timesale.css" rel="stylesheet">''')
 
     def do_POST(self):
         self.requests.append((self.path, dict(self.headers)))
@@ -128,6 +130,32 @@ class GatewayTest(unittest.TestCase):
         with self.request('/support/api/view', Cookie='voc_staff_123=private; voc_guest_42=abc') as response:
             self.assertEqual(response.status, 200)
         self.assertEqual(Upstream.requests[-1][1].get('Cookie'), 'voc_guest_42=abc')
+
+    def test_timesale_query_and_embedded_routes_stay_in_the_voc_mount(self):
+        run='11111111-1111-4111-8111-111111111111'
+        for route in ['/?run_id='+run, '/timesale?embedded=1&run_id='+run]:
+            with self.request('/voc'+route) as response:
+                self.assertEqual(response.status,200)
+                self.assertEqual(Upstream.requests[-1][0],route)
+        for query in ['run_id=bad','run_id='+run+'&run_id='+run,'embedded=0&run_id='+run,'embedded=1&run_id='+run+'&next=/staff/login']:
+            with self.request('/voc/timesale?'+query) as response:
+                self.assertEqual(response.status,400)
+        with self.request('/voc/api/console?run_id='+run) as response:self.assertEqual(response.status,400)
+
+    def test_timesale_assets_and_history_references_are_mounted(self):
+        with self.request('/voc/timesale') as response:
+            body=response.read().decode()
+            self.assertIn("src='/voc/timesale.js'",body)
+            self.assertIn('href="/voc/timesale.css"',body)
+            self.assertIn("history.replaceState(null,'','/voc/#list')",body)
+            self.assertIn("'/voc/timesale?embedded=1&run_id='",body)
+
+    def test_only_url_metadata_is_translated_not_original_inquiry_text(self):
+        with self.request('/voc/api/timesale') as response:
+            data=json.load(response)
+            self.assertEqual(data['workspace']['embedded_url'],'/voc/timesale?embedded=1&run_id=11111111-1111-4111-8111-111111111111')
+            self.assertEqual(data['slack_notification']['link'],'https://ohwhatif.fun/voc/?run_id=11111111-1111-4111-8111-111111111111#timesale')
+            self.assertEqual(data['body'],'원문 http://127.0.0.1:42/ 주소는 그대로 보존')
 
     def test_native_logout_without_json_body_is_forwarded(self):
         connection=http.client.HTTPConnection('127.0.0.1',self.server.server_port,timeout=3)
