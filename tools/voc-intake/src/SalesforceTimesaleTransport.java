@@ -18,6 +18,8 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
         JsonArray query(String soql,VisibilityFollowup.Step guard)throws Exception;
         void createCases(JsonArray records,VisibilityFollowup.Step guard)throws Exception;
         void createComment(JsonObject payload,VisibilityFollowup.Step guard)throws Exception;
+        default void deleteCases(List<String> caseIds,VisibilityFollowup.Step guard)throws Exception {throw new IllegalArgumentException("시험 문의 삭제 전용 연결이 필요합니다.");}
+        default JsonArray queryAll(String soql,VisibilityFollowup.Step guard)throws Exception {throw new IllegalArgumentException("삭제 결과 독립 조회 연결이 필요합니다.");}
     }
     private static final Set<String> FIELDS=Set.of("schema_version","approval_id","run_id","trial_tag","org_id","owner_id","status","origin","valid_from","expires_at","approved_synthetic","notifications_checked","allow_case_create","allow_case_read","allow_public_comment","allow_result_comment","max_cases","campaign_id","product_values","corpus_sha256");
     private static final String CASE_FIELDS="Id,CaseNumber,Subject,Description,CreatedDate,SystemModstamp,LastModifiedDate,Origin,Status,OwnerId,IsClosed,Product__c,Order_Number__c,ContactId,SuppliedEmail";
@@ -33,6 +35,7 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
     static SalesforceTimesaleTransport openLive(Path root,Path policyFile)throws Exception {
         return openLive(root,policyFile,()->{});
     }
+    static Transport resetLive(String org){VocIntake.require(SalesforceAdapter.sameId(org,SalesforceAdapter.APPROVED_ORG,"00D"),"승인된 voc 조직만 정리할 수 있습니다.");return new LiveHandle(org);}
     static SalesforceTimesaleTransport openLive(Path root,Path policyFile,VisibilityFollowup.Step parentGuard)throws Exception {
         parentGuard.run();var policy=read(policyFile);String org=text(policy,"org_id");VocIntake.require(SalesforceAdapter.sameId(org,SalesforceAdapter.APPROVED_ORG,"00D"),"기존 호스트가 승인한 voc 조직과 다릅니다.");return new SalesforceTimesaleTransport(root,policyFile,new LiveHandle(org),parentGuard);
     }
@@ -147,6 +150,8 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
         public JsonArray query(String soql,VisibilityFollowup.Step guard)throws Exception{return selected(guard).query(soql,guard);}
         public void createCases(JsonArray records,VisibilityFollowup.Step guard)throws Exception{selected(guard).createCases(records,guard);}
         public void createComment(JsonObject payload,VisibilityFollowup.Step guard)throws Exception{selected(guard).createComment(payload,guard);}
+        public void deleteCases(List<String> ids,VisibilityFollowup.Step guard)throws Exception{selected(guard).deleteCases(ids,guard);}
+        public JsonArray queryAll(String soql,VisibilityFollowup.Step guard)throws Exception{return selected(guard).queryAll(soql,guard);}
         @Override public synchronized void close(){closed=true;if(selected!=null)selected.close();}
     }
 
@@ -180,6 +185,8 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
         public JsonArray query(String soql,VisibilityFollowup.Step guard)throws Exception {var result=call("GET",SalesforceConnection.API+"query?q="+URLEncoder.encode(soql,StandardCharsets.UTF_8),null,guard).getAsJsonObject();VocIntake.require(NextAction.bool(result,"done")&&!result.has("nextRecordsUrl")&&result.getAsJsonArray("records").size()==WorkLedger.integer(result,"totalSize"),"완전한 Salesforce 독립 조회가 필요합니다.");return result.getAsJsonArray("records");}
         public void createCases(JsonArray records,VisibilityFollowup.Step guard)throws Exception {var payload=new JsonObject();payload.addProperty("allOrNone",false);payload.add("records",records);call("POST",SalesforceConnection.API+"composite/sobjects",payload,guard);}
         public void createComment(JsonObject payload,VisibilityFollowup.Step guard)throws Exception {call("POST",SalesforceConnection.API+"sobjects/CaseComment",payload,guard);}
+        public void deleteCases(List<String> ids,VisibilityFollowup.Step guard)throws Exception {VocIntake.require(!ids.isEmpty()&&ids.size()<=200&&ids.stream().allMatch(id->id.matches("500[A-Za-z0-9]{15}"))&&new HashSet<>(ids).size()==ids.size(),"정확한 시험 Case 최대 200건만 삭제합니다.");call("DELETE",SalesforceConnection.API+"composite/sobjects?ids="+String.join(",",ids)+"&allOrNone=true",null,guard);}
+        public JsonArray queryAll(String soql,VisibilityFollowup.Step guard)throws Exception {var result=call("GET",SalesforceConnection.API+"queryAll?q="+URLEncoder.encode(soql,StandardCharsets.UTF_8),null,guard).getAsJsonObject();VocIntake.require(NextAction.bool(result,"done")&&!result.has("nextRecordsUrl")&&result.getAsJsonArray("records").size()==WorkLedger.integer(result,"totalSize"),"삭제 결과의 완전한 독립 조회가 필요합니다.");return result.getAsJsonArray("records");}
         @Override public void close(){client.close();}
     }
 }

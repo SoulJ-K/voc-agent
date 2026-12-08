@@ -822,6 +822,12 @@ final class TimesaleDemoService implements AutoCloseable {
         updateAiSummary();persist();scheduleAi();return view();
     }
 
+    void awaitStopped()throws InterruptedException{awaitStopped(WorkerStop.TIMEOUT_MILLIS);}
+    void awaitStopped(long timeoutMillis)throws InterruptedException{
+        WorkerStop.unlocked(this);TimesaleSlackNotifications notifications;synchronized(this){if(!closed)throw new IllegalStateException("행사 종료 요청을 먼저 수행해 주세요.");notifications=slackNotifications;}
+        WorkerStop.await("행사 처리",this,timeoutMillis,ticker,aiWorker,analysisWorker,automationWorker);
+        bulkReplies.awaitStopped(timeoutMillis);if(notifications!=null)notifications.awaitStopped(timeoutMillis);
+    }
     @Override public synchronized void close(){
         if(closed)return;bulkReplies.close();if(slackNotifications!=null)slackNotifications.close();closed=true;if(pending!=null)pending.cancel(false);
         state.getAsJsonObject("scenario").addProperty("running",false);
