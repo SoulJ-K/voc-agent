@@ -2002,7 +2002,9 @@ final class ResolutionWorkflow implements AutoCloseable {
         boolean managedCrmIntake = row.has("crm_subject") && row.has("management_history") &&
             !row.getAsJsonArray("management_history").isEmpty();
         boolean portalIntake = Boolean.getBoolean("voc.console.staff-collaboration") && !row.has("crm_subject");
-        return crmIntake || managedCrmIntake || portalIntake ? member : null;
+        boolean manualCrmReply = salesforceReplyWriter!=null && crmReplyNeedsWriter(row) && row.has("crm_subject") &&
+            member!=null && collaborationOwner(row,member);
+        return crmIntake || managedCrmIntake || portalIntake || manualCrmReply ? member : null;
     }
 
     private static void assignTeam(JsonObject row, String team) {
