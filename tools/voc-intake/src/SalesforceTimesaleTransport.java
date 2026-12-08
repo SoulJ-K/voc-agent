@@ -30,7 +30,7 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
     private volatile boolean closed;
     private String startedAt="",lastError="";
     static SalesforceTimesaleTransport openLive(Path root,Path policyFile)throws Exception {
-        var policy=read(policyFile);return new SalesforceTimesaleTransport(root,policyFile,new Live(text(policy,"org_id")));
+        var policy=read(policyFile);String org=text(policy,"org_id");VocIntake.require(SalesforceAdapter.sameId(org,SalesforceAdapter.APPROVED_ORG,"00D"),"기존 호스트가 승인한 voc 조직과 다릅니다.");return new SalesforceTimesaleTransport(root,policyFile,new LiveHandle(org));
     }
     SalesforceTimesaleTransport(Path directory,Path approval,Transport injected)throws Exception {
         root=VocInboxRunner.scratchPath(directory);policyFile=approval.toAbsolutePath().normalize();SalesforceConnection.safe(policyFile);
@@ -121,13 +121,25 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
             VocIntake.require(Objects.equals(prior.get("resolution_sha256"),claim.get("resolution_sha256"))||Files.isRegularFile(directory.resolve("public-attempt.json")),"새 금액으로 바뀐 답변은 다시 검토해야 합니다.");claim=prior;
         }else writeOnce(claimFile,claim);
         if(!Files.exists(proofFile)){VocIntake.require(text(claim,"resolution_sha256").equals(hash(materialProof(resolution))),"원래 결과 근거를 확인해 주세요.");writeOnce(proofFile,resolution);}var savedResolution=read(proofFile);VocIntake.require(text(claim,"resolution_sha256").equals(hash(materialProof(savedResolution))),"보존한 결과 근거가 변경됐습니다.");
-        var pub=json("ParentId",caseId,"CommentBody",body,"IsPublished",true);var publicComment=comment(directory,"public",pub);
+        var pub=json("ParentId",caseId,"CommentBody",body,"IsPublished",true);
         String marker="[VOC-TS-RESULT:"+runId()+":"+requestId+"]";String resultBody=marker+"\n직원이 검토한 고객 답변을 같은 문의에 등록했습니다.\n"+savedResolution+"\n가상 할인 계산 결과이며 실제 금전 거래·환불·Case 종결은 수행하지 않았습니다.";VocIntake.require(resultBody.length()<=4000,"원래 문의에 기록할 결과 근거가 너무 깁니다.");
-        var result=json("ParentId",caseId,"CommentBody",resultBody,"IsPublished",false);var resultComment=comment(directory,"result",result);check();lastError="";
+        var result=json("ParentId",caseId,"CommentBody",resultBody,"IsPublished",false);var publicComment=comment(directory,"public",pub);var resultComment=comment(directory,"result",result);check();lastError="";
         var receipt=json("registered",true,"case_id",caseId,"comment_id",text(publicComment,"Id"),"published",true,"body",body,"request_id",requestId,"result_comment_id",text(resultComment,"Id"),"result_recorded",true,"verified_at",Instant.now().toString());WorkLifecycle.persist(directory.resolve("receipt.json"),receipt);return receipt;
     }
     private static JsonObject materialProof(JsonObject resolution){var material=new JsonObject();for(String key:List.of("campaign_id","product_id","status","rule_version","checkout_price"))material.add(key,resolution.get(key).deepCopy());return material;}
     @Override public synchronized void close(){if(closed)return;closed=true;try{lease.release();leaseChannel.close();}catch(IOException ignored){ /* A closed process still cannot duplicate a journaled request. */ }if(transport instanceof AutoCloseable closeable)try{closeable.close();}catch(Exception ignored){ /* No retry or extra external action. */ }}
+
+    /** Approval validation and the single-host lock precede even reading saved authentication. */
+    private static final class LiveHandle implements Transport,AutoCloseable {
+        private final String org;private Live selected;private boolean closed;
+        LiveHandle(String expectedOrg){org=expectedOrg;}
+        private synchronized Live selected(VisibilityFollowup.Step guard)throws Exception {guard.run();VocIntake.require(!closed,"Salesforce 연결이 종료됐습니다.");if(selected==null)selected=new Live(org);guard.run();return selected;}
+        public JsonObject organization(VisibilityFollowup.Step guard)throws Exception{return selected(guard).organization(guard);}
+        public JsonArray query(String soql,VisibilityFollowup.Step guard)throws Exception{return selected(guard).query(soql,guard);}
+        public void createCases(JsonArray records,VisibilityFollowup.Step guard)throws Exception{selected(guard).createCases(records,guard);}
+        public void createComment(JsonObject payload,VisibilityFollowup.Step guard)throws Exception{selected(guard).createComment(payload,guard);}
+        @Override public synchronized void close(){closed=true;if(selected!=null)selected.close();}
+    }
 
     /** Saved voc sign-in is read into memory once. No secret is accepted through an HTTP page or written to disk. */
     private static final class Live implements Transport,AutoCloseable {

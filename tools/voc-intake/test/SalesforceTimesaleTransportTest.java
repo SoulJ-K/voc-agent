@@ -74,13 +74,16 @@ public final class SalesforceTimesaleTransportTest {
             var row=first(f);var extra=row.deepCopy();extra.addProperty("Id","500999999999999AAA");f.fake.cases.put(id(extra),extra);denied(()->f.transport.query("SELECT Id FROM Case WHERE Subject LIKE '["+f.transport.trialTag()+"] %' LIMIT 200"),"unknown extra Case with the same campaign tag must be held");
         }
         try(var f=fixture()){
-            first(f);var policy=VocIntake.parseObject(Files.readString(f.policy));policy.addProperty("allow_public_comment",false);Files.writeString(f.policy,policy.toString());denied(()->f.transport.seedBatch(1,1,TimesaleCorpus.reports()),"revoked parent policy blocks the next write");denied(()->f.transport.view(),"revocation is visible in reads too");check(f.fake.createCalls==1,"revocation creates no extra Case");
+            first(f);var policy=VocIntake.parseObject(Files.readString(f.policy));policy.addProperty("allow_public_comment",false);Files.writeString(f.policy,policy.toString());denied(()->f.transport.seedBatch(1,1,TimesaleCorpus.reports()),"revoked parent policy blocks the next write");denied(()->f.transport.view(),"revocation is visible in reads too");denied(()->SalesforceTimesaleTransport.openLive(WorkflowTest.scratch(),f.policy),"invalid live approval is rejected before saved authentication or any network access");check(f.fake.createCalls==1,"revocation creates no extra Case");
         }
         try(var f=fixture()){
             f.fake.org="00D999999999999AAA";denied(()->f.transport.seedBatch(0,1,TimesaleCorpus.reports()),"another org is denied");check(f.fake.createCalls==0,"org mismatch is checked before creation");
         }
         try(var f=fixture()){
             var row=first(f);f.fake.cases.get(id(row)).addProperty("ContactId","003000000000001AAA");denied(()->f.transport.publicReceipt(id(row),UUID.randomUUID().toString(),"검토 답변",proof(product(row))),"contact-linked Case is not synthetic-safe");check(f.fake.commentCalls==0,"a Contact link never causes public publication");
+        }
+        try(var f=fixture()){
+            var row=first(f);var oversized=proof(product(row));oversized.addProperty("evidence","검증 근거".repeat(1500));denied(()->f.transport.publicReceipt(id(row),UUID.randomUUID().toString(),"검토 답변",oversized),"an invalid result payload must be rejected before public publication");check(f.fake.commentCalls==0,"all comment payloads are checked before the first external write");
         }
     }
     public static void main(String[] args)throws Exception {hundredOriginalsAndReplies();unknownResponsesNeverRepeat();ownershipAndRevocation();System.out.println("PASS 100 Salesforce-first originals, original-Case public reply and internal result, exact receipt retries, separate visibility and frozen permissions");System.out.println("PASS response-loss, partial-create, foreign/changed/contact-linked Case, duplicate marker, visibility mismatch, org mismatch and revoked policy boundaries");}
