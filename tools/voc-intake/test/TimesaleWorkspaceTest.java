@@ -50,7 +50,7 @@ public final class TimesaleWorkspaceTest {
             check(frame.headers().firstValue("Content-Security-Policy").orElse("").contains("frame-ancestors 'self'"),"control view can be framed by its own console only");
             check(call(operations.origin(),"/?run_id="+UUID.randomUUID(),null,null).statusCode()==403,"a Slack link for another run cannot start this scenario");
             check(call(operations.origin(),"/?run_id="+run,null,null).statusCode()==200,"a pinned Slack link returns to this same console");
-            time.now=time.now.plusSeconds(10);timer.action.run();long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(3);while(service.view().getAsJsonArray("inquiries").isEmpty()&&System.nanoTime()<end)Thread.sleep(10);service.pause();
+            time.now=time.now.plusSeconds(30);timer.action.run();long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(3);while(service.view().getAsJsonArray("inquiries").isEmpty()&&System.nanoTime()<end)Thread.sleep(10);service.pause();
             var after=JsonParser.parseString(call(operations.origin(),"/api/console",null,null).body()).getAsJsonObject();check(after.getAsJsonObject("timesale_demo").get("received_count").getAsInt()>0,"new inquiries update the existing console before opening the control tab");
             check(!after.getAsJsonArray("cases").isEmpty(),"the new inquiries are real entries in the existing VOC list");
             check(call(operations.origin(),"/timesale.js",null,null).statusCode()==200,"control assets resolve from the console origin");

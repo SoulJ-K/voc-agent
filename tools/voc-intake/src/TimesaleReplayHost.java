@@ -1,0 +1,117 @@
+import com.google.gson.*;
+import com.sun.net.httpserver.*;
+import java.nio.file.*;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.MessageDigest;
+import java.net.*;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Stable authenticated entrance; a document replay creates a new preserved round from the immutable baseline. */
+final class TimesaleReplayHost implements AutoCloseable {
+    @FunctionalInterface interface RoundFactory {Round open(Path root,String operations,String customer)throws Exception;}
+    static final class Round implements AutoCloseable {
+        final Path root;
+        final ResolutionAgent.Adapter model;
+        final ResolutionWorkflow flow;
+        final InquiryPortal customer;
+        final TimesaleDemoService service;
+        final TimesalePresentation presentation;
+        final TimesaleDemoApp app;
+        final AutoCloseable pool;
+        private boolean closed;
+        Round(Path root,ResolutionAgent.Adapter model,ResolutionWorkflow flow,InquiryPortal customer,TimesaleDemoService service,TimesalePresentation presentation,TimesaleDemoApp app,AutoCloseable pool){
+            this.root=root;this.model=model;this.flow=flow;this.customer=customer;this.service=service;this.presentation=presentation;this.app=app;this.pool=pool;
+        }
+        String run()throws Exception{return service.view().get("run_id").getAsString();}
+        @Override public void close(){
+            if(closed)return;closed=true;app.close();service.close();customer.close();flow.close();
+            if(pool!=null)try{pool.close();}catch(Exception ignored){System.err.println("이전 회차의 AI 연결 종료를 확인해 주세요.");}
+        }
+    }
+    private final Path base,root,rounds,ledger,tool;
+    private final Map<String,String> baseline=new LinkedHashMap<>();
+    private final RoundFactory factory;
+    private final JsonObject state=new JsonObject();
+    private final StaffLogin staff;
+    private final HttpServer customers;
+    private final ExecutorService customerWorkers=Executors.newFixedThreadPool(4);
+    private final TimesaleReplaySlackParent slackParent;
+    private final String slackToken;
+    private volatile Round current;
+    private volatile boolean preparing,failed,closed;
+    private int roundCount;
+    TimesaleReplayHost(Path baselineRoot,Path toolDirectory,Map<String,String> credentials,RoundFactory roundFactory,
+                       Path parentApproval,String recipient,String botToken,Clock clock)throws Exception {
+        base=baselineRoot;root=base.getParent();tool=toolDirectory;factory=roundFactory;
+        rounds=root.resolve("replay-rounds");Files.createDirectory(rounds);Files.setPosixFilePermissions(rounds,PosixFilePermissions.fromString("rwx------"));
+        ledger=root.resolve("replay-host.json");VocIntake.require(!Files.exists(ledger)&&!Files.exists(base.resolve("timesale-state.json")),"새 호스트와 문의 유입 전 원본만 재연에 사용할 수 있습니다.");
+        try(var paths=Files.walk(base)) {for(var file:paths.sorted().toList()) {
+            VocIntake.require(!Files.isSymbolicLink(file),"재연 원본에 링크가 있습니다.");if(Files.isRegularFile(file))baseline.put(base.relativize(file).toString(),hash(file));
+        }}
+        state.addProperty("schema_version",1);state.addProperty("max_runs",20);state.add("documents",new JsonArray());state.add("rounds",new JsonArray());
+        slackParent=parentApproval==null?null:new TimesaleReplaySlackParent(root,parentApproval,recipient,clock);slackToken=botToken;
+        VocIntake.require(slackParent==null||botToken!=null&&botToken.matches("xoxb-[A-Za-z0-9-]+"),"재연 Slack 연결 설정 필요");
+        customers=HttpServer.create(new InetSocketAddress("127.0.0.1",0),16);customers.setExecutor(customerWorkers);customers.createContext("/",exchange->{
+            var round=current;if(round==null||preparing||failed||closed){StaffLogin.send(exchange,503,"text/plain","현재 시연 회차를 준비하고 있습니다.");return;}round.customer.handle(exchange);
+        });customers.start();
+        staff=new StaffLogin(new StaffLogin.Credentials(credentials),tool.resolve("ui"),account->{
+            var round=Objects.requireNonNull(current,"현재 회차 준비 중");var portal=InquiryPortal.forResolution(round.root,account,tool,round.model);
+            try {var member=CaseStaffAccess.load(round.root).get(account);if(member!=null&&member.administrator())portal.enableTimesale(round.app);return portal;}
+            catch(Exception failure){portal.close();throw failure;}
+        },Integer.getInteger("voc.timesale.operations.port",0),true);
+        try{current=createRound();staff.bindTimesale(current.app);save();}
+        catch(Exception failure){staff.close();customers.stop(0);customerWorkers.shutdownNow();throw failure;}
+    }
+    StaffLogin staffForTest(){return staff;}
+    String operations(){return staff.origin();}
+    String customer(){return "http://127.0.0.1:"+customers.getAddress().getPort();}
+    Round round(){return current;}
+    private static String hash(Path file)throws Exception{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));}
+    private void save()throws Exception {try{TimesaleStateStore.write(ledger,state);}catch(Exception failure){failed=true;throw failure;}}
+    private void verifyBaseline()throws Exception {
+        try(var paths=Files.walk(base)) {
+            var files=paths.filter(Files::isRegularFile).toList();VocIntake.require(files.size()==baseline.size(),"재연 기준 자료 목록이 변경됐습니다.");
+            for(var file:files){VocInboxRunner.noLinks(file);String expected=baseline.get(base.relativize(file).toString());VocIntake.require(expected!=null&&hash(file).equals(expected),"재연 기준 자료가 변경되어 현재 회차를 유지합니다.");}
+        }
+    }
+    private Round createRound()throws Exception {
+        VocIntake.require(roundCount<20,"재연 회차는 호스트당 최대 20회입니다.");
+        Path directory=Files.createTempDirectory(rounds,"round-");Files.setPosixFilePermissions(directory,PosixFilePermissions.fromString("rwx------"));
+        for(var entry:baseline.entrySet()) {
+            Path source=base.resolve(entry.getKey()),target=directory.resolve(entry.getKey());VocInboxRunner.noLinks(source);
+            VocIntake.require(hash(source).equals(entry.getValue()),"재연 기준 자료가 변경되어 시작을 보류합니다.");Files.createDirectories(target.getParent());Files.copy(source,target);Files.setPosixFilePermissions(target,PosixFilePermissions.fromString("rw-------"));
+            VocIntake.require(hash(target).equals(entry.getValue()),"회차 복제 자료를 확인하지 못했습니다.");
+        }
+        var round=factory.open(directory,operations(),customer());round.customer.bindCustomerWorkspaceOrigin(customer());round.app.bindAuthenticatedWorkspace(operations());round.app.enableReplay(this::open);
+        roundCount++;var record=ResolutionWorkflow.json("run_id",round.run(),"directory",directory.toString(),"state","READY");state.getAsJsonArray("rounds").add(record);return round;
+    }
+    private static String text(JsonObject object,String key){return VocIntake.string(object,key);}
+    private static void uuid(String value){VocIntake.require(UUID.fromString(value).toString().equals(value),"문서와 실행의 고유 식별자가 필요합니다.");}
+    synchronized JsonObject open(JsonObject request)throws Exception {
+        VocIntake.fields(request,"document_id","expected_run","mode");String document=text(request,"document_id"),expected=text(request,"expected_run"),mode=text(request,"mode");uuid(document);uuid(expected);
+        VocIntake.require(Set.of("replay","inspect").contains(mode),"재연 또는 기존 알림 열람만 허용합니다.");
+        VocIntake.require(!closed&&!failed&&!preparing,"회차 전환 결과를 확인하지 못했습니다. 자동 재시도하지 않습니다.");
+        for(var raw:state.getAsJsonArray("documents")) {
+            var prior=raw.getAsJsonObject();if(!document.equals(text(prior,"document_id")))continue;
+            VocIntake.require(expected.equals(text(prior,"expected_run"))&&mode.equals(text(prior,"mode"))&&prior.has("run_id")&&current.run().equals(text(prior,"run_id")),"이전 문서의 회차 변경 요청은 반복하지 않습니다.");return result(false);
+        }
+        VocIntake.require(current.run().equals(expected),"다른 회차의 화면입니다. 현재 운영실에서 새로 열어 주세요.");
+        if(mode.equals("inspect"))return result(false);
+        boolean first=state.getAsJsonArray("documents").isEmpty()&&"READY".equals(text(current.presentation.view(),"state"))&&current.service.view().getAsJsonArray("inquiries").isEmpty();
+        VocIntake.require(first||roundCount<20,"재연 회차는 호스트당 최대 20회입니다.");verifyBaseline();if(slackParent!=null)slackParent.checkAvailable(document);
+        var record=ResolutionWorkflow.json("document_id",document,"expected_run",expected,"mode",mode,"state","RESERVED");state.getAsJsonArray("documents").add(record);save();preparing=true;
+        try {
+            if(!first){current.close();var next=createRound();current=next;staff.replaceTimesale(next.app);}
+            record.addProperty("run_id",current.run());
+            if(slackParent!=null) {
+                slackParent.bind(current.root,current.run(),document);var campaign=text(current.service.view().getAsJsonObject("campaign"),"id");
+                current.service.attachSlack(new TimesaleSlackNotifications(current.root,current.run(),campaign,operations()+"/?run_id="+current.run()+"#timesale",Clock.systemUTC(),slackParent.guard(TimesaleSlackNotifications.transport(slackToken))));
+            }
+            current.presentation.open();record.addProperty("state","SCHEDULED");save();preparing=false;return result(!first);
+        }catch(Exception failure){failed=true;preparing=false;throw failure;}
+    }
+    private JsonObject result(boolean replayed)throws Exception {var result=current.app.view();result.add("workspace",current.app.workspaceView());result.addProperty("replayed",replayed);return result;}
+    @Override public void close(){Round round;synchronized(this){if(closed)return;closed=true;round=current;}staff.close();if(round!=null)round.close();customers.stop(0);customerWorkers.shutdownNow();}
+}

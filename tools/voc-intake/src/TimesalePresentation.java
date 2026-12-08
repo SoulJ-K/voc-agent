@@ -6,7 +6,7 @@ import java.util.concurrent.*;
 
 /** A durable one-shot presentation countdown; browser visibility never owns intake execution. */
 final class TimesalePresentation implements AutoCloseable {
-    static final int DELAY_SECONDS=10;
+    static final int DELAY_SECONDS=30;
     static final int INTERVAL_MS=300;
     interface Timer extends AutoCloseable {
         void schedule(Runnable action,long delayMillis);

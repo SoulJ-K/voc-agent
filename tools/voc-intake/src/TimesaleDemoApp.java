@@ -15,6 +15,8 @@ final class TimesaleDemoApp implements AutoCloseable {
     private final ExecutorService workers=Executors.newFixedThreadPool(4);
     private String workspaceOrigin;
     private boolean authenticatedWorkspaceOnly;
+    @FunctionalInterface interface Replay {JsonObject open(JsonObject request)throws Exception;}
+    private Replay replay;
     final String token=UUID.randomUUID().toString().replace("-","");
     TimesaleDemoApp(TimesaleDemoService service,Path ui) throws Exception {
         this(service,ui,null);
@@ -31,13 +33,14 @@ final class TimesaleDemoApp implements AutoCloseable {
     synchronized void bindAuthenticatedWorkspace(String origin){bindWorkspace(origin);authenticatedWorkspaceOnly=true;}
     boolean matchesRunQuery(String query)throws Exception{return query!=null&&query.equals("run_id="+workspaceView().get("run_id").getAsString());}
     boolean matchesEmbeddedQuery(String query)throws Exception{return query!=null&&query.equals("embedded=1&run_id="+workspaceView().get("run_id").getAsString());}
+    void enableReplay(Replay host){VocIntake.require(replay==null,"재연 호스트는 한 번만 연결합니다.");replay=Objects.requireNonNull(host);}
     static boolean workspaceRoute(String path){return path.equals("/timesale")||path.equals("/timesale.js")||path.equals("/timesale.css")||path.equals("/api/timesale")||path.startsWith("/api/timesale/");}
     JsonObject workspaceView()throws Exception {
         var source=service.view();int confirmed=0;for(var raw:source.getAsJsonArray("inquiries"))if(new JsonPrimitive(true).equals(raw.getAsJsonObject().get("matched")))confirmed++;
         String run=source.get("run_id").getAsString();var value=ResolutionWorkflow.json("run_id",run,"embedded_url","/timesale?embedded=1&run_id="+run+"#issue-panel");
-        value.addProperty("enabled",true);value.addProperty("auto_start_enabled",presentation!=null);value.addProperty("received_count",source.getAsJsonArray("inquiries").size());value.addProperty("confirmed_count",confirmed);
+        value.addProperty("enabled",true);value.addProperty("auto_start_enabled",presentation!=null&&replay==null);value.addProperty("received_count",source.getAsJsonArray("inquiries").size());value.addProperty("confirmed_count",confirmed);
         var issue=source.get("issue");value.addProperty("urgent",issue.isJsonObject()&&new JsonPrimitive(true).equals(issue.getAsJsonObject().getAsJsonObject("notification").get("sent")));
-        value.addProperty("phase",presentation==null?"MANUAL":presentation.view().get("state").getAsString());return value;
+        value.addProperty("replay_enabled",replay!=null);value.addProperty("phase",presentation==null?"MANUAL":presentation.view().get("state").getAsString());return value;
     }
     void handleWorkspace(HttpExchange x)throws java.io.IOException {handle(x,Objects.requireNonNull(workspaceOrigin));}
     private void send(HttpExchange x,int status,String type,String value) throws java.io.IOException {
@@ -47,7 +50,7 @@ final class TimesaleDemoApp implements AutoCloseable {
         h.set("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors "+(embedded?"'self'":"'none'")+"; base-uri 'none'; form-action 'none'");
         var data=value.getBytes(StandardCharsets.UTF_8);x.sendResponseHeaders(status,data.length);x.getResponseBody().write(data);
     }
-    private JsonObject view() throws Exception {var value=service.view();value.addProperty("request_token",token);value.add("presentation",presentation==null?TimesalePresentation.disabled():presentation.view());return value;}
+    JsonObject view() throws Exception {var value=service.view();value.addProperty("request_token",token);value.add("presentation",presentation==null?TimesalePresentation.disabled():presentation.view());return value;}
     private void handle(HttpExchange x) throws java.io.IOException {
         if(authenticatedWorkspaceOnly){try{send(x,403,"text/plain","직원 운영실에서 로그인해 주세요.");}finally{x.close();}return;}
         handle(x,origin());
@@ -68,7 +71,7 @@ final class TimesaleDemoApp implements AutoCloseable {
             byte[] input=x.getRequestBody().readNBytes(16385);if(input.length>16384){send(x,413,"text/plain","요청 크기를 줄여 주세요.");return;}
             var body=VocIntake.parseObject(new String(input,StandardCharsets.UTF_8));
             switch(route) {
-                case "/api/timesale/presentation/open"->{VocIntake.fields(body);VocIntake.require(presentation!=null,"발표 자동 시작 모드가 켜져 있지 않습니다.");presentation.open();}
+                case "/api/timesale/presentation/open"->{if(replay!=null){var result=replay.open(body);send(x,200,"application/json",result.toString());return;}VocIntake.fields(body);VocIntake.require(presentation!=null,"발표 자동 시작 모드가 켜져 있지 않습니다.");presentation.open();}
                 case "/api/timesale/start"->{VocIntake.fields(body,"interval_ms");service.start(integer(body,"interval_ms"));}
                 case "/api/timesale/retry-ai"->{VocIntake.fields(body);service.retryAi();}
                 case "/api/timesale/pause"->{VocIntake.fields(body);service.pause();}

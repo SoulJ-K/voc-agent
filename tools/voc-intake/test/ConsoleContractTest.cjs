@@ -25,7 +25,7 @@ test('접수 관계·요청·미확인을 근거와 구분하고 HTML을 이스�
  assert.equal(ctx.intakeClaimsHtml(null),'');
 });
 
-async function paymentConsole(overrides={},respond,productReferences=[],consoleData={}){
+async function paymentConsole(overrides={},respond,productReferences=[],consoleData={},workspace){
  const vm=require('node:vm');
  const record={case_identity:'payment-case',accessible:true,subject:'가상 결제 문의',description:'같은 금액이 두 번 결제됐어요.',
    owner:'결제팀',status:'WAITING_APPROVAL',history:[],can_payment_decide:true,can_public_reply:false,
@@ -79,8 +79,9 @@ async function paymentConsole(overrides={},respond,productReferences=[],consoleD
       staff_task:{...record.staff_task,decision:payload.decision,decided_at:'2026-12-04T04:00:00Z'}});
     return {ok:true,json:async()=>record};
    }
-   reads.push(route);return {ok:true,json:async()=>({cases:[JSON.parse(JSON.stringify(record))],team:'결제팀',author:'가상 검토자',...consoleData})};
+   reads.push(route);return {ok:true,json:async()=>({cases:[JSON.parse(JSON.stringify(record))],team:'결제팀',author:'가상 검토자',...(typeof consoleData==='function'?consoleData():consoleData)})};
   }};
+ if(workspace)ctx.window.VocTimesaleWorkspace=workspace;
  ctx.route=()=>ctx.renderDetail(record.case_identity);
  vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(ui,'connected.js'),'utf8'),ctx);
  await new Promise(resolve=>setImmediate(resolve));
@@ -415,4 +416,15 @@ test('Salesforce 전체 목록과 신규 유입 건수를 같은 운영실에서
 test('업무에 연결된 Salesforce 문의도 원래 번호와 출처를 상세 제목에 유지한다',async()=>{
  const screen=await paymentConsole({case_number:'00001138',source:'salesforce',salesforce_status:'New',can_payment_decide:false,description:'현재 원문',original_description:'처음 접수한 원문'});
  assert.match(screen.html(),/00001138 · Salesforce/);assert.match(screen.html(),/처음 접수한 원문/);assert.match(screen.html(),/현재 원문/);
+});
+
+test('F5의 새 회차 준비가 끝나기 전에 이전 100건을 잠깐 표시하지 않고 새 목록·요청 인증값을 읽는다',async()=>{
+ let finish,reads=0;const ready=new Promise(resolve=>{finish=resolve;});
+ const baseline=Array.from({length:158},(_,i)=>({case_identity:'existing-'+i,source:i<149?'salesforce':'local',subject:'보존한 문의',owner:'결제팀',status:'READY',accessible:true}));
+ const old=[...baseline,...Array.from({length:100},(_,i)=>({case_identity:'old-timesale-'+i,source:'local',subject:'이전 회차 문의',owner:'전시운영팀',status:'READY',accessible:true}))];
+ const screen=await paymentConsole({},null,[],()=>({cases:++reads===1?old:baseline,salesforce_catalog:{count:149,state:'CURRENT',last_success_at:'2026-12-08T00:00:00Z'},request_token:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',timesale_demo:{replay_enabled:true}}),{prepare:async()=>{await ready;return true;},sync(){}});
+ assert.equal(screen.ctx.rows.length,0,'earlier round is not rendered during restart');
+ finish();await new Promise(setImmediate);
+ assert.equal(screen.ctx.rows.length,158);assert.ok(screen.ctx.rows.every(r=>!r.id.startsWith('old-timesale')));
+ assert.equal(screen.ctx.window.VOC_TOKEN,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');assert.equal(reads,2);
 });

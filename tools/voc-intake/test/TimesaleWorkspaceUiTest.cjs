@@ -49,3 +49,29 @@ test('직원이 선택한 정렬을 바꾸지 않고 시작 실패를 자동 재
  const p=page('',true);p.nodes.get('sort').change();p.controller.sync(meta());await new Promise(setImmediate);p.controller.sync(meta());assert.equal(p.calls.filter(x=>x.url).length,1);
  p.controller.sync(meta({phase:'STARTED',received_count:2,confirmed_count:1}));assert.equal(p.nodes.get('sort').value,'original');assert.equal(p.nodes.get('timesale-intake-banner').hidden,true);assert.match(p.calls.find(x=>x.notice).notice,/신규 문의 수신/);assert.equal(p.controller.metricLabel(),'신규 접수');
 });
+
+test('발표용 새 문서 준비는 한 번만 새 회차를 요청하고 30초 예약 상태를 받아 목록을 다시 읽게 한다',async()=>{
+ const p=page();const nextRun='22222222-2222-4222-8222-222222222222';const visits=[];
+ p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};
+ p.context.window.performance={getEntriesByType:()=>[{type:'navigate'}]};
+ p.context.window.history={replaceState:(_a,_b,url)=>visits.push(url)};
+ p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>options?.method==='POST'?{run_id:nextRun,workspace:meta({run_id:nextRun,replay_enabled:true,phase:'SCHEDULED'}),presentation:{state:'SCHEDULED',delay_seconds:30}}:{run_id:run,request_token:'scenario-token'}};};
+ const active=meta({replay_enabled:true,phase:'STARTED',received_count:100,confirmed_count:100,urgent:true});
+ const results=await Promise.all([p.controller.prepare(active),p.controller.prepare(active)]);
+ assert.deepEqual(results,[true,true]);assert.equal(p.calls.length,2);
+ const sent=JSON.parse(p.calls[1].options.body);assert.equal(sent.expected_run,run);assert.equal(sent.mode,'replay');assert.equal(sent.document_id,'33333333-3333-4333-8333-333333333333');
+ assert.deepEqual(visits,['/#list']);await p.controller.prepare(meta({run_id:nextRun,replay_enabled:true}));assert.equal(p.calls.length,2,'polling and same-document navigation never start another round');
+});
+test('Slack 링크 진입은 현재 회차를 살피고 F5만 새 회차를 요청한다',async()=>{
+ for(const [type,mode] of [['navigate','inspect'],['reload','replay']]){
+  const p=page('?run_id='+run);p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};p.context.window.performance={getEntriesByType:()=>[{type}]};p.context.window.history={replaceState(){}};
+  p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>options?.method==='POST'?{run_id:run,workspace:meta({replay_enabled:true}),presentation:{state:'STARTED'}}:{run_id:run,request_token:'scenario-token'}};};
+  await p.controller.prepare(meta({replay_enabled:true}));assert.equal(JSON.parse(p.calls[1].options.body).mode,mode);
+ }
+});
+test('재연 준비 응답 유실은 자동 재전송하지 않고 같은 문서의 폴링도 유입을 예약하지 않는다',async()=>{
+ const p=page();p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};
+ p.context.fetch=async(url,options)=>{p.calls.push({url,options});if(options?.method==='POST')throw Error('lost replay response');return{ok:true,json:async()=>({run_id:run,request_token:'scenario-token'})};};
+ const active=meta({replay_enabled:true});await assert.rejects(p.controller.prepare(active),/lost replay response/);await assert.rejects(p.controller.prepare(active),/lost replay response/);
+ p.controller.sync(active);await new Promise(setImmediate);assert.equal(p.calls.length,2);
+});
