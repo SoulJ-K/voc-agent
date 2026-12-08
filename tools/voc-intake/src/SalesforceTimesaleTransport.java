@@ -141,15 +141,27 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
         @Override public synchronized void close(){closed=true;if(selected!=null)selected.close();}
     }
 
-    /** Saved voc sign-in is read into memory once. No secret is accepted through an HTTP page or written to disk. */
+    @FunctionalInterface interface AuthCommand {JsonObject run(List<String> arguments)throws Exception;}
+    static JsonObject liveAuthentication(String expectedOrg,AuthCommand command)throws Exception {
+        var auth=command.run(List.of("org","display","--target-org","voc","--json"));
+        VocIntake.require(SalesforceAdapter.sameId(text(auth,"id"),expectedOrg,"00D"),"기존 voc 인증의 조직이 승인 대상과 다릅니다.");
+        String token=text(command.run(List.of("org","auth","show-access-token","--target-org","voc","--json")),"accessToken");
+        VocIntake.require(token.length()>=16&&token.chars().allMatch(c->c>32&&c<127)&&!token.toLowerCase(Locale.ROOT).contains("redact"),"공식 voc 인증 명령에서 사용할 수 있는 인증값을 받지 못했습니다.");
+        var selected=new JsonObject();selected.addProperty("id",text(auth,"id"));selected.addProperty("instanceUrl",text(auth,"instanceUrl"));selected.addProperty("accessToken",token);return selected;
+    }
+
+    /** Saved voc sign-in is read into memory once using the official secret command, never printed or saved. */
     private static final class Live implements Transport,AutoCloseable {
         private final URI instance;
         private final String token;
         private final HttpClient client;
         Live(String expectedOrg)throws Exception {
-            var builder=new ProcessBuilder("sf","org","display","--target-org","voc","--verbose","--json");builder.environment().clear();builder.environment().putAll(SalesforceAdapter.childEnvironment(System.getenv()));builder.environment().put("SF_AUTOUPDATE_DISABLE","true");builder.environment().put("SF_DISABLE_TELEMETRY","true");var process=builder.start();JsonObject auth;
-            try(var pool=Executors.newFixedThreadPool(2)){var out=pool.submit(()->SalesforceAdapter.SfReader.boundedBytes(process.getInputStream()));var err=pool.submit(()->SalesforceAdapter.SfReader.boundedBytes(process.getErrorStream()));try{VocIntake.require(process.waitFor(30,TimeUnit.SECONDS)&&process.exitValue()==0,"voc 기존 인증 정보를 확인하지 못했습니다.");var envelope=VocIntake.parseObject(new String(out.get(2,TimeUnit.SECONDS),StandardCharsets.UTF_8));err.get(2,TimeUnit.SECONDS);VocIntake.require(WorkLedger.integer(envelope,"status")==0,"voc 인증 상태 확인 필요");auth=envelope.getAsJsonObject("result");}finally{process.destroyForcibly();out.cancel(true);err.cancel(true);}}
+            var auth=liveAuthentication(expectedOrg,Live::authCommand);
             VocIntake.require(SalesforceAdapter.sameId(text(auth,"id"),expectedOrg,"00D"),"기존 voc 인증의 조직이 승인 대상과 다릅니다.");instance=URI.create(text(auth,"instanceUrl"));String host=instance.getHost();VocIntake.require(instance.getScheme().equals("https")&&host!=null&&host.endsWith(".salesforce.com")&&instance.getRawUserInfo()==null&&instance.getRawQuery()==null&&instance.getRawFragment()==null&&(instance.getPath().isEmpty()||instance.getPath().equals("/"))&&(instance.getPort()==-1||instance.getPort()==443),"기존 voc의 고정 Salesforce HTTPS 주소만 사용합니다.");token=text(auth,"accessToken");VocIntake.require(!token.isBlank(),"기존 voc 인증 필요");client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).proxy(new ProxySelector(){public List<Proxy> select(URI uri){return List.of(Proxy.NO_PROXY);}public void connectFailed(URI uri,SocketAddress address,IOException failure){ /* Never reroute authenticated requests. */ }}).build();
+        }
+        private static JsonObject authCommand(List<String> arguments)throws Exception {
+            var command=new ArrayList<String>();command.add("sf");command.addAll(arguments);var builder=new ProcessBuilder(command);builder.environment().clear();builder.environment().putAll(SalesforceAdapter.childEnvironment(System.getenv()));builder.environment().put("SF_AUTOUPDATE_DISABLE","true");builder.environment().put("SF_DISABLE_TELEMETRY","true");var process=builder.start();
+            try(var pool=Executors.newFixedThreadPool(2)){var out=pool.submit(()->SalesforceAdapter.SfReader.boundedBytes(process.getInputStream()));var err=pool.submit(()->SalesforceAdapter.SfReader.boundedBytes(process.getErrorStream()));try{VocIntake.require(process.waitFor(30,TimeUnit.SECONDS)&&process.exitValue()==0,"voc 기존 인증 정보를 확인하지 못했습니다.");var envelope=VocIntake.parseObject(new String(out.get(2,TimeUnit.SECONDS),StandardCharsets.UTF_8));err.get(2,TimeUnit.SECONDS);VocIntake.require(WorkLedger.integer(envelope,"status")==0,"voc 인증 상태 확인 필요");return envelope.getAsJsonObject("result");}catch(Exception failure){throw new IOException("voc 기존 인증 결과를 확인하지 못했습니다. 비밀값과 원시 응답은 표시하지 않습니다.");}finally{process.destroyForcibly();out.cancel(true);err.cancel(true);}}
         }
         private JsonElement call(String method,String resource,JsonElement body,VisibilityFollowup.Step guard)throws Exception {
             VocIntake.require(resource.startsWith(SalesforceConnection.API)&&!resource.contains(".."),"고정 Salesforce API 경로 필요");guard.run();var builder=HttpRequest.newBuilder(instance.resolve(resource)).timeout(Duration.ofSeconds(30)).header("Authorization","Bearer "+token).header("Accept","application/json").header("Sforce-Auto-Assign","FALSE").header("Sforce-EmailHeader","triggerAutoResponseEmail=false, triggerOtherEmail=false, triggerUserEmail=false");if(body!=null)builder.header("Content-Type","application/json");builder.method(method,body==null?HttpRequest.BodyPublishers.noBody():HttpRequest.BodyPublishers.ofString(body.toString(),StandardCharsets.UTF_8));
