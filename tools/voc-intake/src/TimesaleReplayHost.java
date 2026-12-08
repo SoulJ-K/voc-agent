@@ -64,6 +64,7 @@ final class TimesaleReplayHost implements AutoCloseable {
     private volatile Round current;
     private volatile boolean preparing,failed,closed;
     private int roundCount;
+    private volatile String preparedRun="";
     TimesaleReplayHost(Path baselineRoot,Path toolDirectory,Map<String,String> credentials,RoundFactory roundFactory,
                        Path parentApproval,String recipient,String botToken,Clock clock)throws Exception {
         this(baselineRoot,toolDirectory,credentials,roundFactory,parentApproval,recipient,botToken,clock,false);
@@ -134,8 +135,24 @@ final class TimesaleReplayHost implements AutoCloseable {
         if(!previous.equals(base)){
             var after=businessSnapshot(previous);VocIntake.require(snapshot.equals(after),"업무 자료가 복제 중 변경되어 새 회차를 보류합니다.");
         }
-        var round=factory.open(directory,operations(),customer());round.customer.bindCustomerWorkspaceOrigin(customer());round.app.bindAuthenticatedWorkspace(operations());round.app.enableReplay(this::open);
+        var round=factory.open(directory,operations(),customer());round.customer.bindCustomerWorkspaceOrigin(customer());round.app.bindAuthenticatedWorkspace(operations());round.app.enableReplay(this::open,()->preparationView(round));
         roundCount++;var record=ResolutionWorkflow.json("run_id",round.run(),"directory",directory.toString(),"state","READY");state.getAsJsonArray("rounds").add(record);return round;
+    }
+    private JsonObject preparationView(Round round)throws Exception {
+        String run=round.run();var view=ResolutionWorkflow.json("preparation_run_id",preparedRun.equals(run)?run:"");view.addProperty("preparation_ready",preparedRun.equals(run));return view;
+    }
+    private void checkStartPermission()throws Exception {
+        replayGuard.check();VocIntake.require(slackParent==null||slackParent.active(),"Slack 재연 승인이 만료되거나 중지되어 새 유입 예약을 보류합니다.");
+    }
+    private void remember(JsonObject request,String phase)throws Exception {
+        VocIntake.require(state.getAsJsonArray("documents").size()<1000,"문서 요청 기록 한도에 도달했습니다.");
+        var record=request.deepCopy();record.addProperty("state",phase);record.addProperty("run_id",current.run());state.getAsJsonArray("documents").add(record);save();
+    }
+    private JsonObject startPrepared(JsonObject request)throws Exception {
+        VocIntake.require(preparedRun.equals(current.run()),"먼저 현재 회차의 시연 준비를 완료해 주세요.");checkStartPermission();
+        remember(request,"START_RESERVED");var record=state.getAsJsonArray("documents").get(state.getAsJsonArray("documents").size()-1).getAsJsonObject();
+        var scheduled=current.presentation.open();String phase=text(scheduled,"state");record.addProperty("state",phase);save();
+        VocIntake.require(Set.of("SCHEDULED","STARTED").contains(phase),"시작 예약 결과를 확인하지 못했습니다. 기존 문의를 보존하고 새 준비를 확인해 주세요.");return result(false);
     }
     private static Map<String,String> businessSnapshot(Path previous)throws Exception {
         var result=new LinkedHashMap<String,String>();try(var paths=Files.walk(previous)){for(var path:paths.sorted().toList()){
@@ -147,15 +164,20 @@ final class TimesaleReplayHost implements AutoCloseable {
     private static void uuid(String value){VocIntake.require(UUID.fromString(value).toString().equals(value),"문서와 실행의 고유 식별자가 필요합니다.");}
     synchronized JsonObject open(JsonObject request)throws Exception {
         VocIntake.fields(request,"document_id","expected_run","mode");String document=text(request,"document_id"),expected=text(request,"expected_run"),mode=text(request,"mode");uuid(document);uuid(expected);
-        VocIntake.require(Set.of("replay","inspect").contains(mode),"재연 또는 기존 알림 열람만 허용합니다.");
+        VocIntake.require(Set.of("replay","inspect","prepare","start").contains(mode),"준비·시작·재연 또는 기존 알림 열람만 허용합니다.");
         VocIntake.require(!closed&&!failed&&!preparing,"회차 전환 결과를 확인하지 못했습니다. 자동 재시도하지 않습니다.");
         for(var raw:state.getAsJsonArray("documents")) {
             var prior=raw.getAsJsonObject();if(!document.equals(text(prior,"document_id")))continue;
-            VocIntake.require(expected.equals(text(prior,"expected_run"))&&mode.equals(text(prior,"mode"))&&prior.has("run_id")&&current.run().equals(text(prior,"run_id")),"이전 문서의 회차 변경 요청은 반복하지 않습니다.");return result(false);
+            if(!mode.equals(text(prior,"mode"))){VocIntake.require(Set.of("prepare","start").contains(mode)&&Set.of("prepare","start").contains(text(prior,"mode")),"같은 문서 요청의 동작을 바꿀 수 없습니다.");continue;}
+            VocIntake.require(expected.equals(text(prior,"expected_run"))&&prior.has("run_id")&&current.run().equals(text(prior,"run_id")),"이전 문서의 회차 변경 요청은 반복하지 않습니다.");
+            if(mode.equals("start"))checkStartPermission();return result(false);
         }
         VocIntake.require(current.run().equals(expected),"다른 회차의 화면입니다. 현재 운영실에서 새로 열어 주세요.");
         if(mode.equals("inspect"))return result(false);
+        if(mode.equals("start"))return startPrepared(request);
+        if(mode.equals("prepare")&&preparedRun.equals(current.run())&&"READY".equals(text(current.presentation.view(),"state"))){checkStartPermission();remember(request,"PREPARED");return result(false);}
         if(singleRun&&!state.getAsJsonArray("documents").isEmpty()){
+            VocIntake.require(mode.equals("replay"),"단일 승인 회차는 새로 준비하지 않고 현재 준비된 회차를 확인해 주세요.");
             VocIntake.require(state.getAsJsonArray("documents").size()<1000,"문서 재접속 기록 한도에 도달했습니다.");
             var resumed=ResolutionWorkflow.json("document_id",document,"expected_run",expected,"mode",mode,"state","RESUMED","run_id",current.run());
             state.getAsJsonArray("documents").add(resumed);save();return result(false);
@@ -177,14 +199,19 @@ final class TimesaleReplayHost implements AutoCloseable {
                     VocIntake.require(deleted.equals(seeded),"직전 회차에서 직접 만든 시험 문의만 정리해야 합니다.");
                     var identities=new LinkedHashSet<String>();for(String id:deleted)identities.add(ResolutionWorkflow.crmIdentity(id));excluded=Set.copyOf(identities);record.addProperty("deleted_test_cases",deleted.size());save();
                 }
-                record.addProperty("transition_stage","COPY_NEXT");var next=createRound(excluded);current=next;staff.replaceTimesale(next.app);
+                preparedRun="";state.addProperty("prepared_run_id","");record.addProperty("transition_stage","COPY_NEXT");var next=createRound(excluded);current=next;staff.replaceTimesale(next.app);
             }
             record.addProperty("run_id",current.run());
             if(slackParent!=null) {
                 record.addProperty("transition_stage","SLACK_BIND");slackParent.bind(current.root,current.run(),document);var campaign=text(current.service.view().getAsJsonObject("campaign"),"id");
                 current.service.attachSlack(new TimesaleSlackNotifications(current.root,current.run(),campaign,operations()+"/?run_id="+current.run()+"#timesale",Clock.systemUTC(),slackParent.guard(TimesaleSlackNotifications.transport(slackToken))));
             }
-            record.addProperty("transition_stage","SCHEDULE");current.presentation.open();record.addProperty("state","SCHEDULED");save();preparing=false;return result(!first);
+            if(mode.equals("prepare")){
+                preparedRun=current.run();state.addProperty("prepared_run_id",preparedRun);record.addProperty("state","PREPARED");
+            }else{
+                preparedRun="";state.addProperty("prepared_run_id","");record.addProperty("transition_stage","SCHEDULE");current.presentation.open();record.addProperty("state","SCHEDULED");
+            }
+            save();preparing=false;return result(!first);
         }catch(Exception failure){
             failed=true;preparing=false;
             if(previousReset!=null){
