@@ -91,6 +91,17 @@ async function paymentConsole(overrides={},respond,productReferences=[],consoleD
 const managementFixture=()=>({role:'TEAM_LEAD',role_label:'팀장',basis:'current-management-basis',can_assign:true,can_transfer:false,
  assign_targets:[{account:'staff-product',team:'상품팀',display_name:'<가상 담당>',role_label:'담당자'}],transfer_targets:[],history:[]});
 
+test('타임세일은 원문 제목과 업무 READY를 보존하며 서버가 확인한 표시 제목·답변 단계를 사용한다',async()=>{
+ const original='[FASHION-TRIAL-ENGINE100] TS-001 · 타임세일 문의';
+ for(const [state,label] of [['WAITING_RULE','규칙 승인 대기'],['REPLY_REVIEW','답변 검토 대기'],['REPLY_REGISTERED','답변 등록 완료'],['REPLY_UNCONFIRMED','답변 등록 확인 필요']]){
+  const screen=await paymentConsole({subject:original,display_subject:'니트 할인 금액이 달라요. <원문>',status:'READY',can_payment_decide:false,
+   timesale_display:{state,label,reply_registered:state==='REPLY_REGISTERED'},staff_task:{body:state==='REPLY_REGISTERED'?'원래 Salesforce 문의의 답변과 결과 등록을 확인했습니다.':'현재 단계의 확인이 필요합니다.'}});
+  assert.match(screen.html(),new RegExp(label));assert.match(screen.html(),/니트 할인 금액이 달라요\. &lt;원문&gt;/);assert.doesNotMatch(screen.html(),/FASHION-TRIAL-ENGINE100/);
+  assert.equal(screen.record.subject,original);assert.equal(screen.record.status,'READY');
+ }
+ const ordinary=await paymentConsole({status:'READY',can_payment_decide:false});assert.match(ordinary.html(),/답변 준비/);assert.match(ordinary.html(),/가상 결제 문의/);
+});
+
 test('서버가 관리 권한을 준 경우에만 배정 폼을 표시하고 이름과 이력을 안전하게 표시한다',async()=>{
  const ordinary=await paymentConsole();assert.doesNotMatch(ordinary.html(),/data-management=/);
  const m=managementFixture();m.history.push({author:'<관리자>',action:'ASSIGN',from_team:'상품팀',to_team:'상품팀',to_account:'staff-product',reason:'<script>배정',at:new Date().toISOString()});
