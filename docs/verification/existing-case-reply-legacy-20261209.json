@@ -1,0 +1,74 @@
+{
+  "source_commit": "7054565884a883bb96a5acbd387ec6c07a7cf447",
+  "checks": [
+    {
+      "name": "compile",
+      "exit_code": 0
+    },
+    {
+      "name": "ManualCrmStaffReplyTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingCaseRepliesTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingCustomerDraftCallbackTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingReplyFlowTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingSalesforceReplyTest",
+      "exit_code": 0
+    },
+    {
+      "name": "StaffOriginalReadTest",
+      "exit_code": 0
+    },
+    {
+      "name": "TimesaleSalesforceEngineTest",
+      "exit_code": 0
+    },
+    {
+      "name": "TimesalePreparedStartTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingReplyUiTest.cjs",
+      "exit_code": 0
+    },
+    {
+      "name": "ConsoleContractTest.cjs",
+      "exit_code": 0
+    }
+  ],
+  "source_sha256": {
+    "tools/voc-intake/src/ResolutionWorkflow.java": "0f1ce571ff392d9388c040f9f3548e6ab3a0792e7ae450e79151e1c32004146b",
+    "tools/voc-intake/src/ExistingCaseReplies.java": "13775600d20c62ca975bd83634b0d2258ef9e95893cf4aa3082ef6353a88406e",
+    "tools/voc-intake/src/ExistingReplyDraftPreparation.java": "b535dbfe5d4d3d2896de6d14160552d4ab48bba97908e4c7791add611aea8a2c",
+    "tools/voc-intake/test/ManualCrmStaffReplyTest.java": "941295529b88262f8aba46e4ee1328e09cdd89f61e674ae72aeae3a59b2d96fa"
+  },
+  "legacy_read_only_runtime_verification": {
+    "legacy_customer_drafts_verified": 124,
+    "actual_AI_rewrites": 118,
+    "source_gap_pending_acknowledgements": 6,
+    "existing_order_case_read_only_verification": true,
+    "original_case_draft_editable_by_own_team": true,
+    "all183_case_bytes_preserved": true,
+    "staff13_bytes_preserved": true,
+    "new_Salesforce_writes": 0,
+    "new_Slack_posts": 0,
+    "emergency_intake_started": false,
+    "presentation_prepared": true
+  },
+  "actual_model_rewrites": 118,
+  "source_gap_acknowledgements": 6,
+  "original_CRM_posts_during_validation": 0,
+  "latest_version_real_CRM_posts": 0,
+  "prior_live_public_and_internal_reply_test": "new authorized OP-003 at source8518e30; verified receipts retained and same customer page reread on final version",
+  "scope": "Final scoped checks, not a full repository regression. Existing cases, AI originals, staff and new25 were byte-preserved."
+}

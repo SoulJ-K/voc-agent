@@ -23,11 +23,11 @@ public final class SalesforceSingleRunHostTest {
             return new TimesaleReplayHost.Round(directory,ResolutionPortalTest.fixed(),flow,customer,service,presentation,app,null);
         },null,null,null,Clock.systemUTC(),true)) {
             var first=host.round();String run=first.run();host.open(request(run));
-            WorkflowTest.require(timers.getFirst().calls==1&&timers.getFirst().delay==30000,"first document schedules one 30 second source start");
+            WorkflowTest.require(timers.getFirst().calls==1&&timers.getFirst().delay==10000,"first document schedules one 10 second source start");
             for(int i=0;i<25;i++)host.open(request(run));
             WorkflowTest.require(host.round()==first&&first.run().equals(run)&&timers.size()==1&&timers.getFirst().calls==1,"refresh stays in the same source run and never generates another 100 Cases");
             WorkflowTest.require(VocIntake.string(first.presentation.view(),"state").equals("SCHEDULED"),"refresh preserves the original countdown");
         }
-        System.out.println("PASS Salesforce single-source run, 30 second first start and reload-safe preservation without a second cohort");
+        System.out.println("PASS Salesforce single-source run, 10 second first start and reload-safe preservation without a second cohort");
     }
 }

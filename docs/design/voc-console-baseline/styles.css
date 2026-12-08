@@ -33,3 +33,6 @@
 .queue-views{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.queue-views[hidden]{display:none}.queue-views button[aria-pressed="true"]{color:var(--blue);border-color:var(--blue);background:#edf4ff;font-weight:700}
 
 .has-timesale-workspace .metrics{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+
+.investigation-summary .result-label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}.investigation-summary li p{margin:0;line-height:1.7;overflow-wrap:anywhere}.investigation-evidence>summary{padding:12px 0;cursor:pointer}.investigation-evidence h3{margin:18px 0 10px;font-size:16px}.investigation-evidence li{padding:12px 0;border-bottom:1px solid var(--line)}.investigation-evidence .audit-raw{margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.7 ui-monospace,SFMono-Regular,monospace}
+.login-ready-view{max-width:680px;margin:48px auto;padding:32px;border:1px solid var(--line);border-radius:12px}.login-ready-view h1{font-size:36px}.login-ready-view p{line-height:1.7}.login-ready .topbar nav,.login-ready .role{display:none}

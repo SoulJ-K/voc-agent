@@ -64,7 +64,7 @@ public final class InquiryPortal implements AutoCloseable {
                                        ResolutionWorkflow.CaseReader reader,SalesforcePortalIntake portalConnection) throws Exception {
         VocIntake.require(!account.startsWith("staff-") || StaffLogin.openingSession()!=null,
             "개인 판단 계정은 직원 로그인으로만 열 수 있습니다");
-        return new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,account,new ResolutionWorkflow(directory,fixedTest,intakeModel,reader,portalConnection));
+        var flow=new ResolutionWorkflow(directory,fixedTest,intakeModel,reader,portalConnection);try{ExistingCaseReplies.attach(directory,flow);var portal=new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,account,flow);var replies=ExistingCaseReplies.selected(directory);if(replies!=null&&account.startsWith("customer-"))replies.customerOriginIfAbsent(portal.origin());return portal;}catch(Exception failure){flow.close();throw failure;}
     }
     static InquiryPortal forPublic(Path root,Path tool,ResolutionAgent.Adapter model,ResolutionAgent.Adapter intake,PublicRuntime.Context context) throws Exception {
         return new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,"customer-verified",ResolutionWorkflow.hosted(root,model,intake),context);
@@ -308,6 +308,7 @@ public final class InquiryPortal implements AutoCloseable {
             }
     }
     void handle(HttpExchange x) throws java.io.IOException {
+        if(ExistingCaseCustomerView.route(x.getRequestURI().getRawPath())){ExistingCaseCustomerView.handle(x,resolution!=null&&resolutionActor!=null&&resolutionActor.isCustomer()?ExistingCaseReplies.selected(resolution.rootDirectory()):null,tool,origin());return;}
         if("POST".equals(x.getRequestMethod())&&"/api/timesale/presentation/open".equals(x.getRequestURI().getRawPath())){
             try{
                 TimesaleDemoApp workspace;boolean manage;
@@ -389,11 +390,12 @@ public final class InquiryPortal implements AutoCloseable {
         finally {x.close();}
     }
     String html(JsonObject view) throws Exception {return InquiryWorkspace.html(view,token,tool);}
-    void awaitStopped()throws InterruptedException{awaitStopped(WorkerStop.TIMEOUT_MILLIS);}
-    void awaitStopped(long timeoutMillis)throws InterruptedException{
+    void awaitStopped()throws InterruptedException{awaitStopped(WorkerStop.TIMEOUT_MILLIS,SalesforceCaseCatalog.FREEZE_TIMEOUT_MILLIS);}
+    void awaitStopped(long timeoutMillis)throws InterruptedException{awaitStopped(timeoutMillis,timeoutMillis);}
+    void awaitStopped(long workerTimeoutMillis,long catalogTimeoutMillis)throws InterruptedException{
         WorkerStop.unlocked(this);List<InquiryServer> details;synchronized(this){if(!closed)throw new IllegalStateException("운영실 종료 요청을 먼저 수행해 주세요.");details=List.copyOf(allDetails);}
-        WorkerStop.await("운영실 화면",this,timeoutMillis,displayWorker,executor);
-        for(var detail:details)detail.awaitStopped(timeoutMillis);if(resolution!=null)resolution.awaitStopped(timeoutMillis);
+        WorkerStop.await("운영실 화면",this,workerTimeoutMillis,displayWorker,executor);
+        for(var detail:details)detail.awaitStopped(workerTimeoutMillis);if(resolution!=null)resolution.awaitStopped(workerTimeoutMillis,catalogTimeoutMillis);
     }
     @Override public synchronized void close() {if(closed)return;closed=true;if(resolution!=null) resolution.close();displayWorker.shutdownNow();for(InquiryServer detail:allDetails)detail.close();opened.clear();if(server!=null)server.stop(0);executor.shutdownNow();}
     public static void main(String[] args) {

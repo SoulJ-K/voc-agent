@@ -6,6 +6,8 @@ import java.util.concurrent.*;
 
 /** Separate display-only trust boundary. Never imports Cases into the work engine. */
 final class SalesforceCaseCatalog {
+    // Display snapshot grace only; this is not a guarantee that every external CLI query finishes.
+    static final long FREEZE_TIMEOUT_MILLIS=30000;
     @FunctionalInterface interface Query { JsonObject read(String soql) throws Exception; }
     private static final Map<Path,SalesforceCaseCatalog> SHARED=new ConcurrentHashMap<>();
     private static final ExecutorService READS=Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"salesforce-catalog-read");t.setDaemon(true);return t;});

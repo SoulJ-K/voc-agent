@@ -29,7 +29,7 @@ class Upstream(BaseHTTPRequestHandler):
         self.end_headers()
         if self.path=='/api/timesale':
             self.wfile.write(json.dumps({'workspace':{'embedded_url':'/timesale?embedded=1&run_id=11111111-1111-4111-8111-111111111111'},'slack_notification':{'link':'http://127.0.0.1:42/?run_id=11111111-1111-4111-8111-111111111111#timesale'},'body':'원문 http://127.0.0.1:42/ 주소는 그대로 보존'}).encode());return
-        self.wfile.write(b'''<script>fetch('/api/view');fetch("/staff/status");const home='http://127.0.0.1:42/';history.replaceState(null,'','/#list');const frame='/timesale?embedded=1&run_id=';const parts='#case/example'.slice(1).split('/');</script><script src='/timesale.js'></script><link href="/timesale.css" rel="stylesheet"><a href="/">Home</a>''')
+        self.wfile.write(b'''<script>fetch('/api/view');fetch("/staff/status");const home='http://127.0.0.1:42/';history.replaceState(null,'','/#list');const frame='/timesale?embedded=1&run_id=';const parts='#case/example'.slice(1).split('/');</script><script src='/timesale.js'></script><link href="/timesale.css" rel="stylesheet"><a href="/">Home</a><link href='/case-public/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222/1796920000.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/style.css'><script src='/timesale-public/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222/1796920000.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/viewer.js'></script>''')
 
     def do_POST(self):
         self.requests.append((self.path, dict(self.headers)))
@@ -180,6 +180,49 @@ class GatewayTest(unittest.TestCase):
             self.assertEqual(Upstream.requests[-1][0],'/staff/logout')
         finally:
             connection.close()
+
+
+    def test_signed_customer_routes_are_get_only_and_assets_keep_the_customer_mount(self):
+        cap='1796920000.'+'A'*43
+        for kind in ['timesale-public','case-public']:
+            path='/'+kind+'/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222/'+cap
+            for suffix in ['', '/view', '/style.css', '/viewer.js']:
+                with self.request('/support'+path+suffix) as response:
+                    self.assertEqual(response.status,200)
+                    self.assertEqual(Upstream.requests[-1][0],path+suffix)
+                    self.assertIn("href='/support/case-public/",response.read().decode())
+            with self.request('/support'+path,b'{}') as response:self.assertEqual(response.status,404)
+            for suffix in ['/api/console','/staff/login','?next=/voc/','/view/extra']:
+                with self.request('/support'+path+suffix) as response:self.assertIn(response.status,[400,404])
+
+    def test_slack_and_customer_document_navigation_allows_only_landing_get(self):
+        nav={'Sec-Fetch-Site':'cross-site','Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document'}
+        run='11111111-1111-4111-8111-111111111111'
+        for path in ['/voc/?run_id='+run,'/support/','/support/case-public/'+run+'/'+run+'/1796920000.'+'A'*43]:
+            with self.request(path,**nav) as response:self.assertEqual(response.status,200)
+        for path in ['/voc/api/console','/support/api/view']:
+            with self.request(path,**nav) as response:self.assertEqual(response.status,403)
+        with self.request('/voc/staff/login',b'{}',**nav) as response:self.assertEqual(response.status,403)
+
+
+
+    def test_operations_json_automatically_maps_the_separate_customer_upstream(self):
+        customer='http://127.0.0.1:'+str(self.upstream.server_port)
+        class OtherOperations(BaseHTTPRequestHandler):
+            def log_message(self,*args):pass
+            def do_GET(self):
+                body=json.dumps({'customer_case_url':customer+'/case-public/original-inquiry','body':'원문 '+customer+'/ 그대로'}).encode()
+                self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(body)
+        operations=ThreadingHTTPServer(('127.0.0.1',0),OtherOperations)
+        bridge=gateway.make_server('https://ohwhatif.fun',0,'http://127.0.0.1:'+str(operations.server_port),customer)
+        for server in [operations,bridge]:threading.Thread(target=server.serve_forever,daemon=True).start()
+        try:
+            req=urllib.request.Request('http://127.0.0.1:'+str(bridge.server_port)+'/voc/api/console',headers={'Host':'ohwhatif.fun','X-Forwarded-Host':'ohwhatif.fun','X-Forwarded-Proto':'https'})
+            with urllib.request.urlopen(req,timeout=3) as response:data=json.load(response)
+            self.assertEqual(data['customer_case_url'],'https://ohwhatif.fun/support/case-public/original-inquiry')
+            self.assertEqual(data['body'],'원문 '+customer+'/ 그대로')
+        finally:
+            for server in [bridge,operations]:server.shutdown();server.server_close()
 
 
 if __name__ == '__main__':

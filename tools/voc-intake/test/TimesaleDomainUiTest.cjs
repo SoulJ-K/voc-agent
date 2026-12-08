@@ -11,3 +11,11 @@ test('public customer links stay on the customer mount and the selected original
  const row={case_identity:run,customer_case_url:'https://ohwhatif.fun/support/#case/'+run};assert.equal(ui.customerCaseLink(row,base),row.customer_case_url);
  for(const url of ['http://127.0.0.1:51234/#case/'+run,'https://evil.test/support/#case/'+run,base+'#case/'+run,'https://ohwhatif.fun/support/?next=/voc/#case/'+run])assert.equal(ui.customerCaseLink({...row,customer_case_url:url},base),'');
 });
+
+test('signed customer inquiry links work locally and under the public customer mount',()=>{
+ const cap='1796920000.'+'A'.repeat(43),path='/timesale-public/'+run+'/'+run+'/'+cap;
+ const row={case_identity:run,salesforce_case_id:'500000000000001AAA',customer_case_url:'https://ohwhatif.fun/support'+path};
+ assert.equal(ui.customerCaseLink(row,base),row.customer_case_url);
+ const local={...row,customer_case_url:'http://127.0.0.1:51234'+path};assert.equal(ui.customerCaseLink(local),local.customer_case_url);
+ for(const bad of ['https://evil.test/support'+path,'https://ohwhatif.fun/voc'+path,row.customer_case_url+'/view',row.customer_case_url+'?next=/voc/',row.customer_case_url.replace('/'+run+'/'+run+'/', '/'+run+'/22222222-2222-4222-8222-222222222222/'),row.customer_case_url.replace('/support/','/support/%2e%2e/support/')])assert.equal(ui.customerCaseLink({...row,customer_case_url:bad},base),'');
+});
