@@ -164,7 +164,8 @@ final class TimesaleBulkReplies implements AutoCloseable {
                     }
                     recount();save();
                 }
-                Thread.yield();
+                // Give waiting HTTP readers a scheduling window between atomic per-case writes.
+                try{Thread.sleep(10);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw interrupted;}
             }
             synchronized(host.monitor()){
                 if(closed||storageFailed)return;recount();boolean complete=batch.get("registered_count").getAsInt()==batch.get("total_count").getAsInt();
