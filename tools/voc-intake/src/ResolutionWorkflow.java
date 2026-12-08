@@ -2029,7 +2029,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         return member!=null&&member.administrator()&&row.has("crm_source")&&!row.has("timesale_salesforce")&&new JsonPrimitive(true).equals(row.get("synthetic"))&&
             new JsonPrimitive(true).equals(row.get("presentation_admin_assigned"))&&member.account().equals(optional(row,"owner_account"));
     }
-    private static boolean crmReplyNeedsWriter(JsonObject row){return row.has("crm_source")&&!row.has("timesale_salesforce");}
+    private static boolean crmReplyNeedsWriter(JsonObject row){return (row.has("crm_source")||row.has("salesforce_case"))&&!row.has("timesale_salesforce");}
     private String customerDraftOriginal(JsonObject row)throws Exception{
         if(crmReplyNeedsWriter(row)){var writer=salesforceReplyWriter;return writer==null?optional(row,"customer_reply_draft"):writer.customerDraft(row.deepCopy());}return value(row,"draft");
     }
@@ -2520,7 +2520,7 @@ final class ResolutionWorkflow implements AutoCloseable {
     }
     private static boolean confirmedCrmReply(JsonObject row,JsonObject receipt,String request,String body){
         return receipt!=null&&new JsonPrimitive(true).equals(receipt.get("registered"))&&new JsonPrimitive(true).equals(receipt.get("published"))&&new JsonPrimitive(true).equals(receipt.get("result_recorded"))&&optional(receipt,"result_comment_id").matches("00a[A-Za-z0-9]{15}")&&
-            row.getAsJsonObject("crm_source").get("Id").equals(receipt.get("case_id"))&&new JsonPrimitive(request).equals(receipt.get("request_id"))&&new JsonPrimitive(body).equals(receipt.get("body"))&&optional(receipt,"comment_id").matches("00a[A-Za-z0-9]{15}");
+            (row.has("crm_source")?row.getAsJsonObject("crm_source"):row.getAsJsonObject("salesforce_case")).get("Id").equals(receipt.get("case_id"))&&new JsonPrimitive(request).equals(receipt.get("request_id"))&&new JsonPrimitive(body).equals(receipt.get("body"))&&optional(receipt,"comment_id").matches("00a[A-Za-z0-9]{15}");
     }
 
     // Original text is shared with registered staff; work details and mutations keep their own guards.
