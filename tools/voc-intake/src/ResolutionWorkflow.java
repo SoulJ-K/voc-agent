@@ -230,6 +230,89 @@ final class ResolutionWorkflow implements AutoCloseable {
         return submitReviewed(actor,payload,null);
     }
 
+    /** Host-only bridge for the isolated fictional campaign. Original cases and drafts stay separate. */
+    JsonObject receiveTimesale(Actor customer, String submission, String original, JsonObject finding) throws Exception {
+        VocIntake.require(customer.isCustomer() && original != null && !original.isBlank() && original.length() <= 4000,
+            "가상 행사 문의의 원문과 고객 범위가 필요합니다");
+        String id=UUID.nameUUIDFromBytes((customer.customer()+":timesale:"+submission)
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        return change(customer,()->{
+            if(Files.exists(file(id),NOFOLLOW_LINKS)) {
+                var prior=read(id);var binding=prior.getAsJsonObject("timesale_finding");
+                VocIntake.require(original.equals(value(prior,"body")) &&
+                    binding.get("report_id").equals(finding.get("report_id")) && binding.get("campaign_id").equals(finding.get("campaign_id")) &&
+                    binding.get("product_id").equals(finding.get("product_id")),"동일 접수의 원문 또는 행사 연결 충돌");
+                return project(prior,customer);
+            }
+            Files.createDirectories(file(id).getParent());
+            var row=json("id",id,"customer",customer.customer(),"body",original,"owner",ResolutionAgent.Team.CATALOG.label,
+                "received_at",Instant.now().toString(),"source","LOCAL_TIMESALE_SIMULATION");
+            row.add("history",new JsonArray());row.add("timesale_finding",finding.deepCopy());
+            boolean pending=new JsonPrimitive(true).equals(finding.get("pending"));
+            row.addProperty("category",pending?"AI 분류 대기":"프로모션/가격");
+            row.add("staff_task",json("id",UUID.randomUUID().toString(),"kind","TIMESALE_RULE",
+                "state","WAITING","target",ResolutionAgent.Team.CATALOG.label,"body","공통 이슈와 근거를 확인한 뒤 행사 처리 규칙을 확정해 주세요."));
+            if(pending)row.getAsJsonObject("staff_task").addProperty("body","실제 AI의 의미 분류와 공통 이슈 확인을 기다립니다.");
+            status(row,pending?"RECEIVED":"WAITING_TEAM",pending?"원문을 접수했습니다. 실제 AI가 관련 이슈를 확인할 차례입니다.":"타임세일 공통 이슈에 연결했습니다. 담당자의 규칙 판단을 기다립니다.");
+            save(row);return project(row,customer);
+        });
+    }
+
+    /** Only model-validated assignments enter here; raw intake never implies a common issue. */
+    JsonObject classifyTimesale(Actor staff,String id,JsonObject finding)throws Exception {
+        return change(staff,()->{
+            VocIntake.require(!staff.isCustomer() && staff.team().equals(ResolutionAgent.Team.CATALOG.label),"가상 이슈 조사 담당 권한이 필요합니다");
+            var row=read(id);var prior=row.getAsJsonObject("timesale_finding");
+            VocIntake.require("LOCAL_TIMESALE_SIMULATION".equals(optional(row,"source")) &&
+                prior.get("report_id").equals(finding.get("report_id")) && prior.get("campaign_id").equals(finding.get("campaign_id")) &&
+                prior.get("product_id").equals(finding.get("product_id")) && "LIVE_LLM".equals(value(finding,"engine")),"실제 AI 결과와 원래 문의 연결이 다릅니다");
+            boolean same=prior.has("request_fingerprint")&&prior.get("request_fingerprint").equals(finding.get("request_fingerprint"));
+            if(same){VocIntake.require(prior.equals(finding),"같은 AI 입력에 다른 판단이 수신됐습니다. 보존 결과 확인이 필요합니다");return project(row,staff);}
+            row.add("timesale_finding",finding.deepCopy());row.add("category",finding.get("category").deepCopy());
+            if(new JsonPrimitive(true).equals(finding.get("matched"))) {
+                row.getAsJsonObject("staff_task").addProperty("body","실제 AI의 공통 이슈 분석과 근거를 확인한 뒤 처리 규칙을 판단해 주세요.");
+                status(row,"WAITING_TEAM","실제 AI가 원문의 의미를 읽고 공통 이슈에 연결했습니다. 유효한 회사 대응 규칙을 확인합니다.");save(row);
+            } else if(finding.get("group_key").getAsString().isEmpty()) {
+                row.remove("staff_task");event(row,"AI_SEPARATE","실제 AI가 이 공통 이슈와 구분했습니다. 기존 개별 문의 조사로 이어갑니다.");
+                enqueue(row,actor(value(row,"customer")));
+            } else {
+                row.getAsJsonObject("staff_task").addProperty("body","실제 AI가 다른 공통 문제로 구분했습니다. 별도 담당 판단이 필요합니다.");
+                status(row,"WAITING_TEAM","다른 공통 이슈로 구분했습니다. 현재 행사 이슈에 강제로 합치지 않습니다.");save(row);
+            }
+            return project(row,staff);
+        });
+    }
+
+    /** Called only after the campaign service independently recalculates the approved quote. Never sends. */
+    JsonObject recordTimesaleResolution(Actor staff,String id,JsonObject proof) throws Exception {
+        return change(staff,()->{
+            VocIntake.require(!staff.isCustomer() && staff.team().equals(ResolutionAgent.Team.CATALOG.label),"가상 전시운영 담당자 권한 필요");
+            var row=read(id);requireVisible(row,staff);
+            VocIntake.require("LOCAL_TIMESALE_SIMULATION".equals(optional(row,"source")) &&
+                "RESOLVED".equals(value(proof,"status")) && proof.get("rule_version").getAsInt()>0,
+                "같은 가상 행사 문의의 승인 규칙과 해결 증거가 필요합니다");
+            var binding=row.getAsJsonObject("timesale_finding");
+            VocIntake.require(binding.get("report_id").equals(proof.get("inquiry_id")) &&
+                binding.get("campaign_id").equals(proof.get("campaign_id")) && binding.get("product_id").equals(proof.get("product_id")),
+                "해결 근거와 문의의 행사·상품 연결이 다릅니다");
+            if(row.has("timesale_resolution")) {
+                var prior=row.getAsJsonObject("timesale_resolution");
+                VocIntake.require(prior.get("rule_version").equals(proof.get("rule_version")) &&
+                    prior.get("draft").equals(proof.get("draft")),"이미 기록한 해결 결과를 덮어쓸 수 없습니다");
+                return project(row,staff);
+            }
+            row.add("timesale_resolution",proof.deepCopy());row.addProperty("draft",value(proof,"draft"));
+            row.addProperty("policy_version",proof.get("rule_version").getAsString());
+            var checks=new JsonArray();var check=json("id","Q1","need","OTHER","status","CONFIRMED",
+                "text","가상 행사 할인과 결제 전 금액의 일치 확인");
+            check.add("evidence",proof.get("evidence").deepCopy());checks.add(check);row.add("completion_check",checks);
+            row.getAsJsonObject("staff_task").addProperty("state","CONFIRMED");
+            row.getAsJsonObject("staff_task").addProperty("body","가상 할인 적용은 확인됐습니다. 고객별 답변 초안을 검토해 주세요. 고객 답변은 아직 등록하지 않았습니다.");
+            status(row,"READY","가상 할인 적용을 확인했습니다. 고객별 답변 초안 검토가 남아 있습니다.");
+            save(row);return project(row,staff);
+        });
+    }
+
     JsonObject submitReviewed(Actor actor, JsonObject payload, JsonObject review) throws Exception {
         VocIntake.fields(payload, payload.has("context_ref")?new String[]{"submission_id","body","context_ref"}:
             new String[]{"submission_id","body"});
@@ -2039,6 +2122,37 @@ final class ResolutionWorkflow implements AutoCloseable {
         if (!actor.isPersonalReviewer()) return true;
         var member=collaborationMember(row,actor);
         return member!=null && collaborationOwner(row,member) && eligibleStaff(row,member);
+    }
+
+    /** Read-only minimum projection of original public replies and existing publication authority. */
+    JsonObject replySummary(Actor actor,String id) throws Exception {
+        current(actor);active();var row=read(id);requireVisible(row,actor);
+        var result=json("case_identity",value(row,"id"),"status",value(row,"status"),"source",optional(row,"source"));
+        result.addProperty("customer_key",value(row,"customer"));
+        var replies=new JsonArray();
+        if(row.has("public_replies"))for(var raw:row.getAsJsonArray("public_replies")){
+            var reply=raw.getAsJsonObject().deepCopy();reply.remove("account");replies.add(reply);
+        }
+        result.add("public_replies",replies);result.addProperty("public_reply_count",replies.size());
+        result.addProperty("can_public_reply",canPublicReply(row,actor));
+        String draft=row.has("draft")&&!row.get("draft").isJsonNull()?row.get("draft").getAsString():"";
+        result.addProperty("draft",draft);
+        var binding=new JsonObject();
+        if(row.has("timesale_finding"))for(String field:List.of("report_id","campaign_id","product_id")){
+            var finding=row.getAsJsonObject("timesale_finding");if(finding.has(field))binding.add(field,finding.get(field).deepCopy());
+        }
+        result.add("timesale_binding",binding);
+        boolean verified=false;
+        if(row.has("timesale_resolution")&&row.has("timesale_finding")){
+            var proof=row.getAsJsonObject("timesale_resolution");
+            verified=new JsonPrimitive(true).equals(row.getAsJsonObject("timesale_finding").get("matched"))&&
+                new JsonPrimitive("RESOLVED").equals(proof.get("status"))&&
+                binding.has("report_id")&&binding.get("report_id").equals(proof.get("inquiry_id"))&&
+                binding.has("campaign_id")&&binding.get("campaign_id").equals(proof.get("campaign_id"))&&
+                binding.has("product_id")&&binding.get("product_id").equals(proof.get("product_id"));
+        }
+        result.addProperty("draft_ready",verified&&!draft.isBlank()&&value(row,"status").equals("READY")&&ResolutionCompletion.complete(row));
+        return result;
     }
 
     JsonObject publicReply(Actor actor,JsonObject payload) throws Exception {

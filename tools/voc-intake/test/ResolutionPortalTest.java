@@ -50,6 +50,13 @@ public final class ResolutionPortalTest {
         return spec;
     }
 
+    // These fictional attempts answer "today" queries even during the first minutes after midnight.
+    private static Instant recentAttemptToday(ZonedDateTime now,int minutesAgo) {
+        Instant proposed=now.minusMinutes(minutesAgo).toInstant();
+        Instant start=now.toLocalDate().atStartOfDay(ResolutionSources.SEOUL).toInstant();
+        return proposed.isBefore(start)?start:proposed;
+    }
+
     static Path fixture() throws Exception {
         Path root = WorkflowTest.scratch();
         Path systems = Files.createDirectory(root.resolve("systems"));
@@ -105,13 +112,13 @@ public final class ResolutionPortalTest {
         records(systems, "returns", refund);
         records(systems, "refund-payment", payment);
         var checkout = obj("attempt_id", "SYN-ATTEMPT-A", "customer", "customer-verified",
-            "attempted_at", now.minusMinutes(25).toInstant().toString(), "currency", "KRW");
+            "attempted_at", recentAttemptToday(now,25).toString(), "currency", "KRW");
         checkout.addProperty("amount", 59000);
         var other = obj("attempt_id", "SYN-ATTEMPT-PRIVATE", "customer", "customer-other",
-            "attempted_at", now.minusMinutes(10).toInstant().toString(), "currency", "KRW");
+            "attempted_at", recentAttemptToday(now,10).toString(), "currency", "KRW");
         other.addProperty("amount", 11000);
         var unmatched = obj("attempt_id", "SYN-ATTEMPT-REVIEW", "customer", "customer-review",
-            "attempted_at", now.minusMinutes(12).toInstant().toString(), "currency", "KRW");
+            "attempted_at", recentAttemptToday(now,12).toString(), "currency", "KRW");
         unmatched.addProperty("amount", 65000);
         records(systems, "checkout-attempts", checkout, other, unmatched);
         var merchant = gateway("SYN-ATTEMPT-A", 59000);

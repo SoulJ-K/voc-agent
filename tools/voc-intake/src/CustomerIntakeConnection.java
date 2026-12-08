@@ -19,7 +19,12 @@ final class CustomerIntakeConnection implements ResolutionAgent.Model, AutoClose
     private long deadline;
     private int generation;
     private boolean closed;
-    CustomerIntakeConnection(Path root,String prompt) {this.root=root;this.prompt=prompt;}
+    private final int timeoutSeconds;
+    CustomerIntakeConnection(Path root,String prompt) {this(root,prompt,30);}
+    CustomerIntakeConnection(Path root,String prompt,int timeoutSeconds) {
+        VocIntake.require(timeoutSeconds>=30&&timeoutSeconds<=90,"AI 응답 대기 시간은 30~90초 범위여야 합니다");
+        this.root=root;this.prompt=prompt;this.timeoutSeconds=timeoutSeconds;
+    }
     private static JsonObject obj(String... fields) {return ResolutionWorkflow.json(fields);}
     private static String str(JsonObject obj,String key) {return obj.has(key)&&!obj.get(key).isJsonNull()?obj.get(key).getAsString():"";}
     private void send(JsonObject message) throws IOException {writer.write(message.toString());writer.newLine();writer.flush();}
@@ -81,7 +86,7 @@ final class CustomerIntakeConnection implements ResolutionAgent.Model, AutoClose
     }
     @Override public synchronized JsonObject decide(JsonObject input) throws Exception {
         if(closed)throw new IOException("접수 AI 연결이 닫혔습니다");
-        long start=System.nanoTime();deadline=start+TimeUnit.SECONDS.toNanos(30);
+        long start=System.nanoTime();deadline=start+TimeUnit.SECONDS.toNanos(timeoutSeconds);
         Files.createDirectories(root.resolve("model-runs"));
         Path run=Files.createTempDirectory(root.resolve("model-runs"),"turn-");
         VocIntake.writeNew(run.resolve("request.txt"),prompt+"\n"+input);

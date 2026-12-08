@@ -1,0 +1,754 @@
+import com.google.gson.*;
+import java.nio.file.*;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** One fictional campaign. Optional live AI reads only scoped synthetic evidence; no business writes. */
+final class TimesaleDemoService implements AutoCloseable {
+    private final Path file;
+    private final Path checkoutFile;
+    private final Path aiFailureFile;
+    private final TimesaleBulkReplies bulkReplies;
+    private TimesaleSlackNotifications slackNotifications;
+    private String slackHookError="";
+    private final ResolutionWorkflow workflow;
+    private final Clock clock;
+    private final TimesaleAi semantic;
+    private final List<String> reports;
+    private final boolean actualAi;
+    private final List<TimesaleAi> classifiers;
+    private final TimesaleAi analyst;
+    private final ExecutorService aiWorker;
+    private final ExecutorService analysisWorker=Executors.newSingleThreadExecutor();
+    private final ExecutorService automationWorker=Executors.newSingleThreadExecutor();
+    private boolean automationScheduled;
+    private final boolean[] laneBusy;
+    private final Map<String,Long> queuedAt=new HashMap<>();
+    private boolean analysisScheduled,flushRequested,closed;
+    private static final int DISCOVERY_SIZE=3;
+    private static final int BATCH_SIZE=5;
+    private final String batchProfile;
+    private final int discoverySize,batchSize;
+    private static final long FLUSH_NANOS=TimeUnit.MILLISECONDS.toNanos(500);
+    private final String operations,customer;
+    private final ScheduledExecutorService ticker=Executors.newSingleThreadScheduledExecutor();
+    private ScheduledFuture<?> pending;
+    private JsonObject state;
+    private boolean storageFailed;
+    private static final int THRESHOLD=20;
+    private static final int WINDOW=300;
+    private static final String MANAGER="staff-timesale-manager";
+    private static final List<String> REPORTS=List.of(
+        "배송 언제 오나요?",
+        "분명 30% 할인이라고 봤는데 왜 정가로 나와요?",
+        "장바구니에서는 싸게 나오다가 마지막에 금액이 바뀌어요.",
+        "라이브 보고 들어왔는데 혜택이 안 들어가네요.",
+        "광고에 나온 가격으로 구매가 안 돼요.",
+        "반품 신청 기간이 며칠인지 규정이 궁금합니다.",
+        "이벤트 상품 맞는데 할인 안 들어가네요.",
+        "타임세일이라고 했는데 결제창에선 원래 금액이에요.",
+        "할인된 가격이 주문 직전에 사라졌어요.",
+        "행사 가격보다 최종 금액이 더 비싸요.",
+        "분명 특가였는데 계산할 때는 정가네요.",
+        "배송 주소는 어디서 바꾸나요?",
+        "니트 행사 중이라고 해서 샀는데 결제 전 금액이 이상해요. 할인이 빠졌어요.",
+        "장바구니 금액과 결제 화면 금액이 달라요.",
+        "30퍼 혜택이 적용 안 되고 있어요.",
+        "라이브 특가로 들어왔는데 마지막 화면은 정상가예요.",
+        "행사 대상 바지인데 가격이 안 내려가요.",
+        "이벤트 할인은 결제 전에 없어지는 건가요? 지금 정가로 보여요.",
+        "세일 적용이 안 됩니다. 표시된 금액보다 많이 나와요.",
+        "가격이 마지막 단계에서 올라갑니다. 행사 상품이에요.",
+        "타임세일 할인 금액이 반영되지 않아요.",
+        "광고는 30%인데 결제는 원래 값으로 뜹니다.",
+        "할인가 보고 왔는데 최종 결제 금액에는 할인이 없어요.");
+
+    TimesaleDemoService(Path root,ResolutionWorkflow workflow,String operations,String customer) throws Exception {
+        this(root,workflow,operations,customer,Clock.systemUTC());
+    }
+    TimesaleDemoService(Path root,ResolutionWorkflow workflow,String operations,String customer,Clock clock) throws Exception {
+        this(root,workflow,operations,customer,clock,null,REPORTS,false);
+    }
+    TimesaleDemoService(Path root,ResolutionWorkflow workflow,String operations,String customer,Clock clock,
+                        TimesaleAi semantic,List<String> reports,boolean actualAi) throws Exception {
+        this(root,workflow,operations,customer,clock,semantic==null?List.of():List.of(semantic),semantic,reports,actualAi);
+    }
+    TimesaleDemoService(Path root,ResolutionWorkflow workflow,String operations,String customer,Clock clock,
+                        List<TimesaleAi> classifiers,TimesaleAi analyst,List<String> reports,boolean actualAi)throws Exception {
+        this.workflow=workflow;this.clock=clock;this.operations=operations;this.customer=customer;
+        this.classifiers=List.copyOf(classifiers);this.analyst=analyst;
+        this.batchProfile=TimesaleAi.profileName();this.discoverySize=batchProfile.equals("fast")?4:DISCOVERY_SIZE;this.batchSize=batchProfile.equals("fast")?8:BATCH_SIZE;
+        VocIntake.require(this.classifiers.size()<=4 && (this.classifiers.isEmpty()==(analyst==null)),"분류 연결 1~4개와 별도 분석 연결이 필요합니다");
+        this.semantic=this.classifiers.isEmpty()?null:this.classifiers.get(0);
+        this.reports=List.copyOf(reports);this.actualAi=actualAi;
+        this.laneBusy=new boolean[this.classifiers.size()];
+        this.aiWorker=Executors.newFixedThreadPool(Math.max(1,this.classifiers.size()));
+        VocIntake.require(!actualAi || semantic!=null,"실제 AI 모드에는 AI 연결이 필요합니다");
+        this.file=root.resolve("timesale-state.json");this.checkoutFile=root.resolve("timesale-checkout.json");this.aiFailureFile=root.resolve("timesale-ai-failure.json");
+        VocInboxRunner.noLinks(file);VocInboxRunner.noLinks(checkoutFile);
+        VocIntake.require(Files.exists(file)==Files.exists(checkoutFile),"가상 장부와 결제 원본의 보존 상태가 다릅니다. 초기화하지 않고 보류합니다");
+        if(Files.exists(file)) {
+            state=TimesaleStateStore.read(file);
+            VocIntake.require(state.get("schema_version").getAsInt()==1 && state.get("synthetic").getAsBoolean(),"가상 행사 장부 확인 필요");
+            state.getAsJsonObject("scenario").addProperty("running",false);
+            persist();
+        } else {
+            state=initial(clock.instant());state.getAsJsonObject("scenario").addProperty("total",reports.size());
+            if(semantic!=null) {
+                var ai=new JsonObject();ai.addProperty("mode",actualAi?"LIVE_LLM":"SYNTHETIC_TEST");ai.addProperty("state","WAITING");
+                ai.addProperty("pending",0);ai.addProperty("classified",0);ai.addProperty("classification_calls",0);ai.addProperty("analysis_calls",0);
+                ai.addProperty("model",ResolutionAgent.MODEL);ai.addProperty("last_error","");state.add("ai",ai);state.add("groups",new JsonArray());
+            }
+            WorkLifecycle.persist(checkoutFile,state.getAsJsonObject("pricing").deepCopy());persist();
+        }
+        VocIntake.require((semantic!=null)==state.has("ai"),"기존 시연의 분석 모드를 바꿔 재사용하지 않습니다");
+        if(semantic!=null) {
+            VocIntake.require(str(state.getAsJsonObject("ai"),"mode").equals(actualAi?"LIVE_LLM":"SYNTHETIC_TEST"),"보존된 AI 모드가 다릅니다");
+            var ai=state.getAsJsonObject("ai");
+            for(var raw:inquiries())if("AI_CLASSIFYING".equals(str(raw.getAsJsonObject(),"status"))){
+                raw.getAsJsonObject().addProperty("status","AI_HELD");raw.getAsJsonObject().add("matched",JsonNull.INSTANCE);
+            }
+            if(pendingCount()>0){ai.addProperty("classification_failed",true);ai.addProperty("last_error","재시작 전 미확인 분류는 자동 재호출하지 않습니다. 보류 기록을 확인해 주세요.");}
+            if(ai.has("analysis_running")&&ai.get("analysis_running").getAsBoolean()&&!state.get("issue").isJsonNull()){
+                ai.addProperty("analysis_failed",true);state.getAsJsonObject("issue").getAsJsonObject("analysis").addProperty("state","FAILED");
+            }
+            updateAiSummary();persist();
+        }
+        if(!state.has("automation"))state.add("automation",initialAutomation());
+        if(unfinishedAutomation(str(automation(),"state"))){
+            automation().addProperty("state","INTERRUPTED");automation().addProperty("completed_at","");
+            automation().addProperty("last_error","재시작 전 자동 실행이 끝났는지 확인되지 않았습니다. 담당자의 명시적 재확인 전에는 다시 실행하지 않습니다.");
+            automationEvent("INTERRUPTED","재시작으로 미완료 실행 보류");
+        }
+        updateAutomationCounts();
+        if("COMPLETED".equals(str(automation(),"state"))&&!completionReady()){
+            automation().addProperty("state","INTERRUPTED");automation().addProperty("completed_at","");
+            automation().addProperty("last_error","보존된 완료 표시와 문의별 결과가 일치하지 않아 재확인을 보류합니다.");automationEvent("INTERRUPTED","완료 기록과 개별 결과 불일치");
+        }
+        persist();
+        VocIntake.require(Files.exists(checkoutFile),"가상 결제 원본이 없습니다. 재생성하지 않고 확인을 보류합니다");
+        bulkReplies=new TimesaleBulkReplies(root,bulkHost());
+        if(semantic!=null)ticker.scheduleWithFixedDelay(()->{
+            synchronized(this){if(closed||storageFailed)return;try{scheduleAi();}catch(Exception failed){recordFailure(failed,"분류 예약 기록을 확인하지 못했습니다.");}}
+        },100,100,TimeUnit.MILLISECONDS);
+    }
+    static JsonObject initial(Instant now) {
+        var s=new JsonObject();s.addProperty("schema_version",1);s.addProperty("synthetic",true);
+        s.addProperty("run_id",UUID.randomUUID().toString());
+        var campaign=ResolutionWorkflow.json("id","TS-WINTER","title","윈터 라이브 타임세일",
+            "starts_at",now.minusSeconds(60).toString(),"ends_at",now.plusSeconds(86400).toString());
+        campaign.addProperty("discount_percent",30);
+        var products=new JsonArray();
+        for(var p:List.of(List.of("TS-KNIT","소프트 립 니트","40000"),List.of("TS-DENIM","스트레이트 데님","59000"))) {
+            var row=ResolutionWorkflow.json("id",p.get(0),"name",p.get(1));int price=Integer.parseInt(p.get(2));
+            row.addProperty("price",price);row.addProperty("advertised_price",price*70/100);products.add(row);
+        }
+        campaign.add("products",products);s.add("campaign",campaign);
+        var pricing=ResolutionWorkflow.json("status","DRAFT","approved_by","","effective_at",now.minusSeconds(60).toString());
+        pricing.addProperty("version",0);pricing.addProperty("discount_percent",30);pricing.add("eligible_products",new JsonArray());
+        s.add("pricing",pricing);s.add("rule_history",new JsonArray());s.add("inquiries",new JsonArray());
+        var scenario=new JsonObject();scenario.addProperty("running",false);scenario.addProperty("delivered",0);
+        scenario.addProperty("total",REPORTS.size());scenario.addProperty("interval_ms",900);s.add("scenario",scenario);
+        scenario.addProperty("started",false);scenario.addProperty("started_at","");
+        s.add("automation",initialAutomation());s.add("automation_history",new JsonArray());
+        s.add("issue",JsonNull.INSTANCE);return s;
+    }
+    private void persist() throws Exception {
+        try {TimesaleStateStore.write(file,state);}catch(Exception failure){storageFailed=true;throw failure;}
+    }
+    private void healthy() {VocIntake.require(!closed,"시연이 종료되었습니다");VocIntake.require(!storageFailed,"저장 실패 이후에는 새 조치를 보류합니다. 보존 기록을 확인해 주세요");}
+    private void writeCheckout(JsonObject rule) throws Exception {
+        // A business-source failure belongs to automation; valid AI classification records stay independent.
+        VocInboxRunner.noLinks(checkoutFile);WorkLifecycle.persist(checkoutFile,rule);
+    }
+    private static String str(JsonObject o,String k) {return VocIntake.string(o,k);}
+    private JsonObject campaign() {return state.getAsJsonObject("campaign");}
+    private JsonObject pricing() {return state.getAsJsonObject("pricing");}
+    private JsonArray inquiries() {return state.getAsJsonArray("inquiries");}
+    private JsonObject quote(String product) throws Exception {
+        // Read the checkout source afresh; approval alone does not mutate this source.
+        var source=VocInboxRunner.read(checkoutFile);
+        Instant at=clock.instant();var observed=TimesaleRules.quote(campaign(),source,product,at);
+        var currentTerms=TimesaleRules.quote(campaign(),pricing(),product,at);
+        // During asynchronous rule changes, expectation comes from current approved terms, not stale checkout configuration.
+        observed.add("expected_price",currentTerms.get("expected_price").deepCopy());
+        boolean agrees=observed.get("checkout_price").equals(currentTerms.get("expected_price"));observed.addProperty("verified",agrees);
+        if(!agrees)observed.addProperty("reason","현재 행사 기준 금액과 결제 원본의 금액이 다릅니다. 적용 결과를 확인 중입니다.");
+        return observed;
+    }
+    private boolean applied() throws Exception {
+        var source=VocInboxRunner.read(checkoutFile);
+        return "ACTIVE".equals(str(pricing(),"status")) && source.get("version").equals(pricing().get("version"));
+    }
+    synchronized void attachSlack(TimesaleSlackNotifications notifications)throws Exception {
+        healthy();VocIntake.require(slackNotifications==null,"현재 실행의 Slack 연결은 한 번만 지정할 수 있습니다.");
+        slackNotifications=Objects.requireNonNull(notifications);notifySlack();
+    }
+    private void notifySlack(){
+        if(slackNotifications==null||closed||storageFailed)return;
+        try{
+            JsonObject snapshot=state.get("issue").isJsonNull()?null:state.getAsJsonObject("issue").deepCopy();
+            if(snapshot!=null){int confirmed=0;for(var raw:inquiries())if(matched(raw.getAsJsonObject()))confirmed++;snapshot.addProperty("total_confirmed_count",confirmed);snapshot.addProperty("classification_complete",state.getAsJsonObject("scenario").get("delivered").getAsInt()>=reports.size()&&pendingCount()==0&&activeClassifiers()==0&&!flag("classification_failed"));}
+            slackNotifications.observe(str(state,"run_id"),campaign().deepCopy(),snapshot,semantic!=null);
+        }
+        catch(Exception failed){slackHookError="Slack 알림 준비 기록을 확인하지 못해 추가 발송을 보류합니다.";}
+    }
+    synchronized JsonObject view() throws Exception {
+        // GET is a projection only: no rule execution, AI scheduling, or journal mutation.
+        var out=state.deepCopy();var quotes=new JsonArray();
+        if(!out.get("issue").isJsonNull())out.getAsJsonObject("issue").addProperty("count",currentWindowCount());
+        for(var raw:campaign().getAsJsonArray("products")){
+            var p=raw.getAsJsonObject();try{quotes.add(quote(str(p,"id")));}catch(Exception unavailable){
+                var missing=ResolutionWorkflow.json("product_id",str(p,"id"),"reason","결제 원본을 확인할 수 없어 할인 적용 여부를 보류합니다.");
+                missing.add("original_price",p.get("price").deepCopy());missing.add("expected_price",p.get("advertised_price").deepCopy());
+                missing.add("checkout_price",JsonNull.INSTANCE);missing.addProperty("verified",false);missing.addProperty("source_verified",false);missing.addProperty("discount_applied",false);
+                quotes.add(missing);out.addProperty("quote_error","결제 원본 확인 보류");
+            }
+        }
+        out.add("quotes",quotes);out.addProperty("legacy_operations_url",operations);out.addProperty("legacy_customer_url",customer);
+        out.addProperty("analysis_mode",semantic==null?"코드 기반 자연어 단서와 원본 대조 · 실제 AI 미호출":
+            actualAi?"실제 AI 의미 분류·원인 분석 · "+ResolutionAgent.MODEL:"합성 AI 응답 검사 · 실제 AI 미호출");
+        if(semantic!=null){out.getAsJsonObject("ai").addProperty("pending",pendingCount());out.getAsJsonObject("ai").addProperty("classified",classifiedCount());}
+        for(var raw:out.getAsJsonArray("inquiries"))projectPublicReplies(raw.getAsJsonObject());
+        out.addProperty("simulation_notice","가상 자료 · 결제 전 할인 계산 · 메일·문자 발송 없음");
+        out.add("bulk_reply_defaults",TimesaleBulkReplies.defaults());out.add("bulk_reply",bulkReplies.view());
+        var slack=slackNotifications==null?TimesaleSlackNotifications.disabled():slackNotifications.view();
+        if(!slackHookError.isEmpty())slack.addProperty("last_error",slackHookError);out.add("slack_notification",slack);
+        out.addProperty("approver","로컬 가상 전시운영 담당자");return out;
+    }
+    private boolean canPublish(JsonObject row,JsonObject summary){
+        if(!matched(row)||!"RESOLVED".equals(str(row,"status"))||!row.has("draft")||row.get("draft").getAsString().isBlank())return false;
+        if(!new JsonPrimitive(true).equals(summary.get("can_public_reply"))||!new JsonPrimitive(true).equals(summary.get("draft_ready"))||
+            !new JsonPrimitive("customer-verified").equals(summary.get("customer_key"))||
+            !new JsonPrimitive("LOCAL_TIMESALE_SIMULATION").equals(summary.get("source"))||!row.get("case_identity").equals(summary.get("case_identity"))||
+            !row.get("draft").equals(summary.get("draft")))return false;
+        var binding=summary.getAsJsonObject("timesale_binding");
+        return binding!=null&&binding.has("report_id")&&binding.has("campaign_id")&&binding.has("product_id")&&
+            row.get("id").equals(binding.get("report_id"))&&row.get("campaign_id").equals(binding.get("campaign_id"))&&row.get("product_id").equals(binding.get("product_id"));
+    }
+    private String customerCaseUrl(String id){
+        try{
+            var origin=java.net.URI.create(customer);
+            if(!"http".equals(origin.getScheme())||!"127.0.0.1".equals(origin.getHost())||origin.getPort()<1||origin.getPort()>65535||
+                origin.getRawUserInfo()!=null||origin.getRawQuery()!=null||origin.getRawFragment()!=null||
+                !(origin.getRawPath().isEmpty()||origin.getRawPath().equals("/")))return "";
+            return "http://"+origin.getRawAuthority()+"/#case/"+id;
+        }catch(IllegalArgumentException invalid){return "";}
+    }
+    private void projectPublicReplies(JsonObject row){
+        row.add("public_replies",new JsonArray());row.addProperty("public_reply_count",0);row.addProperty("can_public_reply",false);row.addProperty("customer_case_url","");
+        if(!matched(row))return; // Unrelated cases may legitimately belong to a different owning team.
+        try{
+            var summary=workflow.replySummary(workflow.actor("catalog"),str(row,"case_identity"));
+            VocIntake.require(new JsonPrimitive("customer-verified").equals(summary.get("customer_key")),"현재 시연 고객과 원본 문의의 소유자가 다릅니다.");
+            row.add("public_replies",summary.get("public_replies").deepCopy());row.add("public_reply_count",summary.get("public_reply_count").deepCopy());
+            row.addProperty("can_public_reply",canPublish(row,summary));row.addProperty("customer_case_url",customerCaseUrl(str(row,"case_identity")));
+        }catch(Exception unavailable){row.addProperty("public_reply_unavailable",true);}
+    }
+    synchronized JsonObject publicReply(JsonObject payload) throws Exception {
+        healthy();VocIntake.fields(payload,"case_identity","id","body");
+        String selected=str(payload,"case_identity"),id=str(payload,"id"),body=str(payload,"body").strip();
+        VocIntake.require(UUID.fromString(selected).toString().equals(selected)&&UUID.fromString(id).toString().equals(id)&&!body.isBlank()&&body.length()<=2000,"현재 문의와 답변 식별자·2000자 이내 내용을 확인해 주세요.");
+        JsonObject target=null;
+        for(var raw:inquiries()){var row=raw.getAsJsonObject();if(selected.equals(str(row,"case_identity"))){target=row;break;}}
+        VocIntake.require(target!=null&&matched(target),"이번 공통 이슈에 연결된 문의만 답변을 등록할 수 있습니다.");
+        var actor=workflow.actor("catalog");var before=workflow.replySummary(actor,selected);
+        VocIntake.require(canPublish(target,before),"현재 담당 권한과 원본의 해결 확인·답변 초안 준비 상태를 다시 확인해 주세요.");
+        workflow.publicReply(actor,ResolutionWorkflow.json("case_identity",selected,"id",id,"body",body));
+        var after=workflow.replySummary(actor,selected);JsonObject confirmed=null;
+        for(var raw:after.getAsJsonArray("public_replies")){var reply=raw.getAsJsonObject();if(id.equals(str(reply,"id"))&&body.equals(str(reply,"body"))){confirmed=reply;break;}}
+        VocIntake.require(confirmed!=null,"원본 문의에서 등록한 답변을 확인하지 못했습니다. 같은 식별자로 등록 결과를 다시 확인해 주세요.");
+        var receipt=ResolutionWorkflow.json("case_identity",selected,"id",id,"body",str(confirmed,"body"));
+        receipt.addProperty("registered",true);receipt.add("public_reply_count",after.get("public_reply_count").deepCopy());
+        return receipt;
+    }
+    TimesaleBulkReplies.Host bulkHost(){
+        return new TimesaleBulkReplies.Host(){
+            @Override public Object monitor(){return TimesaleDemoService.this;}
+            @Override public JsonObject context()throws Exception{return bulkContext();}
+            @Override public JsonObject candidate(String identity)throws Exception{return bulkCandidate(identity);}
+            @Override public JsonArray replies(String identity)throws Exception{return bulkOriginalReplies(identity);}
+            @Override public JsonObject register(JsonObject entry)throws Exception{return bulkRegister(entry);}
+        };
+    }
+    private JsonObject bulkRow(String identity){
+        for(var raw:inquiries()){var row=raw.getAsJsonObject();if(identity.equals(str(row,"case_identity")))return row;}
+        throw new IllegalArgumentException("이번 시연에 연결된 문의가 아닙니다.");
+    }
+    private synchronized JsonObject bulkContext()throws Exception{
+        healthy();VocIntake.require(!state.get("issue").isJsonNull()&&"ACTIVE".equals(str(pricing(),"status")),"공통 이슈와 승인 규칙을 먼저 확인해 주세요.");
+        var context=ResolutionWorkflow.json("issue_id",str(state.getAsJsonObject("issue"),"id"));context.add("rule_version",pricing().get("version").deepCopy());context.add("inquiries",inquiries().deepCopy());return context;
+    }
+    private synchronized JsonArray bulkOriginalReplies(String identity)throws Exception{
+        healthy();var row=bulkRow(identity);VocIntake.require(matched(row),"현재 공통 이슈에 연결된 문의가 아닙니다.");
+        var summary=workflow.replySummary(workflow.actor("catalog"),identity);var binding=summary.getAsJsonObject("timesale_binding");
+        VocIntake.require(new JsonPrimitive("customer-verified").equals(summary.get("customer_key"))&&new JsonPrimitive("LOCAL_TIMESALE_SIMULATION").equals(summary.get("source"))&&binding!=null&&
+            row.get("id").equals(binding.get("report_id"))&&row.get("campaign_id").equals(binding.get("campaign_id"))&&row.get("product_id").equals(binding.get("product_id")),"현재 문의와 원본 고객·행사 연결이 다릅니다.");
+        return summary.getAsJsonArray("public_replies").deepCopy();
+    }
+    private synchronized JsonObject bulkCandidate(String identity)throws Exception{
+        healthy();var row=bulkRow(identity);var summary=workflow.replySummary(workflow.actor("catalog"),identity);
+        VocIntake.require(canPublish(row,summary),"현재 원본의 해결·초안 준비와 답변 등록 권한을 확인해 주세요.");
+        var observed=quote(str(row,"product_id"));
+        VocIntake.require(observed.get("verified").getAsBoolean()&&observed.get("source_verified").getAsBoolean()&&observed.get("rule_active").getAsBoolean()&&
+            observed.get("rule_version").equals(pricing().get("version")),"현재 상품의 승인된 할인 금액을 확인할 수 없습니다.");
+        var result=ResolutionWorkflow.json("case_identity",identity,"product_id",str(row,"product_id"),"product_name",str(observed,"product_name"),"customer_case_url",customerCaseUrl(identity));
+        result.add("amount",observed.get("checkout_price").deepCopy());result.add("public_replies",summary.get("public_replies").deepCopy());
+        var basis=summary.deepCopy();var facts=new JsonObject();
+        for(String field:List.of("product_id","product_name","original_price","expected_price","checkout_price","source_verified","rule_active","rule_version"))facts.add(field,observed.get(field).deepCopy());
+        basis.add("current_quote",facts);basis.add("issue_id",state.getAsJsonObject("issue").get("id").deepCopy());
+        result.addProperty("basis_fingerprint",VocInboxRunner.digest(basis));return result;
+    }
+    private synchronized JsonObject bulkRegister(JsonObject entry)throws Exception{
+        healthy();synchronized(ResolutionWorkflow.class){
+            String identity=str(entry,"case_identity");
+            if(TimesaleBulkReplies.ownReply(bulkOriginalReplies(identity),entry)){
+                var receipt=ResolutionWorkflow.json("case_identity",identity,"id",str(entry,"request_id"),"body",str(entry,"body"));receipt.addProperty("registered",true);return receipt;
+            }
+            TimesaleBulkReplies.candidateMatches(bulkCandidate(identity),entry);
+            return publicReply(ResolutionWorkflow.json("case_identity",identity,"id",str(entry,"request_id"),"body",str(entry,"body")));
+        }
+    }
+    synchronized JsonObject bulkPreview(String opening,String closing)throws Exception{healthy();return bulkReplies.preview(opening,closing);}
+    synchronized JsonObject bulkPublish(String id,String fingerprint)throws Exception{healthy();return bulkReplies.publish(id,fingerprint,false);}
+    synchronized JsonObject bulkRetry(String id,String fingerprint)throws Exception{healthy();return bulkReplies.publish(id,fingerprint,true);}
+    synchronized JsonObject start(int interval) throws Exception {
+        healthy();
+        VocIntake.require(interval>=100 && interval<=10000,"유입 간격은 100~10000ms 범위입니다");
+        var scenario=state.getAsJsonObject("scenario");
+        if(scenario.get("running").getAsBoolean() || scenario.get("delivered").getAsInt()>=reports.size())return view();
+        flushRequested=false;scenario.addProperty("started",true);
+        if(!scenario.has("started_at")||scenario.get("started_at").getAsString().isEmpty())scenario.addProperty("started_at",clock.instant().toString());
+        scenario.addProperty("interval_ms",interval);scenario.addProperty("running",true);automationChanged();persist();
+        pending=ticker.scheduleWithFixedDelay(()->{
+            synchronized(this) {
+                try {deliverNext();}catch(Exception failure) {
+                    scenario.addProperty("running",false);scenario.addProperty("error","문의 유입이 중단됐습니다. 저장 기록을 확인해 주세요.");
+                    try{persist();}catch(Exception ignored){ /* Keep held in memory; never fake a successful intake. */ }
+                    if(pending!=null)pending.cancel(false);
+                }
+            }
+        },0,interval,TimeUnit.MILLISECONDS);return view();
+    }
+    synchronized JsonObject pause() throws Exception {
+        flushRequested=true;state.getAsJsonObject("scenario").addProperty("running",false);if(pending!=null)pending.cancel(false);automationChanged();persist();if(semantic!=null)scheduleAi();return view();
+    }
+    synchronized void deliverNext() throws Exception {
+        var sc=state.getAsJsonObject("scenario");if(!sc.get("running").getAsBoolean())return;
+        int i=sc.get("delivered").getAsInt();if(i>=reports.size()){pause();return;}
+        String body=reports.get(i);String product=body.contains("니트")?"TS-KNIT":body.contains("데님")||body.contains("바지")?"TS-DENIM":i%2==0?"TS-KNIT":"TS-DENIM";
+        submit(body,product,"TS-WINTER",str(state,"run_id")+":"+i);
+        sc.addProperty("delivered",i+1);if(i+1==reports.size()){sc.addProperty("running",false);if(pending!=null)pending.cancel(false);}automationChanged();persist();if(semantic!=null)scheduleAi();
+    }
+    synchronized JsonObject submit(String body,String product,String campaignId,String submission) throws Exception {
+        healthy();
+        VocIntake.require(body!=null && !body.isBlank() && body.length()<=4000 && submission!=null && submission.length()<=150,"문의 원문과 접수 식별자 확인 필요");
+        String id=UUID.nameUUIDFromBytes((str(state,"run_id")+":"+submission).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        for(var raw:inquiries()) {
+            var existing=raw.getAsJsonObject();if(!str(existing,"id").equals(id))continue;
+            VocIntake.require(body.equals(str(existing,"body"))&&product.equals(str(existing,"product_id"))&&campaignId.equals(str(existing,"campaign_id")),"동일 문의의 원문 또는 연결 충돌");
+            return existing.deepCopy();
+        }
+        var row=ResolutionWorkflow.json("id",id,"body",body,"product_id",product,"campaign_id",campaignId,
+            "received_at",clock.instant().toString(),"status","RECEIVED","draft","");
+        var context=quote(product);
+        if(!state.has("timing"))state.add("timing",new JsonObject());
+        if(inquiries().isEmpty())state.getAsJsonObject("timing").addProperty("first_received_at",str(row,"received_at"));
+        if(semantic!=null) {
+            row.add("matched",JsonNull.INSTANCE);row.addProperty("category","AI 분류 대기");row.addProperty("cluster_key","");
+            row.addProperty("status","AI_PENDING");row.add("before_quote",context);
+            var binding=ResolutionWorkflow.json("engine","LIVE_LLM_PENDING","report_id",id,"campaign_id",campaignId,"product_id",product);
+            binding.addProperty("pending",true);
+            var original=workflow.receiveTimesale(workflow.actor("customer-verified"),id,body,binding);
+            row.add("case_identity",original.get("case_identity"));inquiries().add(row);queuedAt.put(id,System.nanoTime());automationChanged();persist();scheduleAi();return row.deepCopy();
+        }
+        var assessed=TimesaleDetector.assess(row,campaign(),context);
+        row.add("assessment",assessed);row.add("before_quote",context);row.addProperty("matched",assessed.get("matched").getAsBoolean());
+        row.add("category",assessed.get("category"));row.add("cluster_key",assessed.get("cluster_key"));
+        var customerActor=workflow.actor("customer-verified");JsonObject original;
+        if(assessed.get("matched").getAsBoolean()) {
+            var binding=assessed.deepCopy();binding.addProperty("report_id",id);binding.addProperty("campaign_id",campaignId);binding.addProperty("product_id",product);
+            original=workflow.receiveTimesale(customerActor,id,body,binding);
+            row.addProperty("status","WAITING_RULE");
+        } else {
+            original=workflow.submit(customerActor,ResolutionWorkflow.json("submission_id",id,"body",body));
+            row.addProperty("status","LEGACY_WORKFLOW");
+        }
+        row.add("case_identity",original.get("case_identity"));inquiries().add(row);
+        if(assessed.get("matched").getAsBoolean() && state.get("issue").isJsonNull()) {
+            var issue=ResolutionWorkflow.json("id",str(campaign(),"id")+":DISCOUNT_NOT_APPLIED","title","타임세일 할인 미적용","status","MONITORING");
+            issue.addProperty("count",0);issue.addProperty("threshold",THRESHOLD);issue.addProperty("window_seconds",WINDOW);
+            var notification=new JsonObject();notification.addProperty("sent",false);notification.addProperty("channel","운영실 알림");notification.addProperty("at","");
+            issue.add("notification",notification);issue.add("analysis",TimesaleDetector.analyze(campaign(),pricing()));
+            issue.add("rule",pricing().deepCopy());state.add("issue",issue);
+        }
+        refreshCount();
+        automationChanged();persist();return row.deepCopy();
+    }
+    private void refreshCount() throws Exception {
+        if(state.get("issue").isJsonNull())return;
+        var issue=state.getAsJsonObject("issue");int count=currentWindowCount();
+        issue.addProperty("count",count);
+        if(count>=THRESHOLD && !issue.getAsJsonObject("notification").get("sent").getAsBoolean()) {
+            issue.addProperty("status","URGENT");var n=issue.getAsJsonObject("notification");n.addProperty("sent",true);n.addProperty("at",clock.instant().toString());
+            n.addProperty("confirmed_count",count);n.addProperty("received_count",inquiries().size());
+            if(!state.has("timing"))state.add("timing",new JsonObject());var timing=state.getAsJsonObject("timing");
+            timing.addProperty("alert_confirmed_count",count);timing.addProperty("alert_received_count",inquiries().size());timing.add("alert_at",n.get("at").deepCopy());
+            if(semantic==null)issue.add("analysis",TimesaleDetector.analyze(campaign(),pricing()));persist();notifySlack();
+            if(semantic!=null)scheduleAnalysis();
+        }
+    }
+    private int currentWindowCount(){
+        Instant now=clock.instant(),cutoff=now.minusSeconds(WINDOW);int count=0;
+        for(var raw:inquiries()){var row=raw.getAsJsonObject();Instant at=Instant.parse(str(row,"received_at"));
+            if(matched(row)&&!at.isBefore(cutoff)&&!at.isAfter(now))count++;}
+        return count;
+    }
+    synchronized JsonObject approve(int expected) throws Exception {
+        healthy();
+        VocIntake.require(!"ACTIVE".equals(str(pricing(),"status")),"이미 승인된 규칙입니다. 재요청으로 새 버전을 만들지 않습니다. 변경은 규칙 변경에서 진행해 주세요.");
+        VocIntake.require(!state.get("issue").isJsonNull(),"먼저 공통 이슈를 확인해 주세요");
+        var issue=state.getAsJsonObject("issue");
+        VocIntake.require(issue.getAsJsonObject("notification").get("sent").getAsBoolean(),"긴급 기준 도달 후 대응 규칙을 확정해 주세요");
+        if(semantic!=null)VocIntake.require(issue.has("analysis") && "READY".equals(str(issue.getAsJsonObject("analysis"),"state")),"실제 AI의 근거 분석과 제안이 준비된 뒤 승인해 주세요");
+        var approved=TimesaleRules.approve(campaign(),pricing(),MANAGER,expected,clock.instant());
+        if(semantic!=null) {
+            var proposal=issue.getAsJsonObject("analysis").getAsJsonObject("proposed_rule");
+            VocIntake.require(str(campaign(),"id").equals(str(proposal,"campaign_id")) && proposal.get("discount_percent").equals(campaign().get("discount_percent")),"AI 제안과 현재 행사 조건이 다릅니다");
+            var observed=new HashSet<String>();for(var raw:campaign().getAsJsonArray("products"))observed.add(str(raw.getAsJsonObject(),"id"));
+            var proposed=new HashSet<String>();for(var raw:proposal.getAsJsonArray("product_ids"))proposed.add(raw.getAsString());
+            VocIntake.require(observed.equals(proposed),"할인 오류가 확인된 전체 상품과 AI 제안 범위를 확인해 주세요");
+        }
+        state.getAsJsonArray("rule_history").add(approved.deepCopy());state.add("pricing",approved);
+        issue.add("rule",approved.deepCopy());issue.addProperty("status","APPROVED");beginAutomation();return view();
+    }
+    private void resolve(JsonObject row) throws Exception {
+        if("RESOLVED".equals(str(row,"status")))return;
+        var fresh=quote(str(row,"product_id"));var proof=TimesaleRules.resolution(row,row.getAsJsonObject("before_quote"),fresh,pricing());
+        workflow.recordTimesaleResolution(workflow.actor("catalog"),str(row,"case_identity"),proof);
+        row.add("resolution",proof);row.add("draft",proof.get("draft"));row.add("rule_version",proof.get("rule_version"));
+        row.addProperty("status","RESOLVED");row.addProperty("customer_sent",false);row.add("after_quote",fresh);
+    }
+    synchronized JsonObject apply() throws Exception {
+        healthy();
+        VocIntake.require("ACTIVE".equals(str(pricing(),"status")),"담당자 승인 전에는 할인 규칙을 실행할 수 없습니다");
+        String mode=str(automation(),"state");
+        if(!Set.of("FAILED","INTERRUPTED").contains(mode))return view();
+        VocIntake.require(!automationScheduled,"실패한 실행기의 종료를 확인한 뒤 다시 요청해 주세요.");
+        beginAutomation();return view();
+    }
+    synchronized JsonObject followup() throws Exception {
+        return submit("라이브 특가로 들어왔는데 마지막 화면에 할인이 안 들어가는 것 같아요.","TS-KNIT","TS-WINTER",UUID.randomUUID().toString());
+    }
+    synchronized JsonObject revise(int expected,int discount) throws Exception {
+        healthy();VocIntake.require(!automationScheduled,"현재 자동 처리가 끝난 뒤 규칙을 변경해 주세요.");
+        var revised=TimesaleRules.revise(campaign(),pricing(),MANAGER,expected,discount,clock.instant());
+        state.add("pricing",revised);state.getAsJsonArray("rule_history").add(revised.deepCopy());
+        campaign().addProperty("discount_percent",discount);
+        for(var raw:campaign().getAsJsonArray("products")){var p=raw.getAsJsonObject();p.addProperty("advertised_price",p.get("price").getAsInt()*(100-discount)/100);}
+        state.getAsJsonObject("issue").add("rule",revised.deepCopy());
+        beginAutomation();return view();
+    }
+    private static JsonObject initialAutomation(){
+        var a=ResolutionWorkflow.json("state","IDLE","started_at","","completed_at","","last_error","");
+        for(String key:List.of("rule_version","confirmed_count","resolved_count","draft_count","pending_ai_count","verified_rule_version"))a.addProperty(key,0);
+        return a;
+    }
+    private JsonObject automation(){return state.getAsJsonObject("automation");}
+    private static boolean unfinishedAutomation(String mode){return Set.of("APPLYING","VERIFYING","PREPARING_DRAFTS","WAITING_AI").contains(mode);}
+    private void automationEvent(String mode,String detail){
+        if(!state.has("automation_history"))state.add("automation_history",new JsonArray());
+        var event=ResolutionWorkflow.json("at",clock.instant().toString(),"state",mode,"detail",detail);
+        event.add("rule_version",automation().get("rule_version").deepCopy());state.getAsJsonArray("automation_history").add(event);
+    }
+    private void updateAutomationCounts(){
+        if(!state.has("automation"))return;int confirmed=0,resolved=0,drafts=0;
+        for(var raw:inquiries()){
+            var row=raw.getAsJsonObject();if(!matched(row))continue;confirmed++;
+            boolean proof="RESOLVED".equals(str(row,"status"))&&row.has("resolution")&&"RESOLVED".equals(str(row.getAsJsonObject("resolution"),"status"));
+            if(proof)resolved++;if(proof&&row.has("draft")&&!row.get("draft").getAsString().isBlank())drafts++;
+        }
+        var a=automation();a.addProperty("confirmed_count",confirmed);a.addProperty("resolved_count",resolved);a.addProperty("draft_count",drafts);a.addProperty("pending_ai_count",semantic==null?0:pendingCount());
+    }
+    private boolean completionReady(){
+        var scenario=state.getAsJsonObject("scenario");
+        boolean started=scenario.has("started")&&scenario.get("started").getAsBoolean()||scenario.get("delivered").getAsInt()>0;
+        if(scenario.get("running").getAsBoolean()||started&&scenario.get("delivered").getAsInt()<scenario.get("total").getAsInt())return false;
+        if(semantic!=null&&(pendingCount()>0||activeClassifiers()>0||analysisScheduled||flag("classification_failed")||flag("analysis_failed")))return false;
+        var a=automation();return a.get("confirmed_count").getAsInt()==a.get("resolved_count").getAsInt()&&a.get("confirmed_count").getAsInt()==a.get("draft_count").getAsInt();
+    }
+    private boolean automaticAuthority(){
+        if(!state.has("automation")||!"ACTIVE".equals(str(pricing(),"status")))return false;
+        String mode=str(automation(),"state");
+        return !Set.of("IDLE","FAILED","INTERRUPTED").contains(mode)&&automation().get("rule_version").equals(pricing().get("version"));
+    }
+    private JsonObject unresolvedMatch(){
+        for(var raw:inquiries()){var row=raw.getAsJsonObject();if(matched(row)&&!"RESOLVED".equals(str(row,"status")))return row;}return null;
+    }
+    private void beginAutomation()throws Exception {
+        var previous=automation();var next=initialAutomation();
+        next.addProperty("state","APPLYING");next.add("rule_version",pricing().get("version").deepCopy());next.addProperty("started_at",clock.instant().toString());
+        state.add("automation",next);updateAutomationCounts();
+        automationEvent("APPLYING",Set.of("FAILED","INTERRUPTED").contains(str(previous,"state"))?"담당자가 실패·중단 실행의 재확인을 요청했습니다.":"승인된 규칙의 자동 실행 의도를 저장했습니다.");
+        persist();queueAutomation();
+    }
+    private void queueAutomation()throws Exception {
+        if(automationScheduled||closed||storageFailed||!automaticAuthority())return;
+        final int version=automation().get("rule_version").getAsInt();automationScheduled=true;
+        automationWorker.execute(()->runAutomation(version));
+    }
+    private void automationChanged()throws Exception {
+        updateAutomationCounts();if(!automaticAuthority()||storageFailed||closed||automationScheduled)return;
+        var a=automation();
+        if(unresolvedMatch()!=null||a.get("verified_rule_version").getAsInt()!=a.get("rule_version").getAsInt()){
+            if(!"APPLYING".equals(str(a,"state")))a.addProperty("state","PREPARING_DRAFTS");
+            a.addProperty("completed_at","");persist();queueAutomation();return;
+        }
+        if(completionReady()){
+            if(!"COMPLETED".equals(str(a,"state"))){
+                a.addProperty("state","COMPLETED");a.addProperty("completed_at",clock.instant().toString());a.addProperty("last_error","");
+                state.getAsJsonObject("issue").addProperty("status","RESOLVED");automationEvent("COMPLETED","관련 문의의 해결 확인과 답변 초안 준비를 모두 마쳤습니다.");
+            }
+        }else{
+            a.addProperty("state","WAITING_AI");a.addProperty("completed_at","");
+            state.getAsJsonObject("issue").addProperty("status","APPROVED");
+        }
+    }
+    private void verifyAutomationQuotes(int version)throws Exception {
+        for(var raw:campaign().getAsJsonArray("products")){
+            var checked=quote(str(raw.getAsJsonObject(),"id"));
+            VocIntake.require(checked.get("verified").getAsBoolean()&&checked.get("source_verified").getAsBoolean()&&checked.get("rule_active").getAsBoolean()&&checked.get("rule_version").getAsInt()==version,
+                "승인 규칙과 현재 결제 원본의 금액·버전이 일치하지 않아 해결 확인을 보류합니다.");
+        }
+    }
+    private void runAutomation(int version){
+        try{
+            synchronized(this){
+                if(closed||storageFailed||!automaticAuthority()||automation().get("rule_version").getAsInt()!=version)return;
+                if("APPLYING".equals(str(automation(),"state"))){
+                    // Recovery first observes the prior outcome; an already-applied source is never written again.
+                    var observed=VocInboxRunner.read(checkoutFile);
+                    if(!observed.equals(pricing()))writeCheckout(pricing().deepCopy());
+                }
+                automation().addProperty("state","VERIFYING");automationEvent("VERIFYING","적용 요청과 별도로 결제 원본을 다시 조회합니다.");persist();
+            }
+            synchronized(this){
+                if(closed||storageFailed)return;verifyAutomationQuotes(version);
+                automation().addProperty("verified_rule_version",version);automation().addProperty("state","PREPARING_DRAFTS");
+                automationEvent("PREPARING_DRAFTS","현재 금액 확인 후 고객별 처리 기록과 초안을 준비합니다.");persist();
+            }
+            while(true){
+                synchronized(this){
+                    if(closed||storageFailed||!automaticAuthority()||automation().get("rule_version").getAsInt()!=version)return;
+                    var next=unresolvedMatch();if(next==null){updateAutomationCounts();break;}
+                    resolve(next);updateAutomationCounts();persist();
+                }
+                Thread.yield();
+            }
+        }catch(Exception failure){synchronized(this){if(!closed){
+            automation().addProperty("state","FAILED");automation().addProperty("completed_at","");
+            automation().addProperty("last_error","자동 적용 또는 결과 확인을 완료하지 못했습니다. 원본과 기록을 확인한 뒤 재확인해 주세요.");
+            updateAutomationCounts();automationEvent("FAILED",failure.getClass().getSimpleName());
+            try{persist();}catch(Exception ignored){storageFailed=true;}
+        }}}
+        finally{synchronized(this){automationScheduled=false;if(!closed&&!storageFailed){
+            try{automationChanged();persist();}catch(Exception failure){automation().addProperty("state","FAILED");automation().addProperty("completed_at","");automation().addProperty("last_error","자동 실행 결과의 기록 확인을 보류합니다.");}
+        }}}
+    }
+    private static boolean matched(JsonObject row){return new JsonPrimitive(true).equals(row.get("matched"));}
+    private int pendingCount(){int n=0;for(var raw:inquiries())if(raw.getAsJsonObject().get("matched").isJsonNull())n++;return n;}
+    private int classifiedCount(){return inquiries().size()-pendingCount();}
+    private JsonArray cleanReports(JsonArray rows){
+        var out=new JsonArray();for(var raw:rows){var row=raw.getAsJsonObject();var clean=new JsonObject();
+            for(String f:List.of("id","body","product_id","campaign_id","received_at"))clean.add(f,row.get(f).deepCopy());
+            if(row.has("before_quote")){
+                var source=row.getAsJsonObject("before_quote");var observation=new JsonObject();
+                for(String f:List.of("campaign_id","product_id","expected_price","checkout_price","quoted_at","source_verified")){
+                    VocIntake.require(source.has(f)&&!source.get(f).isJsonNull(),"분류에 전달할 결제 가격 관측이 부족합니다");
+                    observation.add(f,source.get(f).deepCopy());
+                }
+                clean.add("checkout_observation",observation);
+            }
+            out.add(clean);}return out;
+    }
+    private static String assignmentGroupKey(JsonObject assignment){
+        var key=assignment.get("group_key");
+        VocIntake.require(key!=null&&key.isJsonPrimitive()&&key.getAsJsonPrimitive().isString(),"AI 분류의 그룹 키 형식을 확인해 주세요");
+        return key.getAsString(); // Empty is a validated unmatched decision, not a malformed declared group.
+    }
+    private boolean flag(String key){return state.getAsJsonObject("ai").has(key)&&state.getAsJsonObject("ai").get(key).getAsBoolean();}
+    private int activeClassifiers(){int n=0;for(boolean busy:laneBusy)if(busy)n++;return n;}
+    private boolean discovered(){return !state.get("issue").isJsonNull();}
+    private boolean analysisNeeded(){
+        if(!discovered())return false;var issue=state.getAsJsonObject("issue");
+        return issue.getAsJsonObject("notification").get("sent").getAsBoolean() &&
+            !"READY".equals(str(issue.getAsJsonObject("analysis"),"state"));
+    }
+    private void updateAiSummary(){
+        if(semantic==null)return;var ai=state.getAsJsonObject("ai");
+        ai.addProperty("pending",pendingCount());ai.addProperty("classified",classifiedCount());
+        ai.addProperty("active_classifiers",activeClassifiers());ai.addProperty("classification_workers",classifiers.size());
+        ai.addProperty("batch_profile",batchProfile);ai.addProperty("discovery_size",discoverySize);ai.addProperty("batch_size",batchSize);
+        ai.addProperty("wire_format",classifiers.stream().anyMatch(TimesaleAi::compactWire)?"COMPACT_TUPLE_V1":"CANONICAL_JSON");
+        ai.addProperty("analysis_running",analysisScheduled);
+        String summary=storageFailed||flag("classification_failed")||flag("analysis_failed")?"FAILED":
+            analysisScheduled?"ANALYZING":activeClassifiers()>0?"CLASSIFYING":pendingCount()>0?"WAITING":"READY";
+        ai.addProperty("state",summary);
+    }
+    private boolean reserveCall(String kind)throws Exception {
+        var ai=state.getAsJsonObject("ai");
+        if(ai.get("classification_calls").getAsInt()+ai.get("analysis_calls").getAsInt()>=40){
+            ai.addProperty(kind.equals("analysis_calls")?"analysis_failed":"classification_failed",true);
+            ai.addProperty("last_error","허용된 AI 호출 횟수에 도달했습니다. 자동 재호출하지 않습니다.");
+            if(kind.equals("analysis_calls")&&discovered())state.getAsJsonObject("issue").getAsJsonObject("analysis").addProperty("state","FAILED");
+            updateAiSummary();persist();return false;
+        }
+        ai.addProperty(kind,ai.get(kind).getAsInt()+1);return true;
+    }
+    private JsonArray waitingRows(){
+        var result=new JsonArray();for(var raw:inquiries())if("AI_PENDING".equals(str(raw.getAsJsonObject(),"status")))result.add(raw.getAsJsonObject());return result;
+    }
+    private void scheduleAi()throws Exception {
+        if(semantic==null||closed||storageFailed)return;
+        scheduleAnalysis();
+        if(flag("classification_failed"))return;
+        for(int lane=0;lane<classifiers.size();lane++){
+            if(laneBusy[lane])continue;
+            boolean discovery=!discovered();if(discovery&&activeClassifiers()>0)return;
+            var waiting=waitingRows();if(waiting.isEmpty())return;
+            int limit=discovery?discoverySize:batchSize;
+            String first=str(waiting.get(0).getAsJsonObject(),"id");long since=queuedAt.computeIfAbsent(first,key->System.nanoTime());
+            var scenario=state.getAsJsonObject("scenario");boolean finished=scenario.get("delivered").getAsInt()>=reports.size();
+            boolean receiving=scenario.get("running").getAsBoolean();long age=System.nanoTime()-since;
+            if(waiting.size()<limit&&!flushRequested&&!finished){
+                if(discovery){if(receiving||age<FLUSH_NANOS)return;}
+                else if(receiving){if(batchProfile.equals("fast")||waiting.size()<discoverySize||age<TimeUnit.SECONDS.toNanos(1))return;}
+                else if(age<FLUSH_NANOS)return;
+            }
+            if(!reserveCall("classification_calls"))return;
+            var batch=new JsonArray();
+            for(int i=0;i<Math.min(limit,waiting.size());i++){
+                var row=waiting.get(i).getAsJsonObject();row.addProperty("status","AI_CLASSIFYING");batch.add(row.deepCopy());
+            }
+            final int selected=lane;laneBusy[lane]=true;updateAiSummary();persist();
+            JsonObject campaignSnapshot=campaign().deepCopy();JsonArray known=state.getAsJsonArray("groups").deepCopy();
+            aiWorker.execute(()->runClassification(selected,batch,campaignSnapshot,known));
+            if(discovery)return;
+        }
+    }
+    private void scheduleAnalysis()throws Exception {
+        if(semantic==null||closed||storageFailed||analysisScheduled||flag("analysis_failed")||!analysisNeeded())return;
+        if(!reserveCall("analysis_calls"))return;
+        var batch=new JsonArray();for(var raw:inquiries())if(matched(raw.getAsJsonObject()))batch.add(raw.getAsJsonObject().deepCopy());
+        JsonObject campaignSnapshot=campaign().deepCopy(),source=VocInboxRunner.read(checkoutFile);var quotes=new JsonArray();
+        for(var raw:campaign().getAsJsonArray("products"))quotes.add(quote(str(raw.getAsJsonObject(),"id")));
+        analysisScheduled=true;state.getAsJsonObject("issue").getAsJsonObject("analysis").addProperty("state","PENDING");updateAiSummary();persist();
+        analysisWorker.execute(()->runAnalysis(batch,campaignSnapshot,source,quotes));
+    }
+    private void runClassification(int lane,JsonArray batch,JsonObject campaignSnapshot,JsonArray known){
+        try{
+            // Each lane has its own model connection. No service lock is held during model execution.
+            JsonObject result=classifiers.get(lane).classify(cleanReports(batch),campaignSnapshot,known);
+            synchronized(this){if(closed||storageFailed)return;healthy();
+                VocIntake.require(campaignSnapshot.get("id").equals(campaign().get("id")),"분류 도중 행사가 변경됐습니다");
+                applyAiClassification(result);
+            }
+        }catch(Exception failure){synchronized(this){if(!closed)failClassifier(batch,failure);}}
+        finally{synchronized(this){laneBusy[lane]=false;if(!closed){updateAiSummary();try{automationChanged();persist();notifySlack();scheduleAi();}catch(Exception failure){recordFailure(failure,"AI 분류 결과의 저장을 확인하지 못했습니다.");}}}}
+    }
+    private void runAnalysis(JsonArray batch,JsonObject campaignSnapshot,JsonObject source,JsonArray quotes){
+        try{
+            JsonObject result=analyst.analyze(cleanReports(batch),campaignSnapshot,source,quotes);
+            synchronized(this){if(closed||storageFailed)return;healthy();
+                VocIntake.require(campaignSnapshot.equals(campaign())&&source.equals(VocInboxRunner.read(checkoutFile)),"AI 분석 도중 행사 조건 또는 할인 원본이 바뀌었습니다");
+                result.addProperty("state","READY");result.addProperty("observed_at",clock.instant().toString());result.addProperty("report_count",batch.size());
+                state.getAsJsonObject("issue").add("analysis",result);
+            }
+        }catch(Exception failure){synchronized(this){if(!closed){
+            state.getAsJsonObject("ai").addProperty("analysis_failed",true);
+            if(discovered())state.getAsJsonObject("issue").getAsJsonObject("analysis").addProperty("state","FAILED");
+            recordFailure(failure,"AI 원인 분석이 완료되지 않았습니다. 승인하지 않고 보류합니다.");
+        }}}
+        finally{synchronized(this){analysisScheduled=false;if(!closed){updateAiSummary();try{automationChanged();persist();notifySlack();scheduleAi();}catch(Exception failure){recordFailure(failure,"AI 분석 결과의 저장을 확인하지 못했습니다.");}}}}
+    }
+    private void failClassifier(JsonArray batch,Exception failure){
+        for(var raw:batch){String id=str(raw.getAsJsonObject(),"id");for(var actual:inquiries()){
+            var row=actual.getAsJsonObject();if(id.equals(str(row,"id"))&&"AI_CLASSIFYING".equals(str(row,"status"))){
+                row.addProperty("status","AI_HELD");row.add("matched",JsonNull.INSTANCE);queuedAt.remove(id);
+            }
+        }}
+        state.getAsJsonObject("ai").addProperty("classification_failed",true);
+        recordFailure(failure,"해당 AI 분류 묶음을 보류했습니다. 다른 연결의 확인 결과는 보존하며 코드로 대신 분류하지 않습니다.");
+    }
+    private void recordFailure(Exception failure,String reason){
+        if(closed)return;var ai=state.getAsJsonObject("ai");ai.addProperty("last_error",reason);updateAiSummary();
+        try{String message=Objects.toString(failure.getMessage(),"AI 응답 확인 실패");
+            WorkLifecycle.persist(aiFailureFile,ResolutionWorkflow.json("type",failure.getClass().getSimpleName(),"message",message.substring(0,Math.min(message.length(),2000)),"at",clock.instant().toString()));
+        }catch(Exception ignored){ /* Diagnostic storage does not authorize a replacement decision. */ }
+        try{persist();}catch(Exception ignored){storageFailed=true;}
+    }
+    private void applyAiClassification(JsonObject result)throws Exception {
+        for(var raw:result.getAsJsonArray("groups")) {
+            var group=raw.getAsJsonObject();boolean exists=false;
+            for(var prior:state.getAsJsonArray("groups"))if(str(prior.getAsJsonObject(),"group_key").equals(str(group,"group_key"))){
+                VocIntake.require(prior.equals(group),"동시 AI 응답이 같은 그룹 이름에 서로 다른 의미를 제안했습니다");exists=true;break;
+            }
+            if(!exists)state.getAsJsonArray("groups").add(group.deepCopy());
+        }
+        // Pick the first model-discovered common problem, never a predetermined discount label or key.
+        if(state.get("issue").isJsonNull()) {
+            var counts=new LinkedHashMap<String,Integer>();
+            for(var raw:result.getAsJsonArray("assignments")){String key=assignmentGroupKey(raw.getAsJsonObject());if(!key.isEmpty())counts.merge(key,1,Integer::sum);}
+            String key=counts.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("");
+            if(!key.isEmpty()) {
+                JsonObject group=null;for(var raw:state.getAsJsonArray("groups"))if(key.equals(str(raw.getAsJsonObject(),"group_key")))group=raw.getAsJsonObject();
+                VocIntake.require(group!=null,"AI가 제안한 공통 이슈를 확인할 수 없습니다");
+                var issue=ResolutionWorkflow.json("id",str(campaign(),"id")+":"+key,"group_key",key,"title",str(group,"title"),"summary",str(group,"summary"),"status","MONITORING");
+                issue.addProperty("count",0);issue.addProperty("threshold",THRESHOLD);issue.addProperty("window_seconds",WINDOW);
+                var notification=new JsonObject();notification.addProperty("sent",false);notification.addProperty("at","");notification.addProperty("channel","운영실 알림");issue.add("notification",notification);
+                var analysis=ResolutionWorkflow.json("state","PENDING","recommendation","실제 AI가 원본을 조사한 뒤 대응안을 제안합니다.");analysis.add("facts",new JsonArray());analysis.add("hypotheses",new JsonArray());
+                issue.add("analysis",analysis);issue.add("rule",pricing().deepCopy());state.add("issue",issue);
+            }
+        }
+        for(var raw:result.getAsJsonArray("assignments")) {
+            var assignment=raw.getAsJsonObject();JsonObject row=null;
+            for(var r:inquiries())if(str(r.getAsJsonObject(),"id").equals(str(assignment,"id")))row=r.getAsJsonObject();
+            VocIntake.require(row!=null && "AI_CLASSIFYING".equals(str(row,"status")),"AI 응답의 현재 문의 연결을 확인해 주세요");
+            String groupKey=assignmentGroupKey(assignment);boolean related=!state.get("issue").isJsonNull()&&groupKey.equals(str(state.getAsJsonObject("issue"),"group_key"));
+            if(related)VocIntake.require(str(row,"campaign_id").equals(str(campaign(),"id")),"다른 행사를 공통 이슈로 합칠 수 없습니다");
+            row.addProperty("matched",related);row.addProperty("cluster_key",groupKey);row.addProperty("group_key",groupKey);
+            row.add("category",assignment.get("category").deepCopy());row.add("ai_reason",assignment.get("reason").deepCopy());row.add("ai_quote",assignment.get("quote").deepCopy());
+            var finding=assignment.deepCopy();finding.addProperty("engine","LIVE_LLM");finding.addProperty("report_id",str(row,"id"));finding.addProperty("campaign_id",str(row,"campaign_id"));finding.addProperty("product_id",str(row,"product_id"));finding.addProperty("matched",related);
+            finding.add("request_fingerprint",result.get("request_fingerprint"));if(result.has("wire_trace"))finding.add("wire_trace",result.get("wire_trace").deepCopy());row.add("assessment",finding);
+            workflow.classifyTimesale(workflow.actor("catalog"),str(row,"case_identity"),finding);
+            row.addProperty("status",related?"WAITING_RULE":groupKey.isEmpty()?"LEGACY_WORKFLOW":"OTHER_ISSUE");
+            queuedAt.remove(str(row,"id"));
+            refreshCount(); // The twentieth confirmed assignment emits its alert before analysis or the rest of this batch.
+            // Model decisions are durable independently; execution failures cannot become classification failures.
+        }
+        persist();automationChanged();persist();
+    }
+    synchronized JsonObject retryAi()throws Exception {
+        healthy();VocIntake.require(semantic!=null&&(flag("classification_failed")||flag("analysis_failed")),"다시 확인할 AI 보류가 없습니다");
+        for(var raw:inquiries()){var row=raw.getAsJsonObject();if("AI_HELD".equals(str(row,"status"))){row.addProperty("status","AI_PENDING");row.add("matched",JsonNull.INSTANCE);queuedAt.put(str(row,"id"),System.nanoTime());}}
+        var ai=state.getAsJsonObject("ai");ai.addProperty("classification_failed",false);ai.addProperty("analysis_failed",false);ai.addProperty("last_error","");
+        updateAiSummary();persist();scheduleAi();return view();
+    }
+
+    @Override public synchronized void close(){
+        if(closed)return;bulkReplies.close();if(slackNotifications!=null)slackNotifications.close();closed=true;if(pending!=null)pending.cancel(false);
+        state.getAsJsonObject("scenario").addProperty("running",false);
+        if(state.has("automation")&&unfinishedAutomation(str(automation(),"state"))){
+            automation().addProperty("state","INTERRUPTED");automation().addProperty("completed_at","");automation().addProperty("last_error","종료 전 자동 실행의 완료를 확인하지 못했습니다. 다시 실행하려면 명시적 재확인이 필요합니다.");
+            automationEvent("INTERRUPTED","실행 종료로 미완료 작업 보류");
+        }
+        if(semantic!=null){
+            for(var raw:inquiries()){var row=raw.getAsJsonObject();if("AI_CLASSIFYING".equals(str(row,"status"))){row.addProperty("status","AI_HELD");row.add("matched",JsonNull.INSTANCE);}}
+            if(analysisScheduled&&discovered()){state.getAsJsonObject("ai").addProperty("analysis_failed",true);state.getAsJsonObject("issue").getAsJsonObject("analysis").addProperty("state","FAILED");}
+            Arrays.fill(laneBusy,false);analysisScheduled=false;updateAiSummary();
+        }
+        try{if(!storageFailed)persist();}catch(Exception ignored){ /* Preserve prior durable state; constructor will hold unknown attempts. */ }
+        ticker.shutdownNow();aiWorker.shutdownNow();analysisWorker.shutdownNow();automationWorker.shutdownNow();
+    }
+}
