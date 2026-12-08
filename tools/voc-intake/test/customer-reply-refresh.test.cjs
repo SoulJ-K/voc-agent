@@ -47,3 +47,31 @@ test('temporary read failure keeps input and can recover through the next GET',a
 test('new inquiry composer is not periodically replaced',async()=>{
  const a=app('#new');await a.load();assert.equal(a.timers.size,0);
 });
+
+// Render the real staff detail, including the audit markup; no server or model call.
+function staffAudit(history, mode='CODEX_EXEC_CHATGPT') {
+ const start=script.indexOf('function resolutionDetail('),end=script.indexOf('function intakeForm(',start);
+ const context={data:{customer_mode:false},sfCase:()=>'',collaborationPanel:()=>'',label:()=> '확인 중',
+  esc:value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),
+  time:value=>value,fromSalesforce:()=>false};
+ vm.createContext(context);vm.runInContext(script.slice(start,end),context);
+ return context.resolutionDetail({subject:'가상 문의',owner:'주문팀',description:'상태 확인',headline:'조회 중',
+  status:'HELD',history:[],model_mode:mode,model_history:history});
+}
+const auditEvent=(type,mode,data={status:'HELD'})=>({type,mode,data,at:'2026-12-09T00:00:00Z'});
+test('code-only staff investigation does not claim an actual model response',()=>{
+ const detail=staffAudit([auditEvent('RULE_ROUTED','CODE_RULES')]);
+ assert.match(detail,/모델 호출 요청 0회/);assert.doesNotMatch(detail,/실제 모델 응답|실제 모델 호출 요청/);
+});
+test('failed live invocation is labelled as a request, not a successful response',()=>{
+ const detail=staffAudit([auditEvent('MODEL_REQUEST','CODEX_APP_SERVER_INVESTIGATION'),auditEvent('NOT_CONFIRMED','CODEX_APP_SERVER_INVESTIGATION')]);
+ assert.match(detail,/실제 모델 호출 요청 1회/);assert.doesNotMatch(detail,/실제 모델 응답/);
+});
+test('fixed and live requests keep their own recorded modes across investigations',()=>{
+ const detail=staffAudit([auditEvent('MODEL_REQUEST','FIXED_TEST_RESPONSE'),auditEvent('MODEL_REQUEST','CODEX_EXEC_CHATGPT'),auditEvent('MODEL_REQUEST','OPENAI_RESPONSES_API')],'CODE_RULES');
+ assert.match(detail,/실제 모델 호출 요청 2회/);assert.match(detail,/고정 대역 모델 호출 요청 1회/);
+});
+test('unknown historical request mode does not inherit the current live configuration',()=>{
+ const detail=staffAudit([auditEvent('MODEL_REQUEST',undefined)]);
+ assert.match(detail,/연결 종류 미확인 호출 요청 1회/);assert.doesNotMatch(detail,/실제 모델 응답|실제 모델 호출 요청/);
+});
