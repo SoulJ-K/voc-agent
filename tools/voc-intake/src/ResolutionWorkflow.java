@@ -2516,7 +2516,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         });
     }
     private static boolean confirmedCrmReply(JsonObject row,JsonObject receipt,String request,String body){
-        return receipt!=null&&new JsonPrimitive(true).equals(receipt.get("registered"))&&new JsonPrimitive(true).equals(receipt.get("published"))&&
+        return receipt!=null&&new JsonPrimitive(true).equals(receipt.get("registered"))&&new JsonPrimitive(true).equals(receipt.get("published"))&&new JsonPrimitive(true).equals(receipt.get("result_recorded"))&&optional(receipt,"result_comment_id").matches("00a[A-Za-z0-9]{15}")&&
             row.getAsJsonObject("crm_source").get("Id").equals(receipt.get("case_id"))&&new JsonPrimitive(request).equals(receipt.get("request_id"))&&new JsonPrimitive(body).equals(receipt.get("body"))&&optional(receipt,"comment_id").matches("00a[A-Za-z0-9]{15}");
     }
 

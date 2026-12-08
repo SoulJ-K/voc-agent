@@ -41,6 +41,7 @@ function investigationEvidenceHtml(record){
     '<h3>처리 이력과 확인 시점</h3>'+(history.length||lifecycle.length?'<ul>'+history.map(entry=>'<li><small>'+esc(entry.at)+'</small><pre class="audit-raw">'+esc(entry.text)+'</pre></li>').join('')+lifecycle.map(entry=>'<li><small>'+esc(entry.at)+'</small><p>'+esc((actions[entry.action]||entry.action)+' · '+entry.reason)+'</p></li>').join('')+'</ul>':'<p class="quiet">저장된 처리 이력이 없습니다.</p>')+'</details>';
 }
 function customerReplyDraft(record){
+  if(record.draft_edit&&!record.draft_edit.stale&&Number(record.draft_edit.version)>0&&typeof record.draft_edit.text==='string')return record.draft_edit.text;
   if(typeof record.customer_reply_draft==='string'&&record.customer_reply_draft.trim())return record.customer_reply_draft;
   return typeof record.draft_edit?.text==='string'?record.draft_edit.text:'';
 }

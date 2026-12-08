@@ -36,6 +36,7 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
     static SalesforceTimesaleTransport openLive(Path root,Path policyFile)throws Exception {
         return openLive(root,policyFile,()->{});
     }
+    static Transport replyLive(String org){VocIntake.require(SalesforceAdapter.sameId(org,SalesforceAdapter.APPROVED_ORG,"00D"),"승인된 voc 조직의 답변 연결만 허용합니다.");return new LiveHandle(org);}
     static Transport resetLive(String org){VocIntake.require(SalesforceAdapter.sameId(org,SalesforceAdapter.APPROVED_ORG,"00D"),"승인된 voc 조직만 정리할 수 있습니다.");return new LiveHandle(org);}
     static SalesforceTimesaleTransport openLive(Path root,Path policyFile,VisibilityFollowup.Step parentGuard)throws Exception {
         parentGuard.run();var policy=read(policyFile);String org=text(policy,"org_id");VocIntake.require(SalesforceAdapter.sameId(org,SalesforceAdapter.APPROVED_ORG,"00D"),"기존 호스트가 승인한 voc 조직과 다릅니다.");return new SalesforceTimesaleTransport(root,policyFile,new LiveHandle(org),parentGuard);
