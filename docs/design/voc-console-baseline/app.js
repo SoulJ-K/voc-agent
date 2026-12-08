@@ -22,7 +22,7 @@ function renderRows(){
   $('rows').innerHTML=filtered.map(x=>'<tr><td><a href="#case/'+encodeURIComponent(x.id)+'" data-case="'+esc(x.id)+'"><span class="row-id">'+esc(x.id)+(x.origin==='test'?'<span class="test-tag">추가 시험</span>':'')+'</span><span class="row-title">'+esc(x.title)+'</span>'+(x.server?.collaboration?.mentioned?'<span class="test-tag">태그된 문의</span>':'')+'</a></td><td>'+esc(x.team)+'</td><td>'+badge(x)+'</td><td>'+priority(x)+'</td><td class="row-next">'+esc(x.origin==='connected'?x.next:x.state==='담당자 응답 대기'?x.next:x.state==='조사 중'?'AI 조사 중 · 담당자 응답 요청 없음':x.state==='미배정'?'담당 배정과 조사 대기':'접수 완료 · 조사 대기')+'</td></tr>').join('');
   $('empty').hidden=filtered.length!==0;
   $('data-count').textContent='기존 '+seed.length+'건 · 추가 '+(rows.length-seed.length)+'건 · 전체 '+rows.length+'건';
-  const metrics=[['전체 문의',rows.length],['조사 중',rows.filter(x=>x.state==='조사 중').length],['담당자 응답 대기',rows.filter(x=>x.state==='담당자 응답 대기').length],['추가한 시험 문의',rows.length-seed.length]];
+  const metrics=[['전체 문의',rows.length],['조사 중',rows.filter(x=>x.state==='조사 중').length],['담당자 응답 대기',rows.filter(x=>x.state==='담당자 응답 대기').length],[window.VocTimesaleWorkspace?.metricLabel()||'추가한 시험 문의',rows.length-seed.length]];
   $('metrics').innerHTML=metrics.map(([label,n])=>'<div class="metric"><span>'+label+'</span><strong>'+n+'<small>건</small></strong></div>').join('');
 }
 function updateFilters(){const h=listHash();history.replaceState(null,'',h);lastList=h;renderRows();}

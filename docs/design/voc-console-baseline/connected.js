@@ -222,7 +222,7 @@ if(window.VOC_TOKEN) {
     try{const data=await api('/api/console');teamUrls=data.preview_team_urls||{};viewerAccount=data.viewer_account||'';importControls(data);window.VocTimesaleWorkspace?.sync(data.timesale_demo);const changed=JSON.stringify(data.cases)!==JSON.stringify(connectedRows);if(!initial&&!changed)return;connectedRows=data.cases;originalLoad();fillFilters();
       document.querySelector('.notice').textContent=window.VOC_STAFF_SESSION
         ?'로그인 · '+data.author+' · '+data.team+(data.viewer_role&&data.viewer_role!=='STAFF'?' · '+data.role_label:'')
-        :'가상 문의 시험 · '+data.author+' / 서버가 담당 권한을 확인합니다. 기존 시안 기록과 새 접수 기록을 함께 표시합니다.';
+        :data.timesale_demo?'로컬 가상 업무 시연 · '+data.team:'가상 문의 시험 · '+data.author+' / 서버가 담당 권한을 확인합니다. 기존 시안 기록과 새 접수 기록을 함께 표시합니다.';
       $('role').setAttribute('aria-label',window.VOC_STAFF_SESSION?'내 소속 팀':'연결된 담당 팀');$('role').disabled=true;$('role').innerHTML=options([data.team]);$('role').closest('label').firstChild.textContent=window.VOC_STAFF_SESSION?'내 소속 팀 ':'연결된 담당 팀 ';
       if(initial)route();else if(!$('list-view').hidden)renderRows();else if(changed&&location.hash.startsWith('#case/')){
         const detail=$('detail-view');
