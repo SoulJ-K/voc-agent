@@ -18,6 +18,9 @@ final class ResolutionWorkflow implements AutoCloseable {
     @FunctionalInterface interface CaseReader { JsonArray query(String selected) throws Exception; }
     private final CaseReader caseReader;
     private final SalesforcePortalIntake portalIntake;
+    private String timesaleSalesforceTag;
+    private Map<String,String> timesaleSalesforceProducts=Map.of();
+    private final Map<String,String> timesaleSalesforceClaims=new HashMap<>();
     private final ConcurrentMap<String,ResolutionRunLease> runs=new ConcurrentHashMap<>();
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(12));
 
@@ -262,6 +265,31 @@ final class ResolutionWorkflow implements AutoCloseable {
         return submitReviewed(actor,payload,null);
     }
 
+    /** Host-only admission for a bounded new fictional Salesforce cohort; unrelated intake is unchanged. */
+    synchronized void bindSalesforceTimesale(String tag,Map<String,String> products)throws Exception {
+        active();VocIntake.require(tag!=null&&tag.matches("FASHION-TRIAL-[A-Z0-9]{8,32}")&&products!=null&&!products.isEmpty()&&products.size()<=100,"승인된 Salesforce 행사 태그와 최대 100개 원문이 필요합니다");
+        for(var entry:products.entrySet())VocIntake.require(entry.getKey()!=null&&!entry.getKey().isBlank()&&entry.getKey().length()<=4000&&Set.of("TS-KNIT","TS-DENIM").contains(entry.getValue()),"승인한 행사 원문과 상품 연결이 필요합니다");
+        VocIntake.require(timesaleSalesforceTag==null||timesaleSalesforceTag.equals(tag)&&timesaleSalesforceProducts.equals(products),"Salesforce 행사 수집 범위는 한 번만 고정합니다");
+        timesaleSalesforceTag=tag;timesaleSalesforceProducts=Map.copyOf(products);
+    }
+    private boolean scopedTimesaleSalesforce(JsonObject original){
+        if(timesaleSalesforceTag==null||!optional(original,"Subject").startsWith("["+timesaleSalesforceTag+"] "))return false;
+        String body=optional(original,"Description"),sourceId=value(original,"Id");
+        VocIntake.require(timesaleSalesforceProducts.containsKey(body),"행사 태그의 원문이 승인된 100건 범위와 다릅니다");
+        VocIntake.require(optional(original,"ContactId").isEmpty()&&optional(original,"SuppliedEmail").isEmpty(),"실제 연락처가 연결된 문의는 가상 행사 수집에 사용할 수 없습니다");
+        String prior=timesaleSalesforceClaims.putIfAbsent(body,sourceId);VocIntake.require(prior==null||prior.equals(sourceId),"같은 행사 원문에 서로 다른 Salesforce 문의가 있어 중복 집계를 보류합니다");return true;
+    }
+    private static boolean timesaleSource(JsonObject row){
+        return "LOCAL_TIMESALE_SIMULATION".equals(optional(row,"source"))||"SALESFORCE_TIMESALE".equals(optional(row,"source"))&&row.has("timesale_salesforce")&&row.has("crm_source")&&row.getAsJsonObject("timesale_salesforce").get("case_id").equals(row.getAsJsonObject("crm_source").get("Id"));
+    }
+    JsonObject salesforceTimesaleOriginal(JsonObject original)throws Exception {
+        var actor=actor("crm-intake");return change(actor,()->{
+            VocIntake.require(scopedTimesaleSalesforce(original),"현재 Salesforce 행사 수집 범위가 아닙니다");String id=crmIdentity(value(original,"Id"));var row=read(id);
+            VocIntake.require(timesaleSource(row)&&row.has("timesale_finding")&&value(row,"body").equals(value(original,"Description"))&&value(row,"crm_subject").equals(value(original,"Subject"))&&!row.has("source_hold")&&!row.has("source_pending")&&!row.has("source_missing"),"기존 수집기가 확인한 동일 Salesforce 문의 원본이 필요합니다");
+            var result=row.getAsJsonObject("timesale_finding").deepCopy();result.addProperty("case_identity",id);result.addProperty("source_case_id",value(original,"Id"));result.addProperty("case_number",value(original,"CaseNumber"));result.addProperty("customer_key",value(row,"customer"));return result;
+        });
+    }
+
     /** Host-only bridge for the isolated fictional campaign. Original cases and drafts stay separate. */
     JsonObject receiveTimesale(Actor customer, String submission, String original, JsonObject finding) throws Exception {
         VocIntake.require(customer.isCustomer() && original != null && !original.isBlank() && original.length() <= 4000,
@@ -295,7 +323,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         return change(staff,()->{
             VocIntake.require(!staff.isCustomer() && staff.team().equals(ResolutionAgent.Team.CATALOG.label),"가상 이슈 조사 담당 권한이 필요합니다");
             var row=read(id);var prior=row.getAsJsonObject("timesale_finding");
-            VocIntake.require("LOCAL_TIMESALE_SIMULATION".equals(optional(row,"source")) &&
+            VocIntake.require(timesaleSource(row) &&
                 prior.get("report_id").equals(finding.get("report_id")) && prior.get("campaign_id").equals(finding.get("campaign_id")) &&
                 prior.get("product_id").equals(finding.get("product_id")) && "LIVE_LLM".equals(value(finding,"engine")),"실제 AI 결과와 원래 문의 연결이 다릅니다");
             boolean same=prior.has("request_fingerprint")&&prior.get("request_fingerprint").equals(finding.get("request_fingerprint"));
@@ -305,8 +333,8 @@ final class ResolutionWorkflow implements AutoCloseable {
                 row.getAsJsonObject("staff_task").addProperty("body","실제 AI의 공통 이슈 분석과 근거를 확인한 뒤 처리 규칙을 판단해 주세요.");
                 status(row,"WAITING_TEAM","실제 AI가 원문의 의미를 읽고 공통 이슈에 연결했습니다. 유효한 회사 대응 규칙을 확인합니다.");save(row);
             } else if(finding.get("group_key").getAsString().isEmpty()) {
-                row.remove("staff_task");event(row,"AI_SEPARATE","실제 AI가 이 공통 이슈와 구분했습니다. 기존 개별 문의 조사로 이어갑니다.");
-                enqueue(row,actor(value(row,"customer")));
+                row.remove("staff_task");if(row.has("timesale_salesforce")){row.remove("timesale_salesforce");row.remove("source");}event(row,"AI_SEPARATE","실제 AI가 이 공통 이슈와 구분했습니다. 기존 개별 문의 조사로 이어갑니다.");
+                enqueue(row,row.has("crm_source")?actor("crm-intake"):actor(value(row,"customer")));
             } else {
                 row.getAsJsonObject("staff_task").addProperty("body","실제 AI가 다른 공통 문제로 구분했습니다. 별도 담당 판단이 필요합니다.");
                 status(row,"WAITING_TEAM","다른 공통 이슈로 구분했습니다. 현재 행사 이슈에 강제로 합치지 않습니다.");save(row);
@@ -320,7 +348,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         return change(staff,()->{
             VocIntake.require(!staff.isCustomer() && staff.team().equals(ResolutionAgent.Team.CATALOG.label),"가상 전시운영 담당자 권한 필요");
             var row=read(id);requireVisible(row,staff);
-            VocIntake.require("LOCAL_TIMESALE_SIMULATION".equals(optional(row,"source")) &&
+            VocIntake.require(timesaleSource(row) &&
                 "RESOLVED".equals(value(proof,"status")) && proof.get("rule_version").getAsInt()>0,
                 "같은 가상 행사 문의의 승인 규칙과 해결 증거가 필요합니다");
             var binding=row.getAsJsonObject("timesale_finding");
@@ -631,8 +659,15 @@ final class ResolutionWorkflow implements AutoCloseable {
             save(row);
             return project(row,actor);
         }
-        status(row,"RECEIVED","문의 원문을 접수했습니다. 자동 조사 순서를 기다립니다.");
-        enqueue(row,actor);
+        if(scopedTimesaleSalesforce(original)) {
+            String product=timesaleSalesforceProducts.get(body);row.addProperty("source","SALESFORCE_TIMESALE");assignTeam(row,ResolutionAgent.Team.CATALOG.label);
+            var binding=json("engine","LIVE_LLM_PENDING","report_id",id,"campaign_id","TS-WINTER","product_id",product);binding.addProperty("pending",true);row.add("timesale_finding",binding);
+            row.add("timesale_salesforce",json("case_id",sourceId,"case_number",value(original,"CaseNumber"),"run_tag",timesaleSalesforceTag));
+            row.add("staff_task",json("id",UUID.randomUUID().toString(),"kind","TIMESALE_RULE","state","WAITING","target",ResolutionAgent.Team.CATALOG.label,"body","실제 AI의 의미 분류와 공통 이슈 확인을 기다립니다."));
+            status(row,"RECEIVED","Salesforce 원문을 접수했습니다. 공통 이슈 AI의 의미 확인을 기다립니다.");save(row);
+        } else {
+            status(row,"RECEIVED","문의 원문을 접수했습니다. 자동 조사 순서를 기다립니다.");enqueue(row,actor);
+        }
         SalesforceCaseCatalog.invalidate(root);
         return project(row,actor);
     }
@@ -823,6 +858,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                     String name = path.getFileName().toString();
                     if (!name.matches("[0-9a-f-]{36}\\.json")) continue;
                     var row = read(name.substring(0,36));
+                    if(row.has("timesale_salesforce"))continue;
                     boolean activated=activateSource(actor,row);
                     if ((row.has("auto_intake")||activated||row.has("source_resume")) && value(row,"status").equals("RECEIVED") && !ResolutionOperations.stopped(row) && !row.has("source_hold"))
                         if(row.has("model_phase")&&WorkLedger.integer(row,"model_phase")>=3){status(row,"HELD","문의별 조사 재개 한도에 도달했습니다. 현재 원문·조치·호출 기록을 보존하고 담당자 확인을 기다립니다.");save(row);}
@@ -2352,11 +2388,13 @@ final class ResolutionWorkflow implements AutoCloseable {
         current(actor);active();var row=read(id);requireVisible(row,actor);
         var result=json("case_identity",value(row,"id"),"status",value(row,"status"),"source",optional(row,"source"));
         result.addProperty("customer_key",value(row,"customer"));
+        if(row.has("timesale_salesforce")){result.add("salesforce_case_id",row.getAsJsonObject("timesale_salesforce").get("case_id").deepCopy());result.add("salesforce_case_number",row.getAsJsonObject("timesale_salesforce").get("case_number").deepCopy());}
         var replies=new JsonArray();
         if(row.has("public_replies"))for(var raw:row.getAsJsonArray("public_replies")){
             var reply=raw.getAsJsonObject().deepCopy();reply.remove("account");replies.add(reply);
         }
         result.add("public_replies",replies);result.addProperty("public_reply_count",replies.size());
+        if(row.has("salesforce_reply_receipts")&&!row.getAsJsonArray("salesforce_reply_receipts").isEmpty())result.add("salesforce_receipt",row.getAsJsonArray("salesforce_reply_receipts").get(row.getAsJsonArray("salesforce_reply_receipts").size()-1).deepCopy());
         result.addProperty("can_public_reply",canPublicReply(row,actor));
         String draft=row.has("draft")&&!row.get("draft").isJsonNull()?row.get("draft").getAsString():"";
         result.addProperty("draft",draft);
@@ -2378,13 +2416,17 @@ final class ResolutionWorkflow implements AutoCloseable {
         return result;
     }
 
-    JsonObject publicReply(Actor actor,JsonObject payload) throws Exception {
+    JsonObject publicReply(Actor actor,JsonObject payload) throws Exception {return recordPublicReply(actor,payload,null);}
+    JsonObject publicReplyFromSalesforceTimesale(Actor actor,JsonObject payload,JsonObject receipt)throws Exception {return recordPublicReply(actor,payload,Objects.requireNonNull(receipt));}
+    private JsonObject recordPublicReply(Actor actor,JsonObject payload,JsonObject externalReceipt) throws Exception {
         VocIntake.fields(payload,"case_identity","id","body");
         String id=value(payload,"id"),body=value(payload,"body").strip();
         VocIntake.require(UUID.fromString(id).toString().equals(id) && !body.isBlank() && body.length()<=2000,"댓글 내용 필요");
         return change(actor,()->{
             var row=read(value(payload,"case_identity"));
             VocIntake.require(canPublicReply(row,actor),"현재 담당자의 고객 답변 권한 필요");
+            if(row.has("timesale_salesforce"))VocIntake.require(externalReceipt!=null&&NextAction.bool(externalReceipt,"registered")&&NextAction.bool(externalReceipt,"published")&&NextAction.bool(externalReceipt,"result_recorded")&&value(externalReceipt,"case_id").equals(value(row.getAsJsonObject("crm_source"),"Id"))&&value(externalReceipt,"request_id").equals(id)&&value(externalReceipt,"body").equals(body)&&value(externalReceipt,"comment_id").matches("00a[A-Za-z0-9]{15}")&&value(externalReceipt,"result_comment_id").matches("00a[A-Za-z0-9]{15}"),"원래 Salesforce 문의의 공개 답변·결과 기록 재조회 확인이 필요합니다");
+            else VocIntake.require(externalReceipt==null,"다른 문의의 Salesforce 결과를 연결할 수 없습니다");
             var replies=row.has("public_replies")?row.getAsJsonArray("public_replies"):new JsonArray();
             for(var raw:replies) {
                 var reply=raw.getAsJsonObject();
@@ -2394,7 +2436,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                 }
             }
             replies.add(json("id",id,"body",body,"account",actor.key(),"author",actor.author(),"team",actor.team(),"at",Instant.now().toString()));
-            row.add("public_replies",replies);save(row);
+            row.add("public_replies",replies);if(externalReceipt!=null){if(!row.has("salesforce_reply_receipts"))row.add("salesforce_reply_receipts",new JsonArray());row.getAsJsonArray("salesforce_reply_receipts").add(externalReceipt.deepCopy());}save(row);
             return project(row,actor);
         });
     }
