@@ -1,0 +1,432 @@
+{
+  "checked_at": "2026-12-08T02:35:28.096938+00:00",
+  "base_commit": "dda5ae4bef7e9c6d86d4271ddbf3c10d83393527",
+  "scope": "Existing Salesforce full catalog and registered staff workspace with local timesale detection, self Slack notification, approval and bulk replies.",
+  "source_preservation": {
+    "original_checkout_files": 368,
+    "copied_runtime_files": 1918,
+    "existing_case_files": 158,
+    "existing_case_files_byte_identical": true,
+    "staff_directory_byte_identical": true,
+    "original_active_server_not_restarted": true,
+    "original_auto_poll_state_may_advance_independently": true
+  },
+  "automated_verification": {
+    "strict_compilation_exit": 0,
+    "java_suites": 44,
+    "commands": [
+      {
+        "name": "compile",
+        "exit": 0,
+        "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "TimesaleIntegratedRuntimeTest",
+        "exit": 0,
+        "output_sha256": "2383763d51bbfc3b7e96ffdb0bee1b825f22d37acd7c370c5431b8ebaffb382e"
+      },
+      {
+        "name": "SalesforceCaseCatalogTest",
+        "exit": 0,
+        "output_sha256": "a3fbdee26c64500c01a4bbe4559d9e46230a2c32fb8225c1c112b68a14ac4200"
+      },
+      {
+        "name": "StaffOriginalReadTest",
+        "exit": 0,
+        "output_sha256": "285a1cb35fd0df21ae4b2958f9a853a1b8aa714795257e137f7ff608ac1c6eca"
+      },
+      {
+        "name": "CaseEvidenceSourceTest",
+        "exit": 0,
+        "output_sha256": "20b570c611ec036b5ebd77bc12409aee266f21487b043f392592e0abcb07fe21"
+      },
+      {
+        "name": "CaseEvidenceWorkflowTest",
+        "exit": 0,
+        "output_sha256": "f2cd90d03a8f89048821c45e9a05b37afa1faba8841bbb0f6fbfb219f2df27da"
+      },
+      {
+        "name": "HistoricalBackfillTest",
+        "exit": 0,
+        "output_sha256": "1810b55b38a0ad06307bc7755b8e76a9608b764b8fb777524bafaf91784d5c35"
+      },
+      {
+        "name": "HistoricalFeedbackTest",
+        "exit": 0,
+        "output_sha256": "cedf2b38095482693b2fd827bfc93c091ef3c9f01f5259f2e1afd086888d63ed"
+      },
+      {
+        "name": "LiveConsoleRuntimeTest",
+        "exit": 0,
+        "output_sha256": "7fb791b2d0d89de7ca5c06fbdc3f0fb7894c6705f9238f589118498eff71c72c"
+      },
+      {
+        "name": "TimesaleWorkspaceTest",
+        "exit": 0,
+        "output_sha256": "7771e07d33c4fc185200e9e286891e8878944ff75f23be24bc5be2d739cd7f56"
+      },
+      {
+        "name": "TimesaleSlackTest",
+        "exit": 0,
+        "output_sha256": "e6f116551a5a20a79220967d1b3ab8145faacb96ff88cff25fcba0f2d91b94bb"
+      },
+      {
+        "name": "TimesaleSlackBoundaryTest",
+        "exit": 0,
+        "output_sha256": "8badaaca39589d608f11c2c05312bb4b3fb8556230a626bd9078980c66320c0c"
+      },
+      {
+        "name": "TimesaleSlackBootstrapTest",
+        "exit": 0,
+        "output_sha256": "98c18ce366c03bb8e062e5a14b1711dc3e5a8bc7ae2c27147008e5b79961c0d0"
+      },
+      {
+        "name": "TimesalePresentationTest",
+        "exit": 0,
+        "output_sha256": "9299c7e10be031d462270269e4571133e4285729e24e23db5c5bea16f9706468"
+      },
+      {
+        "name": "TimesaleAiCompactTest",
+        "exit": 0,
+        "output_sha256": "ff60c61c6263ffc3a49d003a515423aa92b8252006c5bf6ebf327a1a06e03732"
+      },
+      {
+        "name": "TimesaleFastProfileTest",
+        "exit": 0,
+        "output_sha256": "c02c79def9e445515a504715b437c7de70840dba68cd1694b6a52e795eb86fe7"
+      },
+      {
+        "name": "TimesaleBulkReplyTest",
+        "exit": 0,
+        "output_sha256": "c97217c5aa0f13922adb66453740b3a5bdc1dbced424d8e31262a91040ca320f"
+      },
+      {
+        "name": "TimesaleBulkBoundaryTest",
+        "exit": 0,
+        "output_sha256": "65be46557b29bef9ca0746182f6605a766faee699c9f8b4760482c4580576deb"
+      },
+      {
+        "name": "TimesalePublicReplyTest",
+        "exit": 0,
+        "output_sha256": "31ceafff34ff8090fd80b04278444b0f18ca0c1f0b7731429f38937be0086661"
+      },
+      {
+        "name": "TimesaleCustomerReplyBoundaryTest",
+        "exit": 0,
+        "output_sha256": "1db8b9afc558ec80c545f81b6ead5e1f8af21fdc24a3aa3ce85c12b3151f3de9"
+      },
+      {
+        "name": "TimesaleAutomationTest",
+        "exit": 0,
+        "output_sha256": "0ae99b6ae12ef72d6a0c374b4e29a0f5f4b78937f46f1b1869128daedb35df01"
+      },
+      {
+        "name": "TimesaleApprovalBoundaryTest",
+        "exit": 0,
+        "output_sha256": "2e34d5a49c6db1476baea8cf868050f180b229708076dbd166fd797e5df3b203"
+      },
+      {
+        "name": "TimesaleStreamingTest",
+        "exit": 0,
+        "output_sha256": "a04b80f599a23dd971413307682cadeeae14495a8d92a492d9c199efee4f34e5"
+      },
+      {
+        "name": "TimesaleStateStoreTest",
+        "exit": 0,
+        "output_sha256": "88bbbd2054570e436a5bf85e6d04beeedb913ad43d7b1b29d90f26a3bdf15126"
+      },
+      {
+        "name": "TimesaleAiTest",
+        "exit": 0,
+        "output_sha256": "bb29377a1e526407a1428395299e2939d0d01ed62c1baf8dfb3e28688619a01c"
+      },
+      {
+        "name": "TimesaleCorpusTest",
+        "exit": 0,
+        "output_sha256": "5a2231ceb1f54a41532046a964ed3295697cd8385f7314fc6679a354948f6ee4"
+      },
+      {
+        "name": "TimesaleAiFlowTest",
+        "exit": 0,
+        "output_sha256": "573c4cd8e1f421b400d4b0ed213233d6c077f80bfb60259b1e771523c12aeb23"
+      },
+      {
+        "name": "TimesaleDetectorTest",
+        "exit": 0,
+        "output_sha256": "6c215593b903af14f1c6f700d2574fc54891b5bce93100796561fda7a47421d0"
+      },
+      {
+        "name": "TimesaleRulesTest",
+        "exit": 0,
+        "output_sha256": "c2ef741e02bfbe94e7da0e0a5c14995365749433f7004346ffd2e4f233e718b3"
+      },
+      {
+        "name": "TimesaleFlowTest",
+        "exit": 0,
+        "output_sha256": "d256c35c500f3a87055be23b55a55c975b0fd3058bbc427be4aee3be5a6ccdf8"
+      },
+      {
+        "name": "TimesaleHttpTest",
+        "exit": 0,
+        "output_sha256": "610ae7e3897379b5c9c8f9feb8d937d85c21961b3b2fa6cd619f6b1ad02bce0b"
+      },
+      {
+        "name": "TimesaleRecoveryTest",
+        "exit": 0,
+        "output_sha256": "cef40b36748d3de5c91661122706c91eb4772e6e28145fd2c03e52b195d25fcc"
+      },
+      {
+        "name": "ResolutionPortalTest",
+        "exit": 0,
+        "output_sha256": "ab289850ff8b0eab480ec2eb96be06b880219e349957afc03dbee261e07d1597"
+      },
+      {
+        "name": "ConsoleIntakeIntegrationTest",
+        "exit": 0,
+        "output_sha256": "0a9e51c0e6d2cdaf67a4de7bed4c96a258910537d26edb2c95cfb398ff515468"
+      },
+      {
+        "name": "ConsoleConnectedTest",
+        "exit": 0,
+        "output_sha256": "18fb2964c1a832a532b9e0bcfebf96ef0db10c7d30d6f4517a32303fb4a1864a"
+      },
+      {
+        "name": "CustomerIntakeTest",
+        "exit": 0,
+        "output_sha256": "6074bbb41e74692e92ecbf8781dc9a84a47b7b4310dde6114aa3cb85b3419573"
+      },
+      {
+        "name": "StaffManagementTest",
+        "exit": 0,
+        "output_sha256": "a85d6846f37dc71005ee05e6d96079e0e8e6394e8238c0bf7fae6c8a521b0ea9"
+      },
+      {
+        "name": "StaffNotificationsTest",
+        "exit": 0,
+        "output_sha256": "f1b9af0971d810a7bcc0c3c139a565d766e99a8a83ea58a0bc000bd1994e2cbe"
+      },
+      {
+        "name": "MainDevelopmentIntegrationTest",
+        "exit": 0,
+        "output_sha256": "36235b20d5b4d45e5db0d61e70d219526bc8c95418a332d58988d5da48ee2ecf"
+      },
+      {
+        "name": "CaseRevisionTest",
+        "exit": 0,
+        "output_sha256": "c4560c69147e1a6ce9653d264f7d914cc6dae321a6a465dea29ffc8adb97d6ae"
+      },
+      {
+        "name": "ResolutionOperationsTest",
+        "exit": 0,
+        "output_sha256": "ed72d1a8b9df87e7753e7e7a3bd229521ea6964ec2e3c783a92708e98ad04a1f"
+      },
+      {
+        "name": "ResolutionEngineBridgeTest",
+        "exit": 0,
+        "output_sha256": "72143cedd3991481558bade739982bd0d66d37ea9e12f2bb87499c395b16cd32"
+      },
+      {
+        "name": "ServerAiModelTest",
+        "exit": 0,
+        "output_sha256": "d87f5460764232a7ea926405e749f84426550ed69987b12dbab1ee1028370a5e"
+      },
+      {
+        "name": "PublicVocServerTest",
+        "exit": 0,
+        "output_sha256": "1779e8eefe73187c388288f822c6de78016dc09643cbab1c41604d0dd1c9bc49"
+      },
+      {
+        "name": "LocalApiRunnerTest",
+        "exit": 0,
+        "output_sha256": "b1d4477cf9ef6bfc22912ee13cd290688d54cf7755b172fe30944118bf17e0d7"
+      },
+      {
+        "name": "node",
+        "exit": 0,
+        "output_sha256": "e9f028c9ca8d31c8260f60a9ca9447e6094379709be48931409d148f98ebe6b0"
+      }
+    ],
+    "frontend_tests_before_header_correction": 141,
+    "final_frontend_tests": 142,
+    "final_frontend_exit": 0,
+    "final_frontend_output_sha256": "8162537a68981a853fd26dd69d40db19bd8ce518bd8a21f4e0ab9c8d1759c7cf",
+    "subsequent_change": "UI source label only; Java source unchanged from strict compilation and suite run.",
+    "initial_invocation_failures": [
+      {
+        "name": "SyntheticOperationsResultsTest",
+        "reason": "Historical dataset runner requires existing runtime arguments; not a self-contained default test. Removed from default runner; product logic was not changed to mask it."
+      },
+      {
+        "name": "SyntheticOperationsTest",
+        "reason": "Historical dataset runner requires existing runtime arguments; not a self-contained default test. Removed from default runner; product logic was not changed to mask it."
+      }
+    ]
+  },
+  "actual_live_validation": {
+    "Salesforce_catalog_read_count": 149,
+    "existing_local_workflow_records": 158,
+    "new_inquiries": 100,
+    "after_workflow_count": 258,
+    "baseline_example_records_excluded_from_workflow_metrics": 15,
+    "initial_browser": {
+      "new_intake": 0,
+      "issue_tab_hidden": true,
+      "issue_banner_hidden": true,
+      "workflow_count": 158
+    },
+    "real_AI": {
+      "model": "gpt-6.1-sol",
+      "classified": 100,
+      "classification_calls": 13,
+      "analysis_calls": 1,
+      "pending": 0
+    },
+    "Slack": {
+      "initial_confirmed_count": 20,
+      "final_confirmed_count": 100,
+      "accepted_post": true,
+      "same_message_updates": 2,
+      "self_mention_in_all_phases": true,
+      "independent_owner_connector_read_verified": true,
+      "product_bot_independent_read": "UNAVAILABLE; UI retains distinction between accepted send and independent read",
+      "posted_at": "2026-12-08T02:28:53.368373Z",
+      "last_inquiry_received_at": "2026-12-08T02:29:06.318310Z",
+      "posted_while_inquiries_were_arriving": true
+    },
+    "approval_and_automation": {
+      "state": "COMPLETED",
+      "started_at": "2026-12-08T02:30:11.099266Z",
+      "completed_at": "2026-12-08T02:30:12.252768Z",
+      "last_error": "",
+      "rule_version": 1,
+      "confirmed_count": 100,
+      "resolved_count": 100,
+      "draft_count": 100,
+      "pending_ai_count": 0,
+      "verified_rule_version": 1
+    },
+    "bulk_customer_audit": {
+      "inquiries": 100,
+      "registered": 100,
+      "products": {
+        "소프트 립 니트": 52,
+        "스트레이트 데님": 48
+      },
+      "failures": 0,
+      "automation": {
+        "state": "COMPLETED",
+        "started_at": "2026-12-08T02:30:11.099266Z",
+        "completed_at": "2026-12-08T02:30:12.252768Z",
+        "last_error": "",
+        "rule_version": 1,
+        "confirmed_count": 100,
+        "resolved_count": 100,
+        "draft_count": 100,
+        "pending_ai_count": 0,
+        "verified_rule_version": 1
+      }
+    },
+    "staff_login": {
+      "accounts": 13,
+      "all_authenticated": true,
+      "all_catalog_counts": 149,
+      "roles": {
+        "STAFF": 6,
+        "ADMIN": 1,
+        "TEAM_LEAD": 6
+      },
+      "admin_only_control": true
+    },
+    "browser_verified": [
+      "Existing full catalog list",
+      "Slack pinned link opens same authenticated workspace control iframe",
+      "Rule approval triggers completed 100-case verification and drafts",
+      "Edited per-product bulk preview then 100 registered, zero remaining",
+      "Knit customer inquiry auto-displays one reply at 28000",
+      "Denim customer inquiry displays one reply at 41300",
+      "Search filter preserved across list/control navigation",
+      "Existing Salesforce inquiry original and draft controls displayed"
+    ],
+    "product_prices": {
+      "TS-KNIT": {
+        "count": 52,
+        "before": 40000,
+        "after": 28000
+      },
+      "TS-DENIM": {
+        "count": 48,
+        "before": 59000,
+        "after": 41300
+      }
+    },
+    "not_executed": [
+      "Salesforce writes",
+      "Real payments/refunds",
+      "Customer email/SMS",
+      "Original historical engine actions",
+      "Original production server replacement",
+      "Deployment or main merge"
+    ]
+  },
+  "source_sha256": {
+    "data/synthetic-operations/v001/bindings.json": "d4406ee73f778fe4fb317efc8c58a7c8a32fbea2c97e2dc6940e78a21e1cbc5c",
+    "data/synthetic-operations/v001/manifest.json": "198134b5b976b7439a1472222cda236857d1592abf255faaae622f62247a614c",
+    "data/synthetic-operations/v001/records.json": "b04fc2b33941865bcd412d8c725bab032d1df06390ae64a95c67e5ce781f6478",
+    "data/synthetic-operations/v002/bindings.json": "27874642a25eb2917d9ba1c4485f1d56910ac159b81083a59a59930121f37a67",
+    "data/synthetic-operations/v002/manifest.json": "2d7bf6bf951f751ecc10a82723bc317b77f6f53638189e5ee6918a262182b525",
+    "data/synthetic-operations/v002/records.json": "c5aafdc63bee4b0dc145ce1e1c91f1a323c01b7941b8c617de9a3224290410dc",
+    "docs/design/voc-console-baseline/app.js": "c77155ac3ea3cb1a91bfc326556b0e5c9724e7b783ea144f65f393ba5d08b1e1",
+    "docs/design/voc-console-baseline/connected.js": "2a396c79c979afe757cbc7044e5b064acc0d488197a857a23631ee2c06333de8",
+    "docs/design/voc-console-baseline/index.html": "1f4770b6be6029e89b25e9c1b2e59a0e6aff93ba65429e7109779baaa79aa13f",
+    "docs/design/voc-console-baseline/model.js": "7c1100d4d08a919c0070c0240d4a2a8ea46d0942e55d1cc9c220e230ca295ce2",
+    "docs/design/voc-console-baseline/model.test.cjs": "3fba85014f1d30ad0608d36ff63903486e7776eef4ff5ba04008ba873f756995",
+    "docs/design/voc-console-baseline/styles.css": "1445c8308077f5807e65726accb017f2ccd404efa29abcfcf0adbdf24bbc36f7",
+    "docs/design/voc-console-baseline/timesale-workspace.js": "f4a355ea37432dde80eadc190af7562e1477d78e59556a86aa7ea0c7d8823d54",
+    "docs/development/salesforce-full-catalog.md": "1620efe7451d518b42ccad9a63e9d1bea601cb9f3a537bd701e8f28374b48b51",
+    "docs/development/timesale-local-demo.md": "ace9d30e9b60d5f336cf5fc22613dd09d9ee9e279c521b727e85229e93c1ef4c",
+    "tools/voc-intake/build-synthetic-operations.py": "33b221d936e3296906254e3565f30623ee51d3ea5a266f39f6b0df2aededccc8",
+    "tools/voc-intake/run-console-connected.sh": "bf5d1134f3d60e6176945d63166dd394f52cbe1f4c4ac79616bd031db4318fac",
+    "tools/voc-intake/run-timesale-integrated.sh": "65c3ede3e8d844fcdaa0b8e9a793dd7db891dbcb6e3bceb6e7fc476f6657cef0",
+    "tools/voc-intake/simulation_source_updates.py": "411e1689021f5cdedbc60e2ea40b48a9da23fa1aa8fbc680715a317f182a783e",
+    "tools/voc-intake/simulation_specs.py": "aced96a292eea5967343a2fffb1e2b9a228c3734668db41941287fe2c29b1e39",
+    "tools/voc-intake/src/InquiryPortal.java": "6ee43c82d8e70e3b0f0f119bf037c7f26bdb5c5f8548d438f76aab082bda3ec3",
+    "tools/voc-intake/src/ResolutionAgent.java": "7c883fe5fbe5487196266cc0c231cf7ec2e6fab9b073506f41c3db1c996752f5",
+    "tools/voc-intake/src/ResolutionInvestigation.java": "88418330397787ab78a78ef475495ca214a4ceb0f8f0fb127578e508e26f4f16",
+    "tools/voc-intake/src/ResolutionSources.java": "1e7b894b6a477f54bbbdbc458a13590abe3d4542acd6750a76a0bc8eb01d95a9",
+    "tools/voc-intake/src/ResolutionWorkflow.java": "956b4dba56e41bc68a22eadddc4ec61d75ffa60b1c8feb373fea2b650deda7ca",
+    "tools/voc-intake/src/SalesforceCaseCatalog.java": "bd5e2e9c26d3585649e45e25509a034296ef082c56be31b1d175803a7d4956d8",
+    "tools/voc-intake/src/SalesforceCaseEvidence.java": "5487e8fd59ee56f66fd033c039277738f1b243140253b1a27be83349b267543e",
+    "tools/voc-intake/src/SalesforceHistoricalBackfill.java": "1ccf45631827d056329b4065da8bf1ba030982d3f92da4902819c1ee5b52a16d",
+    "tools/voc-intake/src/SalesforcePortalIntake.java": "712bf5fbe7196d4e5ab6071965b20bbd7081f60f5540a9f89c229d06753f4d49",
+    "tools/voc-intake/src/SalesforceSourceReviewRunner.java": "7de2e2c9f962c958c95c36659e1d78ed24dacccf2dfdc7567616069597851e27",
+    "tools/voc-intake/src/StaffLogin.java": "eeee37dcff2f4f570552a18114d27a28d6de3d4cc3184921249c9098cf40e5d9",
+    "tools/voc-intake/src/SyntheticOperations.java": "3e52d93c567479ed4cb713608b558b10359273e49dc66069ff3d5ff7ce095055",
+    "tools/voc-intake/src/SyntheticOperationsRunner.java": "3c2eb7dddd6c8e1d717e9fe1af90721ba599b467196b8852f724b5d5d74ead74",
+    "tools/voc-intake/src/TimesaleDemoApp.java": "bbab53c8d2e4f73c766c58b7e847b561fb1851762f5909ff3adac2fd7e7dbbb9",
+    "tools/voc-intake/src/TimesaleIntegratedRuntime.java": "dc6091d4dea10a1b2b135ff0970a2e146391690ccc44dab84cb2b5e9945fc399",
+    "tools/voc-intake/src/VocConsoleApp.java": "a2b84d3ad1c1fca682417a6fecfe81e2c7e7b75b247e12385e6bc66c3aa027ad",
+    "tools/voc-intake/test-inquiry-portal.sh": "fc4bc6a5a4bab9d1b46d5b6959370e30507ecce0b790c9a37ea65f4723da848e",
+    "tools/voc-intake/test/CaseEvidenceSourceTest.java": "b814d3d0593255fe7014cac6db57632e651856cb9462483ad770c7ce7e28ba77",
+    "tools/voc-intake/test/CaseEvidenceWorkflowTest.java": "ad70aa9803b65cf1edf84b6a764055ea9386a5a2725de42585213e20700459c7",
+    "tools/voc-intake/test/ConsoleConnectedTest.java": "d77234a965abeb00b24603285d505c7764893b62bf2c31d421055033ba5a7f86",
+    "tools/voc-intake/test/ConsoleContractTest.cjs": "403718e8457b68f3753e3651aa7a25445117cd765074f71f1f97bb2f3f33a1f6",
+    "tools/voc-intake/test/HistoricalBackfillTest.java": "1155c465644214867d742bab7adc0678fccaa96c0be4dcf676bba2ad4f4bf99e",
+    "tools/voc-intake/test/HistoricalFeedbackTest.java": "48df09ff1a070a2d56a8e0295afefe82f223db784957f09705b9fb7733cc3df2",
+    "tools/voc-intake/test/LiveConsoleRuntimeTest.java": "d1b207423bf5fb787d1952020de0953b23a00da5ba1e52ac1952c1ac938b3818",
+    "tools/voc-intake/test/SalesforceCaseCatalogTest.java": "fee64135839094fafb6a0f188341f8f81e76127eb45731e52a3bf8b26fdc186d",
+    "tools/voc-intake/test/SalesforceCatalogPreview.java": "b74964191724d15fcaf1e76e84f23ed7ed1adb238f0fc2dbe1e71ef7f8eb5ff4",
+    "tools/voc-intake/test/SalesforcePortalIntakeTest.java": "77ef30383b2a008bdf371897bf6447cc7a33810e84d9d76b27c7463afe21d33b",
+    "tools/voc-intake/test/ServerCatalogLoadingUiTest.cjs": "34ba6ca09d8dc0cbf5ff87a9a969bc324c37a916c7fa8c7dfa9fd20de5abde5e",
+    "tools/voc-intake/test/StaffLoginDestinationUiTest.cjs": "842b50ccc81ed0476bdba66495f5b46c7a830120c6d0e555ff3743376c3cf4f8",
+    "tools/voc-intake/test/StaffManagementTest.java": "0f62601217deeba2edb8e11face0f6ef1a47fbae8c847b70a33ca1f28e64b204",
+    "tools/voc-intake/test/StaffOriginalReadTest.java": "adcc8941fcae2fb01295a58f4289b170139230a76799a066e4598d2d9f7e5e91",
+    "tools/voc-intake/test/SyntheticOperationsResultsTest.java": "9e2dce5857a62280e6fb9e2b31057431b6be456d2b0365a3aaef654f862ada92",
+    "tools/voc-intake/test/SyntheticOperationsTest.java": "af123a612f00bb730067bbf492213634b1e26b42e1f4cc9d9df4f698ec502b30",
+    "tools/voc-intake/test/TimesaleIntegratedRuntimeTest.java": "ebe9a1bb4dd1e3cb1dceff0d03856d0ae043a60760a01d60ffbbe6e8671892c9",
+    "tools/voc-intake/ui/customer-storefront.js": "d6f0cf9e9041746c97b1f2d4a285addd9d08ed8318df7388261f1f688ad25664",
+    "tools/voc-intake/ui/staff-login.html": "a3431052cb3375ef126485997f488460079914ad102d5540581d74697484e560",
+    "tools/voc-intake/ui/team-workspace.html": "7b67124abe0e6da2da30f7090a84e67243d67540aa4f2c556bc1b09f166d9eee",
+    "tools/voc-intake/verify-timesale-local.sh": "888dcece1405a9042a10c80022afae1369af528c49c83a769571aaff4b906ccf"
+  },
+  "privacy": "No credentials, personal Slack IDs, screenshots, raw responses or runtime approvals included."
+}

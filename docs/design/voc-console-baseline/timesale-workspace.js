@@ -1,0 +1,74 @@
+'use strict';
+// Host-enabled local demo only. The original VOC list remains the landing page.
+(function () {
+  const node=id=>document.getElementById(id);
+  let current=null,armed='',userSorted=false,receivedSeen=false,preparation=null,prepared=false;
+  const runPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+  function matches(meta){
+    if(!meta||meta.enabled!==true||!runPattern.test(meta.run_id||''))return false;
+    const pins=new URLSearchParams(location.search).getAll('run_id');
+    return pins.length===0||pins.length===1&&pins[0]===meta.run_id;
+  }
+  function route(){
+    const view=node('timesale-view'),tab=node('timesale-tab');
+    if(!view||!tab)return false;
+    const active=location.hash==='#timesale'&&confirmedIssue(current)&&current.can_manage!==false;
+    view.hidden=!active;tab.removeAttribute('aria-current');
+    if(!active)return false;
+    node('list-view').hidden=true;node('detail-view').hidden=true;node('all-nav').hidden=false;node('current-view').hidden=true;tab.setAttribute('aria-current','page');
+    const frame=node('timesale-frame'),src='/timesale?embedded=1&run_id='+current.run_id;
+    if(frame.getAttribute('src')!==src){frame.setAttribute('src',src);window.scrollTo?.(0,0);}
+    document.title='타임세일 관제 · VOC 운영실';return true;
+  }
+  function confirmedIssue(meta){return matches(meta)&&meta.urgent===true&&(Number(meta.confirmed_count)||0)>=20;}
+  async function prepare(meta){
+    if(!meta||meta.replay_enabled!==true||prepared)return false;
+    if(preparation)return preparation;
+    preparation=(async()=>{
+      if(!matches(meta))throw Error('다른 실행의 알림 주소입니다. 현재 발표 회차는 다시 시작하지 않았습니다.');
+      const read=await fetch('/api/timesale/presentation/state',{cache:'no-store'});
+      if(!read.ok)throw Error('발표 회차를 확인하지 못했습니다. 새로고침으로 다시 확인해 주세요.');
+      const state=await read.json();
+      if(state.run_id!==meta.run_id||!state.request_token)throw Error('현재 발표 회차가 바뀌었습니다. 새로고침으로 확인해 주세요.');
+      const navigation=window.performance?.getEntriesByType?.('navigation')?.[0]?.type;
+      const pinned=new URLSearchParams(location.search).has('run_id');
+      const mode=pinned&&navigation!=='reload'?'inspect':'replay';
+      const response=await fetch('/api/timesale/presentation/open',{method:'POST',headers:{'Content-Type':'application/json','X-VOC-Token':state.request_token},
+        body:JSON.stringify({document_id:window.crypto.randomUUID(),expected_run:meta.run_id,mode})});
+      if(!response.ok)throw Error('발표 회차의 준비 결과를 확인하지 못했습니다. 자동 재시도하지 않습니다. 새로고침으로 확인해 주세요.');
+      const opened=await response.json();
+      if(!opened.workspace?.enabled||!runPattern.test(opened.workspace.run_id||'')||['FAILED','INTERRUPTED'].includes(opened.presentation?.state))
+        throw Error('새 발표 회차의 준비 상태를 확인하지 못했습니다.');
+      if(mode==='replay')window.history?.replaceState(null,'','/#list');
+      prepared=true;return true;
+    })();
+    return preparation;
+  }
+  async function arm(meta){
+    if(meta.replay_enabled===true||!window.VOC_TOKEN||armed===meta.run_id||meta.auto_start_enabled!==true||meta.phase!=='READY')return;
+    armed=meta.run_id;
+    try{
+      const read=await fetch('/api/timesale',{cache:'no-store'});if(!read.ok)throw Error('신규 문의 수신 상태를 확인하지 못했습니다.');
+      const state=await read.json();if(state.run_id!==meta.run_id||!state.request_token)throw Error('같은 시연 자료인지 확인하지 못했습니다.');
+      const response=await fetch('/api/timesale/presentation/open',{method:'POST',headers:{'Content-Type':'application/json','X-VOC-Token':state.request_token},body:'{}'});
+      if(!response.ok)throw Error('신규 문의 수신을 시작하지 못했습니다.');
+      const scheduled=await response.json();if(['FAILED','INTERRUPTED'].includes(scheduled.presentation?.state))throw Error('신규 문의 수신 연결을 확인해 주세요.');
+    }catch(error){window.tell?.(error.message+' 기존 문의는 계속 확인할 수 있습니다.');}
+  }
+  function sync(meta){
+    const tab=node('timesale-tab'),banner=node('timesale-intake-banner'),status=node('timesale-status');if(!tab||!banner||!status)return;
+    if(!meta||meta.enabled!==true){tab.hidden=true;banner.hidden=true;return;}
+    if(current&&current.run_id!==meta.run_id){node('timesale-frame')?.removeAttribute('src');receivedSeen=false;}
+    current=meta;document.body?.classList.add('has-timesale-workspace');
+    if(node('add-open')&&meta.auto_start_enabled===true)node('add-open').hidden=true;
+    if(!matches(meta)){tab.hidden=true;banner.hidden=false;status.textContent='다른 실행의 알림 주소입니다. 현재 문의를 새로 발생시키지 않았습니다.';return;}
+    const received=Math.max(0,Number(meta.received_count)||0),confirmed=Math.max(0,Number(meta.confirmed_count)||0),first=!receivedSeen&&received>0,detected=confirmedIssue(meta);
+    if(received>0)receivedSeen=true;
+    tab.hidden=!detected||meta.can_manage===false;banner.hidden=!detected;node('timesale-tab-count').textContent=detected?'긴급 · '+confirmed+'건':'';tab.classList.toggle('urgent',detected);
+    status.textContent=detected?'긴급 이슈 감지 · AI가 같은 문제 '+confirmed+'건을 확인했습니다. '+(meta.can_manage===false?'운영 관리자에게 규칙 승인과 고객 답변 확인을 요청해 주세요.':'타임세일 관제 탭에서 대응할 수 있습니다.') :'';
+    if(first&&!userSorted&&node('sort')?.value==='original')node('sort').value='newest';
+    void arm(meta);if(location.hash==='#timesale')route();
+  }
+  node('sort')?.addEventListener('change',()=>{userSorted=true;});
+  window.VocTimesaleWorkspace={prepare,sync,route,receivedCount:()=>current?.enabled===true?Math.max(0,Number(current.received_count)||0):null,metricLabel:()=>current?.enabled===true?'신규 접수':'추가한 시험 문의'};
+})();

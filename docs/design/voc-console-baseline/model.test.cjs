@@ -39,3 +39,20 @@ test('새 문의의 조사 결과를 꾸미지 않음 / 직원별 상세와 행�
 test('깨진 추가 데이터는 거부하고 기존 레코드는 유지',()=>{
   assert.equal(M.combine(seed,[null,{}, {id:'TEST-corrupt'}]).length,15);
 });
+
+test('내 팀 기본 보기와 명시적인 전체 팀 선택·상세 복귀를 구분한다',()=>{
+ const defaults={source:'work',team:'주문팀'};
+ assert.deepEqual(M.initialView('#list',defaults),{source:'work',team:'주문팀'});
+ assert.deepEqual(M.initialView('#list?source=work&team=',defaults),{source:'work',team:''});
+ assert.deepEqual(M.initialView('#list?source=salesforce',defaults),{source:'salesforce',team:''});
+ assert.deepEqual(M.initialView('#list?source=work&team=배송팀',defaults),{source:'work',team:'배송팀'});
+});
+test('실제 문의는 시안과 분리하고 개인 배정 건이 선택한 정렬보다 먼저 온다',()=>{
+ const rows=[{id:'unassigned',team:'주문팀',catalogSource:'local',createdAt:'2026-12-07',priority:'긴급',my_work:true},
+  {id:'mine',team:'주문팀',catalogSource:'local',createdAt:'2026-12-01',priority:'낮음',assignedToMe:true},
+  {id:'other',team:'배송팀',catalogSource:'salesforce'}, {id:'demo',team:'주문팀',catalogSource:'demo'}];
+ const filtered=M.filter(rows,{source:'work',team:'주문팀'});assert.equal(filtered.length,2);
+ for(const sort of ['original','newest','priority'])assert.equal(M.order(filtered,sort)[0].id,'mine');
+ assert.equal(rows[0].id,'unassigned','원래 배열을 변경하지 않음');
+ assert.equal(M.filter(rows,{source:'work'}).length,3);
+});

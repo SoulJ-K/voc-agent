@@ -105,8 +105,8 @@ public final class ConsoleConnectedTest {
             var c=StaffBrowser.signIn(login,payment,pins.get(payment));
             var outside=StaffBrowser.signIn(login,outsider,pins.get(outsider));
             for(int i=0;i<100 && a.row(id).get("status").getAsString().equals("INVESTIGATING");i++)Thread.sleep(25);
-            check(!outside.row(id).get("accessible").getAsBoolean(),"무관한 직원 상세 접근 제한");
-            check(!b.row(id).get("accessible").getAsBoolean(),"태그 전 상대 팀 접근 제한");
+            check(outside.row(id).get("original_only").getAsBoolean(),"무관한 직원은 원문만 열람");
+            check(b.row(id).get("original_only").getAsBoolean(),"태그 전 상대 팀도 원문만 열람");
             var comment=obj("case_identity",id,"id",UUID.randomUUID().toString(),"body","매장 주문 확인을 부탁드립니다.",
                 "target_team","매장운영팀","target_account","");
             b.send("/api/resolution-comment",comment,403);

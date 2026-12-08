@@ -10,7 +10,7 @@ final class InquiryConsole {
         html=html.replace("<link rel=\"stylesheet\" href=\"styles.css\">","<style nonce=\""+token+"\">"+Files.readString(ui.resolve("styles.css"))+"</style>");
         html=html.replace("<script defer src=\"data.js\"></script><script defer src=\"model.js\"></script><script defer src=\"app.js\"></script><script defer src=\"connected.js\"></script>","");
         StringBuilder scripts=new StringBuilder("<script nonce=\""+token+"\">window.VOC_TOKEN='"+token+"';window.VOC_STAFF_SESSION="+signedIn+";</script>");
-        for(String name:new String[]{"data.js","model.js","app.js","connected.js"}) scripts.append("<script nonce=\"").append(token).append("\">").append(Files.readString(ui.resolve(name))).append("</script>");
+        for(String name:new String[]{"data.js","model.js","timesale-workspace.js","app.js","connected.js"}) scripts.append("<script nonce=\"").append(token).append("\">").append(Files.readString(ui.resolve(name))).append("</script>");
         return html.replace("</body>",scripts+"</body>");
     }
 }

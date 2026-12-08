@@ -15,10 +15,12 @@ BUILD="$(mktemp -d "$SCRATCH/portal-build.XXXXXX")"
 SOURCES=(); for source in "$TOOL/src/"*.java; do
   SOURCES+=("$source")
 done
-EXTRA=(); for name in StaffManagementTest SalesforcePortalIntakeTest ConsoleConnectedTest ConsoleIntakeIntegrationTest CustomerIntakeTest SalesforceAutoIntakeTest ResolutionPortalTest StaffSessionTest StaffNotificationsTest TeamQuestionsTest InquiryPortalTest InquiryDashboardTest InquiryWorkspaceTest DisplayPolicyPortalTest DisplayPolicyRoutingTest DisplayPolicyRecoveryTest; do if [[ -f "$TOOL/test/$name.java" ]]; then EXTRA+=("$TOOL/test/$name.java"); fi; done
+EXTRA=(); for name in StaffOriginalReadTest SalesforceCaseCatalogTest StaffManagementTest SalesforcePortalIntakeTest ConsoleConnectedTest ConsoleIntakeIntegrationTest CustomerIntakeTest SalesforceAutoIntakeTest ResolutionPortalTest StaffSessionTest StaffNotificationsTest TeamQuestionsTest InquiryPortalTest InquiryDashboardTest InquiryWorkspaceTest DisplayPolicyPortalTest DisplayPolicyRoutingTest DisplayPolicyRecoveryTest; do if [[ -f "$TOOL/test/$name.java" ]]; then EXTRA+=("$TOOL/test/$name.java"); fi; done
 "$JDK/bin/javac" --add-modules jdk.httpserver --release 21 -Xlint:all -Werror -encoding UTF-8 -cp "$JAR:$ANNOTATIONS" -d "$BUILD" "${SOURCES[@]}" "$TOOL/test/WorkflowTest.java" "$TOOL/test/VocWorkflowTest.java" "$TOOL/test/ScreenReviewTest.java" "$TOOL/test/SalesforceConnectionTest.java" "$TOOL/test/SalesforceDiscoveryTest.java" "$TOOL/test/InquiryCatalogTest.java" "${EXTRA[@]}"
 TEST_ARG=""
 case "${1:-all}" in
+ salesforce-catalog) TESTS=(SalesforceCaseCatalogTest);;
+ staff-originals) TESTS=(StaffOriginalReadTest);;
  staff-management) TESTS=(StaffManagementTest);;
  salesforce-portal) TESTS=(SalesforcePortalIntakeTest);;
  console-connected) TESTS=(ConsoleConnectedTest ConsoleIntakeIntegrationTest);;

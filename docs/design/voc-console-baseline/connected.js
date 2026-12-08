@@ -172,16 +172,53 @@ function collaborationPanel(r){
 }
 // Static preview remains usable. A host-rendered portal provides the token and server authority.
 if(window.VOC_TOKEN) {
-  const baselineDetail=renderDetail,baselineLoad=loadRows;
-  let connectedRows=[],teamUrls={},viewerAccount='',busy=false;
-  const statuses={RECEIVED:'접수',INVESTIGATING:'조사 중',READY:'답변 준비',WAITING_TEAM:'담당자 응답 대기',WAITING_STORE:'담당자 응답 대기',WAITING_APPROVAL:'담당자 응답 대기',WAITING_CUSTOMER:'고객 정보 대기',WAITING_EXTERNAL:'외부 확인 대기',HELD:'확인 필요',RESULT_UNKNOWN:'결과 확인 필요',COMPLETED:'처리 완료',GUIDED:'안내 기록',GUIDANCE_SENT:'가상 안내 수신 확인',PRODUCT_ANSWERED:'상품 근거 확인'};
+  const baselineDetail=renderDetail,baselineLoad=loadRows,baselineRenderRows=renderRows;
+  let catalogInfo=null;
+  let connectedRows=[],teamUrls={},viewerAccount='',viewerTeam='',busy=false;
+  const statuses={RECEIVED:'접수',INVESTIGATING:'조사 중',READY:'답변 준비',WAITING_TEAM:'담당자 응답 대기',WAITING_STORE:'담당자 응답 대기',WAITING_APPROVAL:'담당자 응답 대기',WAITING_CUSTOMER:'고객 정보 대기',WAITING_EXTERNAL:'외부 확인 대기',HELD:'확인 필요',RESULT_UNKNOWN:'결과 확인 필요',COMPLETED:'처리 완료',GUIDED:'안내 기록',CATALOG_ONLY:'업무 미연결',GUIDANCE_SENT:'가상 안내 수신 확인',PRODUCT_ANSWERED:'상품 근거 확인'};
   const stateOf=r=>(r.revision_pending?(r.completion?.case_stopped?'처리 중지 · 변경 확인 대기':'변경 확인 필요'):{CLOSED_RESOLVED:'해결 마감',CLOSED_UNRESOLVED:'미해결 마감',CLOSED_WITHDRAWN:'철회 마감'}[r.case_state]||(r.completion?.case_stopped?'처리 중지':statuses[r.status]||r.status));
-  const originalLoad=()=>{baselineLoad();rows.push(...connectedRows.map(r=>({id:r.case_identity,title:r.subject,team:r.owner,state:stateOf(r),priority:r.priority||'보통',source:'고객 문의함',createdAt:r.received_at,origin:'connected',next:r.headline||'담당 권한 확인 필요',server:r})));};
+  const originalLoad=()=>{window.VOC_CATALOG_READY=true;window.VOC_CATALOG_ERROR=false;baselineLoad();rows.forEach(r=>r.catalogSource='demo');rows.push(...connectedRows.map(r=>({id:r.case_identity,displayId:r.case_number||r.case_identity,assignedToMe:r.assigned_to_me===true,title:r.subject,original:r.description,team:r.owner,state:stateOf(r),priority:r.priority||'보통',source:r.source==='salesforce'?'Salesforce':'로컬 문의',catalogSource:r.source||'local',createdAt:r.received_at,origin:'connected',next:(r.salesforce_status?'Salesforce '+r.salesforce_status+' · ':'')+(r.headline||'담당 권한 확인 필요'),server:r})));};
+  renderRows=function(){baselineRenderRows();
+    const source=$('catalog-source');if(!source||source.closest('label').hidden)return;
+    const counts={salesforce:0,local:0,demo:0};rows.forEach(r=>counts[r.catalogSource]++);
+    $('data-count').textContent=(catalogInfo?'Salesforce 전체 ':'Salesforce 연결 ')+(catalogInfo&&!catalogInfo.last_success_at?'미확인 (기존 연결 '+counts.salesforce+'건)':(catalogInfo?catalogInfo.count:counts.salesforce)+'건')+' · 로컬 '+counts.local+'건 · 보존한 시안 '+counts.demo+'건 · 표시 합계 '+rows.length+'건';
+    const work=rows.filter(r=>r.catalogSource!=='demo');
+    const metrics=[['전체 문의',work.length],['내 배정',work.filter(r=>r.assignedToMe).length],['팀 미배정',work.filter(r=>r.team==='미배정').length],['업무 미연결',work.filter(r=>r.server?.catalog_only).length]];
+    const received=window.VocTimesaleWorkspace?.receivedCount?.();if(typeof received==='number')metrics.push(['신규 접수',received]);
+    $('metrics').innerHTML=metrics.map(([label,n])=>'<div class="metric"><span>'+esc(label)+'</span><strong>'+n+'<small>건</small></strong></div>').join('');
+    $('filter-description').textContent=({work:'업무 문의',salesforce:'Salesforce 원문 목록',local:'기존 로컬 문의',demo:'보존한 가상 시안'}[source.value]||'모든 출처')+' · '+[filters().team,filters().state,filters().priority,filters().q].filter(Boolean).join(' · ');
+    const heading=$('queue-heading');if(heading)heading.textContent=source.value==='demo'?'보존한 시안':(filters().team?filters().team+' 문의':'전체 VOC 목록');
+    updateQueueViews();
+  };
+  function catalogControls(data){
+    catalogInfo=data.salesforce_catalog||null;
+    const runtime=$('runtime-status');if(runtime){runtime.hidden=!data.runtime;if(data.runtime)runtime.textContent='실제 AI · 자동 접수·분류·담당 팀 배정·조사 연결 · '+(data.runtime.automatic_intake?.health||'실행 상태 확인 중')+' · 고객 발송·거래 조치 미실행';}
+    if(data.default_source){window.VOC_LIST_DEFAULTS={source:data.default_source,team:data.default_team||''};viewerTeam=data.default_team||'';}
+    const source=$('catalog-source'),label=$('catalog-source-label'),status=$('catalog-status');
+    if(!source||!label||!status)return;
+    label.hidden=false;if(!source.dataset)source.dataset={};
+    const sfOption=[...source.options].find(option=>option.value==='salesforce');if(sfOption)sfOption.textContent=catalogInfo?'Salesforce 전체':'Salesforce 연결 문의';
+    if(!source.dataset.default){source.dataset.default=data.default_source||(catalogInfo?'salesforce':'local');source.value=new URLSearchParams(location.hash.split('?')[1]||'').get('source')||source.dataset.default;source.onchange=updateFilters;}
+    status.hidden=!catalogInfo;if(!catalogInfo)return;
+    const states={CURRENT:'전체 조회 성공',STALE:'오래된 보관 목록',LOADING:'전체 목록 조회 중',FAILED:'전체 목록 조회 실패'};
+    status.textContent='Salesforce · '+states[catalogInfo.state]+' · 마지막 성공 '+(catalogInfo.last_success_at?new Date(catalogInfo.last_success_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}):'없음')+(catalogInfo.refreshing?' · 갱신 중':'')+(catalogInfo.error?' · '+catalogInfo.error:'')+' · 표시 전용, 자동 조사 없음';
+  }
+
+  function updateQueueViews(){
+    const panel=$('queue-views');if(!panel||!window.VOC_LIST_DEFAULTS)return;
+    panel.hidden=false;
+    const views=[...(viewerTeam?[['mine','내 팀 문의',viewerTeam,'']]:[]),['all','전체 문의','',''],['unassigned','팀 미배정','미배정',''],['unlinked','업무 미연결','','업무 미연결']];
+    const f=filters();panel.innerHTML=views.map(([id,label,team,state])=>'<button type="button" data-queue-view="'+id+'" aria-pressed="'+(f.source==='work'&&f.team===team&&f.state===state)+'">'+label+'</button>').join('');
+    for(const button of panel.querySelectorAll('[data-queue-view]'))button.onclick=()=>{
+      const view=views.find(v=>v[0]===button.dataset.queueView);restoreFilters('#list?source=work&team='+encodeURIComponent(view[2])+'&state='+encodeURIComponent(view[3]));updateFilters();
+    };
+  }
+
   loadRows=originalLoad;
   async function api(route,body){const response=await fetch(route,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-VOC-Token':window.VOC_TOKEN}:{},body:body?JSON.stringify(body):undefined});const result=await response.json().catch(()=>null);if(!response.ok)throw Object.assign(Error(result?.error||'로그인 또는 문의 상태를 확인해 주세요.'),{status:response.status});return result;}
-  function fillFilters(){for(const [id,values,label] of [['team',rows.map(r=>r.team),'모든 팀'],['state',rows.map(r=>r.state),'모든 상태']]){const selected=$(id).value;$(id).innerHTML=options([...new Set(values)],label);if([...$(id).options].some(o=>o.value===selected))$(id).value=selected;}}
+  function fillFilters(){for(const [id,values,label] of [['team',[...rows.map(r=>r.team),...(viewerTeam?[viewerTeam]:[])],'모든 팀'],['state',rows.map(r=>r.state),'모든 상태']]){const selected=$(id).value;$(id).innerHTML=options([...new Set(values)],label);if([...$(id).options].some(o=>o.value===selected))$(id).value=selected;}}
   function applyConsole(data,id){
-    connectedRows=data.cases;originalLoad();fillFilters();
+    catalogControls(data);window.VocTimesaleWorkspace?.sync(data.timesale_demo);connectedRows=data.cases;originalLoad();fillFilters();
     if(!$('list-view').hidden)renderRows();
     else if(id&&location.hash==='#case/'+encodeURIComponent(id))renderDetail(id);
   }
@@ -219,12 +256,12 @@ if(window.VOC_TOKEN) {
   }
   async function refresh(initial=false){
     if(busy)return;busy=true;
-    try{const data=await api('/api/console');teamUrls=data.preview_team_urls||{};viewerAccount=data.viewer_account||'';importControls(data);const changed=JSON.stringify(data.cases)!==JSON.stringify(connectedRows);if(!initial&&!changed)return;connectedRows=data.cases;originalLoad();fillFilters();
+    try{let data=await api('/api/console');if(await window.VocTimesaleWorkspace?.prepare?.(data.timesale_demo))data=await api('/api/console');if(typeof data.request_token==='string'&&/^[a-f0-9]{32}$/.test(data.request_token))window.VOC_TOKEN=data.request_token;teamUrls=data.preview_team_urls||{};viewerAccount=data.viewer_account||'';importControls(data);catalogControls(data);window.VocTimesaleWorkspace?.sync(data.timesale_demo);const changed=JSON.stringify(data.cases)!==JSON.stringify(connectedRows);if(!initial&&!changed)return;connectedRows=data.cases;originalLoad();fillFilters();
       document.querySelector('.notice').textContent=window.VOC_STAFF_SESSION
         ?'로그인 · '+data.author+' · '+data.team+(data.viewer_role&&data.viewer_role!=='STAFF'?' · '+data.role_label:'')
-        :'가상 문의 시험 · '+data.author+' / 서버가 담당 권한을 확인합니다. 기존 시안 기록과 새 접수 기록을 함께 표시합니다.';
+        :data.timesale_demo?'로컬 가상 업무 시연 · '+data.team:'가상 문의 시험 · '+data.author+' / 서버가 담당 권한을 확인합니다. 기존 시안 기록과 새 접수 기록을 함께 표시합니다.';
       $('role').setAttribute('aria-label',window.VOC_STAFF_SESSION?'내 소속 팀':'연결된 담당 팀');$('role').disabled=true;$('role').innerHTML=options([data.team]);$('role').closest('label').firstChild.textContent=window.VOC_STAFF_SESSION?'내 소속 팀 ':'연결된 담당 팀 ';
-      if(initial)route();else if(!$('list-view').hidden)renderRows();else if(changed){
+      if(initial)route();else if(!$('list-view').hidden)renderRows();else if(changed&&location.hash.startsWith('#case/')){
         const detail=$('detail-view');
         const editing=[...detail.querySelectorAll('input,textarea,select')].some(field=>
           field.tagName==='SELECT'?field.selectedIndex!==Math.max(0,[...field.options].findIndex(option=>option.defaultSelected)):
@@ -232,7 +269,7 @@ if(window.VOC_TOKEN) {
         if(!editing)renderDetail(decodeURIComponent(location.hash.slice(6)));
         else $('live-refresh').textContent='새 진행 확인 · 작성 중인 입력 보존';
       }
-    }catch(error){tell('연결 갱신 실패: '+error.message);}finally{busy=false;}
+    }catch(error){if(!window.VOC_CATALOG_READY){window.VOC_CATALOG_ERROR=true;renderRows();}tell('연결 갱신 실패: '+error.message);}finally{busy=false;}
   }
   renderDetail=function(id){
     const r=connectedRows.find(r=>r.case_identity===id);if(!r){baselineDetail(id);return;}
@@ -242,6 +279,12 @@ if(window.VOC_TOKEN) {
         ?'<p><a href="'+esc(teamUrl+'#case/'+encodeURIComponent(id))+'">'+esc(r.owner)+' 가상 운영실에서 열기</a></p>':'';
       container.innerHTML=back+'<div class="denied"><h1>담당 팀의 상세 접근 권한이 필요합니다.</h1><p>'+esc(r.owner)+' · 원문과 답변은 서버에서 보호됩니다.</p>'+teamLink+'</div>';
       return;
+    }
+    if(r.catalog_only||r.original_only){
+      const source=r.source==='salesforce'?'Salesforce · '+r.case_number:'로컬 문의 · '+id;
+      const status=r.catalog_only?'미연결':stateOf(r);
+      container.innerHTML=back+'<div class="detail-head"><div><p class="detail-id">'+esc(source)+'</p><h1 id="detail-title" tabindex="-1">'+esc(r.subject)+'</h1><div class="detail-meta">'+(r.salesforce_status?'<span class="badge">Salesforce '+esc(r.salesforce_status)+'</span>':'')+'<span>내부 업무 · '+esc(status)+'</span><span>담당 팀 · '+esc(r.owner)+'</span>'+(r.assigned_staff?'<span>담당자 · '+esc(r.assigned_staff)+'</span>':'')+'</div></div><button id="live-refresh">최신 목록 확인</button></div><div class="detail-grid"><div class="reading"><section><h2>문의 원문</h2><blockquote class="quote">'+esc(r.description)+'</blockquote><p class="source-line">'+esc(source)+(r.salesforce_id?' · Case.Id · '+esc(r.salesforce_id):'')+'</p></section><section><h2>현재 연결 상태</h2><p>'+esc(r.catalog_only?r.headline:'원문은 모든 직원이 열람할 수 있습니다. 내부 협업 기록과 업무 처리는 기존 담당 권한을 따릅니다.')+'</p>'+(r.salesforce_status?'<p class="hint">Salesforce 상태는 원본 시스템의 값입니다. 우리 내부 업무의 처리 완료를 뜻하지 않습니다.</p>':'')+'</section></div><div class="detail-side"><section class="action-card"><h2>'+ (r.catalog_only?'표시를 위한 읽기 연결':'문의 원문 열람')+'</h2><p>'+ (r.catalog_only?'이 목록 조회는 문의 접수·AI 조사·댓글·메일·종결을 실행하지 않습니다.':'이 문의의 답변·배정·업무 처리는 담당 권한이 있는 직원이 진행합니다.')+'</p>'+(r.salesforce_priority?'<p>Salesforce 우선순위 · '+esc(r.salesforce_priority)+'</p>':'')+'</section></div></div>';
+      $('live-refresh').onclick=async()=>{await refresh();renderDetail(id);};return;
     }
     const ownStorageKey=(viewerAccount?viewerAccount+':':'')+id;
     const draftKey='public-draft:'+ownStorageKey,requestKey='public-request:'+ownStorageKey;
@@ -253,7 +296,7 @@ if(window.VOC_TOKEN) {
     const internalReport=r.staff_report?'<section><h2>내부 협업 · 확인 결과</h2><article class="recorded"><strong>'+esc(r.staff_report.team)+'</strong><p class="quote">'+esc(r.staff_report.report)+'</p></article><p class="hint">담당 팀이 재조사에 참고하는 내부 보고입니다.</p></section>':'';
     const internalForm=paymentDecisionHtml(r)+productReferenceHtml(r)+correctionFormHtml(r,ownStorageKey)+draftEditorHtml(r,ownStorageKey)+completionActionsHtml(r)+lifecycleFormHtml(r)+(r.can_team_report?'<form id="internal-report-form"><label for="internal-report">내부 확인 결과</label><textarea id="internal-report" required maxlength="600" rows="4"></textarea><p class="hint">같은 문의의 내부 이력에 저장하고 조사를 재개합니다.</p><button type="submit">내부 확인 결과 등록</button><p id="internal-report-progress" role="status"></p></form>':'');
 
-    container.innerHTML=back+'<div class="detail-head"><div><p class="detail-id">'+esc(id)+' · 연결된 가상 문의</p><h1 id="detail-title" tabindex="-1">'+esc(r.subject)+'</h1><div class="detail-meta"><span class="badge">'+esc(stateOf(r))+'</span><span>'+esc(r.owner)+'</span><span>우선순위 '+esc(r.priority||'보통')+'</span></div></div><button id="live-refresh">최신 진행 확인</button></div><div class="detail-grid"><div class="reading"><section><h2>문의 원문</h2><blockquote class="quote">'+esc(r.original_description||r.description)+'</blockquote><p class="source-line">고객 문의함과 같은 문의 번호 · 처음 접수한 원문 보존</p></section>'+revisionHtml(r)+intakeClaimsHtml(r.intake_claims)+'<section><h2>조사로 확인한 내용</h2><p class="ai-text">'+esc(headline)+'</p><ul class="evidence-list">'+findings.map(h=>'<li>'+esc(h.text)+'<small>'+esc(new Date(h.at).toLocaleString('ko-KR'))+'</small></li>').join('')+'</ul>'+(proof.length?proof.map(p=>'<p class="ai-text">'+esc(p.answer)+'</p><p class="source-line">근거 · '+esc(p.document)+' · '+esc(p.version)+' · '+esc(p.reference)+'</p>').join(''):'')+'<p class="source-line">'+esc(r.model_mode==='CODEX_EXEC_CHATGPT'?'실제 AI 호출 · 조회 대상은 가상 자료입니다.':r.model_mode==='OPENAI_RESPONSES_API'?'서버용 AI 연결 · 조회 대상은 가상 자료입니다.':'저장된 조사 기록입니다.')+'</p></section>'+inquiryCompletionHtml(r)+engineProgressHtml(r)+relatedInquiriesHtml(r)+internalReport+collaborationPanel(r)+managementPanel(r)+'<section><h2>고객에게 보이는 답변</h2>'+(replies||'<p class="quiet">등록된 답변이 없습니다.</p>')+'</section><details><summary>처리 이력과 확인 시점</summary><ul>'+([...(r.history||[]),...(r.lifecycle_history||[]).map(h=>({at:h.at,text:({RECORD_RESULT:'결과 기록 대조',CLOSE_RESOLVED:'해결 마감',CLOSE_UNRESOLVED:'미해결 마감',WITHDRAW:'철회 마감',REOPEN:'같은 문의 다시 열기',STOP:'처리 중지',RESUME:'처리 재개'})[h.action]+' · '+h.reason}))].map(h=>'<li>'+esc(h.at)+' · '+esc(h.text)+'</li>').join(''))+'</ul></details></div><div class="detail-side"><section class="action-card"><p class="owner">담당 · '+esc(r.owner+(r.assigned_staff?' · '+r.assigned_staff:''))+'</p><h2>담당자가 해야 할 일</h2>'+staffTaskHtml(r)+internalForm+(r.can_request_order_reference?'<div><button type="button" id="request-order-reference">고객에게 주문번호 요청</button></div>':'')+(r.draft?'<details><summary>저장된 안내 초안</summary><p class="quote">'+esc(suggestedReply)+'</p></details>':'')+(r.can_public_reply?'<form id="public-reply-form"><label for="public-reply">고객에게 보이는 댓글</label><textarea id="public-reply" required maxlength="2000" rows="7">'+esc(read(draftKey,''))+'</textarea>'+(suggestedReply&&suggestedReply.length<=2000?'<button type="button" id="use-reply-draft">안내 초안 불러오기</button>':'')+'<p class="hint">같은 문의의 고객 화면에 공개됩니다. 댓글 등록은 전체 문의 종결과 별개입니다.</p><button class="primary" type="submit">고객 문의에 답변 등록</button><p id="reply-progress" role="status"></p></form>':'<p class="hint">현재 담당 권한 또는 진행 상태에서는 고객 답변을 등록할 수 없습니다.</p>')+'</section><p class="permission-note">이 화면은 가상 직원용 운영실입니다.</p></div></div>';
+    container.innerHTML=back+'<div class="detail-head"><div><p class="detail-id">'+esc(r.case_number||id)+(r.source==='salesforce'?' · Salesforce':' · 연결된 가상 문의')+'</p><h1 id="detail-title" tabindex="-1">'+esc(r.subject)+'</h1><div class="detail-meta"><span class="badge">'+esc(stateOf(r))+'</span><span>'+esc(r.owner)+'</span><span>'+esc(r.salesforce_status?'Salesforce '+r.salesforce_status+' · 내부 업무 '+stateOf(r):'내부 업무 '+stateOf(r))+'</span><span>우선순위 '+esc(r.priority||'보통')+'</span></div></div><button id="live-refresh">최신 진행 확인</button></div><div class="detail-grid"><div class="reading"><section><h2>문의 원문</h2><blockquote class="quote">'+esc(r.original_description||r.description)+'</blockquote><p class="source-line">'+esc(r.source==='salesforce'?'Salesforce '+r.case_number+' · 처음 접수한 원문 보존':'고객 문의함과 같은 문의 번호 · 처음 접수한 원문 보존')+'</p></section>'+revisionHtml(r)+intakeClaimsHtml(r.intake_claims)+'<section><h2>조사로 확인한 내용</h2><p class="ai-text">'+esc(headline)+'</p><ul class="evidence-list">'+findings.map(h=>'<li>'+esc(h.text)+'<small>'+esc(new Date(h.at).toLocaleString('ko-KR'))+'</small></li>').join('')+'</ul>'+(proof.length?proof.map(p=>'<p class="ai-text">'+esc(p.answer)+'</p><p class="source-line">근거 · '+esc(p.document)+' · '+esc(p.version)+' · '+esc(p.reference)+'</p>').join(''):'')+'<p class="source-line">'+esc(r.model_mode==='CODEX_EXEC_CHATGPT'?'실제 AI 호출 · 조회 대상은 가상 자료입니다.':r.model_mode==='OPENAI_RESPONSES_API'?'서버용 AI 연결 · 조회 대상은 가상 자료입니다.':'저장된 조사 기록입니다.')+'</p></section>'+inquiryCompletionHtml(r)+engineProgressHtml(r)+relatedInquiriesHtml(r)+internalReport+collaborationPanel(r)+managementPanel(r)+'<section><h2>고객에게 보이는 답변</h2>'+(replies||'<p class="quiet">등록된 답변이 없습니다.</p>')+'</section><details><summary>처리 이력과 확인 시점</summary><ul>'+([...(r.history||[]),...(r.lifecycle_history||[]).map(h=>({at:h.at,text:({RECORD_RESULT:'결과 기록 대조',CLOSE_RESOLVED:'해결 마감',CLOSE_UNRESOLVED:'미해결 마감',WITHDRAW:'철회 마감',REOPEN:'같은 문의 다시 열기',STOP:'처리 중지',RESUME:'처리 재개'})[h.action]+' · '+h.reason}))].map(h=>'<li>'+esc(h.at)+' · '+esc(h.text)+'</li>').join(''))+'</ul></details></div><div class="detail-side"><section class="action-card"><p class="owner">담당 · '+esc(r.owner+(r.assigned_staff?' · '+r.assigned_staff:''))+'</p><h2>담당자가 해야 할 일</h2>'+staffTaskHtml(r)+internalForm+(r.can_request_order_reference?'<div><button type="button" id="request-order-reference">고객에게 주문번호 요청</button></div>':'')+(r.draft?'<details><summary>저장된 안내 초안</summary><p class="quote">'+esc(suggestedReply)+'</p></details>':'')+(r.can_public_reply?'<form id="public-reply-form"><label for="public-reply">고객에게 보이는 댓글</label><textarea id="public-reply" required maxlength="2000" rows="7">'+esc(read(draftKey,''))+'</textarea>'+(suggestedReply&&suggestedReply.length<=2000?'<button type="button" id="use-reply-draft">안내 초안 불러오기</button>':'')+'<p class="hint">같은 문의의 고객 화면에 공개됩니다. 댓글 등록은 전체 문의 종결과 별개입니다.</p><button class="primary" type="submit">고객 문의에 답변 등록</button><p id="reply-progress" role="status"></p></form>':'<p class="hint">현재 담당 권한 또는 진행 상태에서는 고객 답변을 등록할 수 없습니다.</p>')+'</section><p class="permission-note">이 화면은 가상 직원용 운영실입니다.</p></div></div>';
     $('live-refresh').onclick=async()=>{await refresh();renderDetail(id);};
     for(const form of container.querySelectorAll('[data-management]')){
       const action=form.dataset.management,fields=form.elements,button=form.querySelector('button'),progress=form.querySelector('[role=status]');

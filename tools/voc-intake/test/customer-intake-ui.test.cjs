@@ -117,3 +117,9 @@ require('node:test').test('고객 문의 목록은 답변 등록과 해결·미�
    assert.equal(context.shopStatus({case_state,status:'READY',public_replies:[{}]}),label);
  assert.equal(context.shopStatus({case_state:'OPEN',status:'READY',public_replies:[{}]}),'답변 등록');
 });
+
+test('공개 답변이 등록되면 진행 안내도 답변 확인으로 표시하며 문의 상태를 바꾸지 않는다',()=>{
+ const record={...sample,status:'WAITING_TEAM',customer_progress:'문의하신 내용을 확인하고 있습니다.',public_replies:[{id:'reply-1',body:'등록된 실제 답변',team:'주문팀',author:'담당자',at:'2026-12-08T01:02:03Z'}]};
+ const before=JSON.stringify(record);assert.equal(shop.shopProgress(record),'담당자의 답변이 등록되었습니다. 답변 내용을 확인해 주세요.');assert.match(shop.shopDetail(record),/담당자의 답변이 등록되었습니다/);assert.equal(JSON.stringify(record),before);
+ assert.equal(shop.shopProgress({...record,public_replies:[]}),record.customer_progress);assert.equal(shop.shopProgress({public_replies:[]}),'문의하신 내용을 확인하고 있습니다.');
+});
