@@ -20,6 +20,8 @@ final class TimesaleBulkReplies implements AutoCloseable {
         JsonObject candidate(String identity) throws Exception;
         JsonArray replies(String identity) throws Exception;
         JsonObject register(JsonObject frozenEntry) throws Exception;
+        default boolean batchRegistration(){return false;}
+        default void registerBatch(JsonArray entries)throws Exception{throw new IllegalArgumentException("묶음 게시 연결이 필요합니다.");}
     }
     private final Host host;
     private final Path directory,pointer;
@@ -145,6 +147,7 @@ final class TimesaleBulkReplies implements AutoCloseable {
     }}
     private void run(){
         try{
+            if(host.batchRegistration()){runBatch();return;}
             int index=0;
             while(true){
                 synchronized(host.monitor()){
@@ -164,7 +167,8 @@ final class TimesaleBulkReplies implements AutoCloseable {
                     }
                     recount();save();
                 }
-                Thread.yield();
+                // Give waiting HTTP readers a scheduling window between atomic per-case writes.
+                try{Thread.sleep(10);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw interrupted;}
             }
             synchronized(host.monitor()){
                 if(closed||storageFailed)return;recount();boolean complete=batch.get("registered_count").getAsInt()==batch.get("total_count").getAsInt();
@@ -174,6 +178,23 @@ final class TimesaleBulkReplies implements AutoCloseable {
             if(!closed){batch.addProperty("state","INTERRUPTED");batch.addProperty("completed_at","");batch.addProperty("last_error","진행 기록의 저장을 확인하지 못해 추가 등록을 멈췄습니다.");try{if(!storageFailed)save();}catch(Exception ignored){storageFailed=true;}}
         }}finally{synchronized(host.monitor()){scheduled=false;}}
     }
+    private void runBatch()throws Exception {synchronized(host.monitor()){
+        if(closed||storageFailed||!"RUNNING".equals(text(batch,"state")))return;
+        currentIssue();var pending=new JsonArray();
+        for(var raw:batch.getAsJsonArray("entries")){var entry=raw.getAsJsonObject();if("REGISTERED".equals(text(entry,"status")))continue;
+            if(ownReply(host.replies(text(entry,"case_identity")),entry)){confirmed(entry);continue;}
+            candidateMatches(host.candidate(text(entry,"case_identity")),entry);entry.addProperty("attempted_at",Instant.now().toString());pending.add(entry.deepCopy());
+        }
+        recount();save();
+        try{if(!pending.isEmpty())host.registerBatch(pending);}catch(Exception uncertain){batch.addProperty("last_error","일부 원본 답변의 결과를 재확인합니다. 확인되지 않은 항목은 자동 재전송하지 않습니다.");}
+        for(var raw:batch.getAsJsonArray("entries")){var entry=raw.getAsJsonObject();if("REGISTERED".equals(text(entry,"status")))continue;
+            boolean found=false;try{found=ownReply(host.replies(text(entry,"case_identity")),entry);}catch(Exception ignored){ /* A missing receipt never becomes success. */ }
+            if(found)confirmed(entry);else{entry.addProperty("status","HELD");entry.addProperty("error","원래 문의의 공개 답변과 결과 기록을 모두 확인하지 못했습니다. 같은 요청으로 재조회해 주세요.");}
+        }
+        recount();boolean complete=batch.get("registered_count").getAsInt()==batch.get("total_count").getAsInt();batch.addProperty("state",complete?"COMPLETED":"PARTIAL");batch.addProperty("completed_at",complete?Instant.now().toString():"");if(complete)batch.addProperty("last_error","");save();
+    }}
+    void awaitStopped()throws InterruptedException{awaitStopped(WorkerStop.TIMEOUT_MILLIS);}
+    void awaitStopped(long timeoutMillis)throws InterruptedException{WorkerStop.await("일괄 답변",host.monitor(),timeoutMillis,worker);}
     @Override public void close(){synchronized(host.monitor()){
         if(closed)return;closed=true;if(batch!=null&&"RUNNING".equals(text(batch,"state"))){batch.addProperty("state","INTERRUPTED");batch.addProperty("completed_at","");try{if(!storageFailed)save();}catch(Exception ignored){storageFailed=true;}}
         worker.shutdownNow();

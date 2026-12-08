@@ -42,7 +42,7 @@ public final class TimesalePresentationTest {
         try(var workflow=new ResolutionWorkflow(root,ResolutionPortalTest.fixed());var service=new TimesaleDemoService(root,workflow,"","",clock);
             var presentation=new TimesalePresentation(root,service,clock,timer);var app=new TimesaleDemoApp(service,ui,presentation)){
             var initial=view(app);check(initial.getAsJsonObject("presentation").get("enabled").getAsBoolean(),"optional presentation enabled");
-            check(initial.getAsJsonObject("presentation").get("delay_seconds").getAsInt()==30,"thirty-second server countdown");
+            check(initial.getAsJsonObject("presentation").get("delay_seconds").getAsInt()==10,"ten-second server countdown");
             byte[] journal=Files.readAllBytes(root.resolve("timesale-presentation.json"));byte[] scenario=Files.readAllBytes(root.resolve("timesale-state.json"));
             check(TimesaleHttpTest.call(app,"/presentation",null,false).statusCode()==200,"presentation serves existing screen");view(app);view(app);
             check(Arrays.equals(journal,Files.readAllBytes(root.resolve("timesale-presentation.json")))&&Arrays.equals(scenario,Files.readAllBytes(root.resolve("timesale-state.json"))),"GET never schedules or changes journals");
@@ -53,10 +53,10 @@ public final class TimesalePresentationTest {
             List<CompletableFuture<HttpResponse<String>>> tabs=new ArrayList<>();
             for(int i=0;i<4;i++)tabs.add(CompletableFuture.supplyAsync(()->{try{return post(app,app.token,app.origin(),new JsonObject());}catch(Exception e){throw new CompletionException(e);}}));
             for(var tab:tabs)check(tab.get(5,TimeUnit.SECONDS).statusCode()==200,"each tab sees same accepted schedule");
-            var scheduled=view(app).getAsJsonObject("presentation");check(scheduled.get("state").getAsString().equals("SCHEDULED")&&timer.calls==1,"multiple tabs arm one timer only");
-            check(Instant.parse(scheduled.get("scheduled_at").getAsString()).equals(clock.instant().plusSeconds(30)),"exact scheduled start is persisted");
+            var scheduled=view(app).getAsJsonObject("presentation");check(scheduled.get("state").getAsString().equals("SCHEDULED")&&timer.calls==1&&timer.delay==10000,"multiple tabs arm one ten-second timer only");
+            check(Instant.parse(scheduled.get("scheduled_at").getAsString()).equals(clock.instant().plusSeconds(10)),"exact scheduled start is persisted");
             check(scheduled.get("server_now").getAsString().equals(clock.instant().toString()),"read-only server clock is provided");
-            clock.advance(29);timer.fire();check(!service.view().getAsJsonObject("scenario").get("running").getAsBoolean(),"early callback cannot start before recorded time");
+            clock.advance(9);timer.fire();check(!service.view().getAsJsonObject("scenario").get("running").getAsBoolean(),"early callback cannot start before recorded time");
             check(timer.delay==1000,"remaining second is independently rescheduled");
             clock.advance(1);timer.fire();check(presentation.view().get("state").getAsString().equals("STARTED"),"server starts without any browser polling or visibility event");
             check(service.view().getAsJsonObject("scenario").get("interval_ms").getAsInt()==300,"server owns fixed 300ms interval");

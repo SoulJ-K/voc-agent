@@ -1,0 +1,110 @@
+{
+  "source_commit": "8518e307fb619479d9bad47b44a41b3a125a580f",
+  "checks": [
+    {
+      "name": "compile",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingCaseRepliesTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingReplyFlowTest",
+      "exit_code": 0
+    },
+    {
+      "name": "OperationsAdminSeederTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingSalesforceReplyTest",
+      "exit_code": 0
+    },
+    {
+      "name": "StaffManagementTest",
+      "exit_code": 0
+    },
+    {
+      "name": "StaffOriginalReadTest",
+      "exit_code": 0
+    },
+    {
+      "name": "TimesaleSalesforceEngineTest",
+      "exit_code": 0
+    },
+    {
+      "name": "TimesalePreparedStartTest",
+      "exit_code": 0
+    },
+    {
+      "name": "TimesaleEditedProposalFlowTest",
+      "exit_code": 0
+    },
+    {
+      "name": "ExistingReplyUiTest.cjs",
+      "exit_code": 0
+    },
+    {
+      "name": "ConsoleContractTest.cjs",
+      "exit_code": 0
+    },
+    {
+      "name": "TimesaleRuleReviewUiTest.cjs",
+      "exit_code": 0
+    },
+    {
+      "name": "TimesaleRuleReviewDomTest.cjs",
+      "exit_code": 0
+    }
+  ],
+  "source_sha256": {
+    "tools/voc-intake/src/ExistingCaseReplies.java": "a83f860171b3f8122bb696ec99e614d2a2b6f25ad1e71041c5d7c3762b63e9ea",
+    "tools/voc-intake/src/ExistingCaseCustomerView.java": "979464fd4d8bf81fe0e3ff4e1ffbb3f0bc7748db9b1ab6905242ff98f136f5db",
+    "tools/voc-intake/src/OperationsAdminCases.java": "c71d16ea04ebb92d68160ec84200413b4b592e2abcca66df162eea648f0d8628",
+    "tools/voc-intake/src/OperationsAdminPreparation.java": "66705acf1d728b157826ecbde8fe47c507a733817d1a5b050f918cda3fe852e1",
+    "tools/voc-intake/src/OperationsAdminSeeder.java": "1ff6f18f67574e09e47dc98238299657ee8a019e9caae9876a1ec1ba77ad3df5",
+    "tools/voc-intake/src/ResolutionWorkflow.java": "158e041d2569d15c0dc349e31b2c7f67be10262cff742e528cdcc85cd858e83d",
+    "tools/voc-intake/src/InquiryPortal.java": "9b1164927c054af07b71f2a8d586c4aefa48172b50bb1a08c7cf545607feee55",
+    "tools/voc-intake/src/TimesaleReplayHost.java": "f48de3c2d66620fba64a7aa94cec62d7659ae6a2d6769706dccefb07ee6cbc51",
+    "tools/voc-intake/src/TimesaleIntegratedRuntime.java": "f46cd831fd0a6650f276263c8aa4ec9ea0957219591edd111cee1f8ac550ca0f",
+    "docs/design/voc-console-baseline/connected.js": "9c06a7a32f5e91bb42b0ba7468d1d7ea2a85c7bec13fe7b68af45a3c28b006f9",
+    "tools/voc-intake/data/operations-admin-cases.json": "c233a012f7d69c7cf7496ad7a9036a429b92e895b85c1425c543aa8b7c2b8a28"
+  },
+  "synthetic_http": {
+    "cases": 25,
+    "direct": 15,
+    "transferred": 10,
+    "all_customer_bodies_verified": true,
+    "response_loss_no_duplicate": true,
+    "old_data_staff_byte_preserved": true
+  },
+  "actual_model": {
+    "new_prepared_drafts": 25,
+    "calls": 4,
+    "exact_source_citations": 90
+  },
+  "actual_salesforce": {
+    "new_cases_created_and_read_back": 25,
+    "original_cases149_exact_preserved": true,
+    "new_case_live_reply_tests": 1,
+    "public_and_internal_comments_verified": true,
+    "same_customer_http_body_exact": true,
+    "same_customer_browser_rendered": true,
+    "new_emergency_100_run": false
+  },
+  "runtime": {
+    "old_local_cases_preserved": 158,
+    "staff_accounts_preserved": 13,
+    "new_admin_cases": 25,
+    "total_cases": 183,
+    "intake_delay_seconds": 10,
+    "intake_started": false
+  },
+  "limits": [
+    "Focused regression only; not a full repository regression.",
+    "Original149 were not posted to during validation; live public reply test used only a newly authorized synthetic Case.",
+    "Transfer histories in the25 new Cases are authored synthetic scenarios, not proof of real staff accepting transfers.",
+    "Mac Slack popup verification remains separate from message delivery."
+  ]
+}

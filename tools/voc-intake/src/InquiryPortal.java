@@ -27,6 +27,8 @@ public final class InquiryPortal implements AutoCloseable {
     final HttpServer server;
     final ExecutorService executor=Executors.newFixedThreadPool(4);
     private final Map<String,InquiryServer> opened=new HashMap<>();
+    private final Set<InquiryServer> allDetails=new HashSet<>();
+    private boolean closed;
     private final Map<String,InquiryReflection> reflections;
     private final VocIntake.Transport reviewTransport;
     InquiryPortal(Path registry,String reviewer,Path toolDirectory) throws Exception {this(registry,reviewer,toolDirectory,null);}
@@ -62,7 +64,7 @@ public final class InquiryPortal implements AutoCloseable {
                                        ResolutionWorkflow.CaseReader reader,SalesforcePortalIntake portalConnection) throws Exception {
         VocIntake.require(!account.startsWith("staff-") || StaffLogin.openingSession()!=null,
             "개인 판단 계정은 직원 로그인으로만 열 수 있습니다");
-        return new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,account,new ResolutionWorkflow(directory,fixedTest,intakeModel,reader,portalConnection));
+        var flow=new ResolutionWorkflow(directory,fixedTest,intakeModel,reader,portalConnection);try{ExistingCaseReplies.attach(directory,flow);var portal=new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,account,flow);var replies=ExistingCaseReplies.selected(directory);if(replies!=null&&account.startsWith("customer-"))replies.customerOriginIfAbsent(portal.origin());return portal;}catch(Exception failure){flow.close();throw failure;}
     }
     static InquiryPortal forPublic(Path root,Path tool,ResolutionAgent.Adapter model,ResolutionAgent.Adapter intake,PublicRuntime.Context context) throws Exception {
         return new InquiryPortal(null,null,tool,null,null,InquiryServer.NO_MODEL,"customer-verified",ResolutionWorkflow.hosted(root,model,intake),context);
@@ -176,7 +178,7 @@ public final class InquiryPortal implements AutoCloseable {
     synchronized String open(String identity) throws Exception {
         if(teams!=null) VocIntake.require(NextAction.bool(teams.detail(identity),"my_work"),"원 담당 팀만 처리 가능");
         InquiryCatalog.Entry selected=catalog.select(identity);InquiryServer detail=opened.get(identity);
-        if(detail==null) {detail=new InquiryServer(selected.flow(),catalog.reviewer,tool,reflections.get(identity),this,reviewTransport);opened.put(identity,detail);}
+        if(detail==null) {detail=new InquiryServer(selected.flow(),catalog.reviewer,tool,reflections.get(identity),this,reviewTransport);opened.put(identity,detail);allDetails.add(detail);}
         VocIntake.require(detail.root.equals(selected.flow()),"기존 상세 연결 변경");detail.view();return detail.origin();
     }
     synchronized JsonObject openEngine(ResolutionWorkflow.Actor actor,JsonObject payload) throws Exception {
@@ -188,7 +190,7 @@ public final class InquiryPortal implements AutoCloseable {
             VisibilityFollowup.Step guard=()->resolution.checkEngineAccess(actor,id,flow);
             detail=new InquiryServer(flow,actor.key(),tool,null,this,new CodeWorkflowTransport(guard),guard,()->resolution.syncEngine(actor,id));
             detail.mutationLease=()->resolution.engineMutationLease(actor,id,flow);
-            opened.put(id,detail);
+            opened.put(id,detail);allDetails.add(detail);
         }
         VocIntake.require(detail.root.equals(flow) && detail.reviewer.equals(actor.key()),"담당자 처리 연결 불일치");detail.view();
         var result=new JsonObject();result.addProperty("url",detail.origin());return result;
@@ -292,8 +294,8 @@ public final class InquiryPortal implements AutoCloseable {
         headers.set("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         x.sendResponseHeaders(200,bytes.length);x.getResponseBody().write(bytes);return true;
     }
-    synchronized void handle(HttpExchange x) throws java.io.IOException {
-        try {
+    private void verifyRequestOrigin(HttpExchange x)throws Exception {
+        VocIntake.require(!closed,"이전 운영실 연결이 종료됐습니다. 현재 회차에서 다시 확인해 주세요.");
             String host=x.getRequestHeaders().getFirst("Host"),origin=x.getRequestHeaders().getFirst("Origin"),site=x.getRequestHeaders().getFirst("Sec-Fetch-Site");
             if(publicContext!=null)publicContext.verify(x);
             else {
@@ -304,6 +306,24 @@ public final class InquiryPortal implements AutoCloseable {
                 && "navigate".equals(x.getRequestHeaders().getFirst("Sec-Fetch-Mode")) && "document".equals(x.getRequestHeaders().getFirst("Sec-Fetch-Dest"));
             VocIntake.require(site==null || (!site.equals("cross-site") && (!site.equals("same-site") || documentNavigation)) || pinnedWorkspace&&documentNavigation,"다른 사이트 차단");
             }
+    }
+    void handle(HttpExchange x) throws java.io.IOException {
+        if(ExistingCaseCustomerView.route(x.getRequestURI().getRawPath())){ExistingCaseCustomerView.handle(x,resolution!=null&&resolutionActor!=null&&resolutionActor.isCustomer()?ExistingCaseReplies.selected(resolution.rootDirectory()):null,tool,origin());return;}
+        if("POST".equals(x.getRequestMethod())&&"/api/timesale/presentation/open".equals(x.getRequestURI().getRawPath())){
+            try{
+                TimesaleDemoApp workspace;boolean manage;
+                synchronized(this){verifyRequestOrigin(x);VocIntake.require(timesaleWorkspace!=null&&timesaleObserverAuthority(),"등록된 직원 운영실 권한이 필요합니다.");workspace=timesaleWorkspace;manage=timesaleAuthority();}
+                // Reset closes and awaits this portal; delegate only after releasing its request monitor.
+                workspace.handleWorkspace(x,manage);
+            }catch(Exception failure){respond(x,403,"application/json","{\"error\":\"발표 회차 요청의 권한과 종료 상태를 확인해 주세요.\"}");}finally{x.close();}
+            return;
+        }
+        synchronized(this){handleLocked(x);}
+    }
+    private void handleLocked(HttpExchange x) throws java.io.IOException {
+        try {
+            verifyRequestOrigin(x);
+            String origin=x.getRequestHeaders().getFirst("Origin");
             String method=x.getRequestMethod(),path=x.getRequestURI().getRawPath();
             if(TimesaleDemoApp.workspaceRoute(path)){
                 VocIntake.require(timesaleWorkspace!=null&&timesaleObserverAuthority(),"등록된 직원 운영실 권한이 필요합니다.");boolean manage=timesaleAuthority();
@@ -370,7 +390,14 @@ public final class InquiryPortal implements AutoCloseable {
         finally {x.close();}
     }
     String html(JsonObject view) throws Exception {return InquiryWorkspace.html(view,token,tool);}
-    @Override public synchronized void close() {if(resolution!=null) resolution.close();displayWorker.shutdownNow();for(InquiryServer detail:opened.values())detail.close();opened.clear();if(server!=null)server.stop(0);executor.shutdownNow();}
+    void awaitStopped()throws InterruptedException{awaitStopped(WorkerStop.TIMEOUT_MILLIS,SalesforceCaseCatalog.FREEZE_TIMEOUT_MILLIS);}
+    void awaitStopped(long timeoutMillis)throws InterruptedException{awaitStopped(timeoutMillis,timeoutMillis);}
+    void awaitStopped(long workerTimeoutMillis,long catalogTimeoutMillis)throws InterruptedException{
+        WorkerStop.unlocked(this);List<InquiryServer> details;synchronized(this){if(!closed)throw new IllegalStateException("운영실 종료 요청을 먼저 수행해 주세요.");details=List.copyOf(allDetails);}
+        WorkerStop.await("운영실 화면",this,workerTimeoutMillis,displayWorker,executor);
+        for(var detail:details)detail.awaitStopped(workerTimeoutMillis);if(resolution!=null)resolution.awaitStopped(workerTimeoutMillis,catalogTimeoutMillis);
+    }
+    @Override public synchronized void close() {if(closed)return;closed=true;if(resolution!=null) resolution.close();displayWorker.shutdownNow();for(InquiryServer detail:allDetails)detail.close();opened.clear();if(server!=null)server.stop(0);executor.shutdownNow();}
     public static void main(String[] args) {
         try {
             Set<String> allowed=Set.of("--registry","--reviewer","--reflection-settings","--review-ai-policy","--team-account","--synthetic-resolution");Map<String,String> options=new HashMap<>();

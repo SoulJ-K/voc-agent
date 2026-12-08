@@ -1,0 +1,96 @@
+{
+  "checks": [
+    {
+      "check": "compile",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleEditedProposalFlowTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleReplyExpiryGuardTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleRuleReviewTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleRulesTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleAutomationTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleFlowTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleAiFlowTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleBulkReplyTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleSalesforceEngineTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleCustomerLinkTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleHttpTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesalePreparedStartTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleBulkBatchSpeedTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleCustomerReplyBoundaryTest",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleRuleReviewUiTest.cjs",
+      "exit_code": 0
+    },
+    {
+      "check": "TimesaleRuleReviewDomTest.cjs",
+      "exit_code": 0
+    }
+  ],
+  "source_sha256": {
+    "tools/voc-intake/src/SalesforceTimesaleTransport.java": "72730ff9635535cd3962db119f491c1e9eb5db18718e32fec790e43d3f8e6208",
+    "tools/voc-intake/src/TimesaleDemoService.java": "cdc2fec9b86005420e756134c7da7ac30ea5775e47604cc49eb40097c86ba2fe",
+    "tools/voc-intake/src/TimesaleDemoApp.java": "b84a26dc16fbe5a56a6f7d90ecd901536361744c125a2a7183c2cb62c0bfba1a",
+    "tools/voc-intake/src/TimesaleRules.java": "122df604040a969196343440c1ef28fbe7012be24536d9862ca70b73e195b44b",
+    "tools/voc-intake/ui/timesale.html": "6b598fcd137c70129242a0fbf601ef9b8fa9353165c044e2579609c1d076a751",
+    "tools/voc-intake/ui/timesale.js": "0495a8db5b49df9657911554311f0fd27be88d86d74977fb00fbef10e34f3b75",
+    "tools/voc-intake/ui/timesale.css": "e8199f4105a8b819628191e682506fbb8d77f100d94f1a4472ade15f61756f9f",
+    "tools/voc-intake/test/TimesaleEditedProposalFlowTest.java": "a48305d7fd3848345e50b828f1bec78aa88faa9bb83ab4757932cedb8adc35f0",
+    "tools/voc-intake/test/TimesaleReplyExpiryGuardTest.java": "68dc9c130eb6eb12f280867ede2ee5471b08925f2d1a8cea5d91bc8c84f5374a",
+    "tools/voc-intake/test/TimesaleRuleReviewTest.java": "3d73cff602e103f3f9c61d74fabf301d6ff1c78a42d0732459ddd15fa28d0398",
+    "tools/voc-intake/test/TimesaleRuleReviewUiTest.cjs": "3554e28bccc72bfb41651516372fb1ac3119bef3dc56ad9a985564ed8b303f9a",
+    "tools/voc-intake/test/TimesaleRuleReviewDomTest.cjs": "596ba2ed19d4d49216a50eb5c0b54e56ef02bb05eb8c0decb1a012503ffe7ee9"
+  },
+  "browser": {
+    "synthetic_only": true,
+    "AI_original_preview": true,
+    "edited_25_percent": true,
+    "approved_automatic_100_drafts": true,
+    "bulk_100_registered": true,
+    "same_customer_reply_visible": true
+  },
+  "real_external_AI_Salesforce_Slack_calls": 0,
+  "scope": "Focused regression and synthetic local HTTP/browser checks; not a fresh live Salesforce trial."
+}

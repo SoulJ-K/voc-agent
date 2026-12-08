@@ -6,6 +6,8 @@ import java.util.concurrent.*;
 
 /** Separate display-only trust boundary. Never imports Cases into the work engine. */
 final class SalesforceCaseCatalog {
+    // Display snapshot grace only; this is not a guarantee that every external CLI query finishes.
+    static final long FREEZE_TIMEOUT_MILLIS=30000;
     @FunctionalInterface interface Query { JsonObject read(String soql) throws Exception; }
     private static final Map<Path,SalesforceCaseCatalog> SHARED=new ConcurrentHashMap<>();
     private static final ExecutorService READS=Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"salesforce-catalog-read");t.setDaemon(true);return t;});
@@ -16,12 +18,22 @@ final class SalesforceCaseCatalog {
     private final String org;
     private JsonArray records=new JsonArray();
     private Instant success,attempt,next=Instant.MIN;
-    private boolean refreshing,verified;
+    private boolean refreshing,verified,frozen;
+    private CompletableFuture<Void> refreshStopped=CompletableFuture.completedFuture(null);
     private String error="";
 
     static void invalidate(Path root) {
         var catalog=SHARED.get(root.toAbsolutePath().normalize());
         if(catalog!=null)synchronized(catalog){catalog.next=Instant.MIN;catalog.verified=false;}
+    }
+
+    /** Explicit round freeze only; ordinary portal close must not freeze other staff members' shared catalog. */
+    static void freezeAndAwait(Path root,long timeoutMillis)throws InterruptedException {
+        var catalog=SHARED.get(root.toAbsolutePath().normalize());if(catalog!=null)catalog.freezeAndAwait(timeoutMillis);
+    }
+    void freezeAndAwait(long timeoutMillis)throws InterruptedException {
+        WorkerStop.unlocked(this);CompletableFuture<Void> pending;synchronized(this){frozen=true;pending=refreshStopped;}
+        try{pending.get(timeoutMillis,TimeUnit.MILLISECONDS);}catch(TimeoutException|ExecutionException unfinished){throw new IllegalStateException("Salesforce 목록 조회 종료를 확인하지 못했습니다. 새 회차를 시작하지 않습니다.",unfinished);}
     }
 
     static SalesforceCaseCatalog fromHost(Path root) {
@@ -48,9 +60,10 @@ final class SalesforceCaseCatalog {
 
     synchronized JsonObject view() {
         Instant now=clock.instant();
-        if(!refreshing&&!now.isBefore(next)) {
+        if(!frozen&&!refreshing&&!now.isBefore(next)) {
             refreshing=true;attempt=now;next=now.plusSeconds(60);
-            executor.execute(this::refresh);
+            var finished=new CompletableFuture<Void>();refreshStopped=finished;
+            try{executor.execute(()->{try{refresh();}finally{finished.complete(null);}});}catch(RuntimeException rejected){refreshing=false;finished.complete(null);throw rejected;}
         }
         var out=new JsonObject();out.add("records",records.deepCopy());out.addProperty("count",records.size());
         out.addProperty("state",success==null?(refreshing?"LOADING":"FAILED"):
