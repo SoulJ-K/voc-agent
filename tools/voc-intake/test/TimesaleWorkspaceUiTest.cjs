@@ -85,3 +85,8 @@ test('재연 준비 응답 유실은 자동 재전송하지 않고 같은 문서
  const active=meta({replay_enabled:true});await assert.rejects(p.controller.prepare(active),/lost replay response/);await assert.rejects(p.controller.prepare(active),/lost replay response/);
  p.controller.sync(active);await new Promise(setImmediate);assert.equal(p.calls.length,2);
 });
+test('Salesforce 새로고침은 같은 회차를 복구하며 현재 이슈 화면을 처음 목록으로 돌리지 않는다',async()=>{
+ const p=page();p.context.location.hash='#timesale';const visits=[];p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};p.context.window.performance={getEntriesByType:()=>[{type:'reload'}]};p.context.window.history={replaceState:(_a,_b,url)=>visits.push(url)};
+ p.context.fetch=async(_url,options)=>({ok:true,json:async()=>options?.method==='POST'?{workspace:meta({source_mode:'SALESFORCE',replay_enabled:true}),presentation:{state:'STARTED'}}:{run_id:run,request_token:'prepare-token'}});
+ assert.equal(await p.controller.prepare(meta({source_mode:'SALESFORCE',replay_enabled:true})),true);assert.deepEqual(visits,[]);
+});
