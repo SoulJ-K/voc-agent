@@ -16,7 +16,9 @@ final class TimesaleDemoApp implements AutoCloseable {
     private String workspaceOrigin;
     private boolean authenticatedWorkspaceOnly;
     @FunctionalInterface interface Replay {JsonObject open(JsonObject request)throws Exception;}
+    @FunctionalInterface interface Preparation {JsonObject view()throws Exception;}
     private Replay replay;
+    private Preparation preparation;
     final String token=UUID.randomUUID().toString().replace("-","");
     private final String prepareToken=UUID.randomUUID().toString().replace("-","");
     TimesaleDemoApp(TimesaleDemoService service,Path ui) throws Exception {
@@ -34,7 +36,8 @@ final class TimesaleDemoApp implements AutoCloseable {
     synchronized void bindAuthenticatedWorkspace(String origin){bindWorkspace(origin);authenticatedWorkspaceOnly=true;}
     boolean matchesRunQuery(String query)throws Exception{return query!=null&&query.equals("run_id="+workspaceView().get("run_id").getAsString());}
     boolean matchesEmbeddedQuery(String query)throws Exception{return query!=null&&query.equals("embedded=1&run_id="+workspaceView().get("run_id").getAsString());}
-    void enableReplay(Replay host){VocIntake.require(replay==null,"재연 호스트는 한 번만 연결합니다.");replay=Objects.requireNonNull(host);}
+    void enableReplay(Replay host){enableReplay(host,null);}
+    void enableReplay(Replay host,Preparation stage){VocIntake.require(replay==null,"재연 호스트는 한 번만 연결합니다.");replay=Objects.requireNonNull(host);preparation=stage;}
     static boolean workspaceRoute(String path){return path.equals("/timesale")||path.equals("/timesale.js")||path.equals("/timesale.css")||path.equals("/api/timesale")||path.startsWith("/api/timesale/");}
     JsonObject workspaceView()throws Exception {
         var source=service.view();int confirmed=0;for(var raw:source.getAsJsonArray("inquiries"))if(new JsonPrimitive(true).equals(raw.getAsJsonObject().get("matched")))confirmed++;
@@ -42,6 +45,7 @@ final class TimesaleDemoApp implements AutoCloseable {
         value.addProperty("enabled",true);value.addProperty("auto_start_enabled",presentation!=null&&replay==null);value.addProperty("received_count",source.getAsJsonArray("inquiries").size());value.addProperty("confirmed_count",confirmed);
         var issue=source.get("issue");value.addProperty("urgent",issue.isJsonObject()&&new JsonPrimitive(true).equals(issue.getAsJsonObject().getAsJsonObject("notification").get("sent")));
         if(source.has("source_mode"))value.add("source_mode",source.get("source_mode").deepCopy());
+        if(preparation!=null){var stage=preparation.view();value.addProperty("staged_preparation_enabled",true);value.add("preparation_ready",stage.get("preparation_ready").deepCopy());value.add("preparation_run_id",stage.get("preparation_run_id").deepCopy());}
         value.addProperty("can_manage",true);value.addProperty("can_prepare",presentation!=null);value.addProperty("replay_enabled",replay!=null);value.addProperty("phase",presentation==null?"MANUAL":presentation.view().get("state").getAsString());return value;
     }
     JsonObject workspaceView(boolean canManage)throws Exception {var value=workspaceView();value.addProperty("can_manage",canManage);return value;}
