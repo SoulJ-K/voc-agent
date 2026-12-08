@@ -19,7 +19,7 @@ public final class SalesforceTimesalePipelineTest {
         @Override public void close(){ }
     }
     private static final class Remote implements SalesforceTimesalePipeline.Source {
-        final Map<String,JsonObject> cases=new LinkedHashMap<>();int writes,attempts,firstBatch;volatile boolean revoked;int failAt=-1;
+        final Map<String,JsonObject> cases=new LinkedHashMap<>();int writes,attempts,firstBatch,queries,replies;volatile boolean revoked,closed;int failAt=-1;
         @Override public synchronized JsonArray seedBatch(int from,int count,List<String> reports){
             attempts++;if(firstBatch==0)firstBatch=count;
             if(revoked||failAt>=0&&from>=failAt)throw new IllegalStateException("synthetic policy revoked or uncertain create");
@@ -30,12 +30,18 @@ public final class SalesforceTimesalePipelineTest {
             }return result;
         }
         @Override public synchronized JsonArray query(String soql){
-            if(revoked)throw new IllegalStateException("synthetic source policy revoked");
+            queries++;if(revoked)throw new IllegalStateException("synthetic source policy revoked");
             WorkflowTest.require(soql.contains("FASHION-TRIAL-PIPELINE100"),"all receiver reads retain the approved source scope");
             var result=new JsonArray();for(var entry:cases.entrySet())if(!soql.contains("Id IN (")||soql.contains("'"+entry.getKey()+"'"))result.add(entry.getValue().deepCopy());return result;
         }
         @Override public synchronized JsonObject view(){if(revoked)throw new IllegalStateException("synthetic source policy revoked");var result=ResolutionWorkflow.json("trial_tag","FASHION-TRIAL-PIPELINE100");result.addProperty("delivered",cases.size());return result;}
-        @Override public JsonObject publicReceipt(String caseId,String requestId,String body,JsonObject resolution){throw new AssertionError("source intake cannot publish a reply");}
+        synchronized int queryCount(){return queries;}
+        @Override public synchronized JsonObject publicReceipt(String caseId,String requestId,String body,JsonObject resolution){
+            WorkflowTest.require(!closed&&cases.containsKey(caseId),"completed intake retains the original Salesforce reply connection");replies++;
+            var receipt=ResolutionWorkflow.json("case_id",caseId,"request_id",requestId,"body",body,"comment_id","00aAAAAAAAAAAAAAAA","result_comment_id","00aBBBBBBBBBBBBBBB","verified_at",Instant.now().toString());
+            for(String flag:List.of("registered","published","result_recorded"))receipt.addProperty(flag,true);return receipt;
+        }
+        @Override public void close(){closed=true;}
     }
     public static void main(String[] args)throws Exception {
         Path root=ResolutionPortalTest.fixture();var legacyCalls=new AtomicInteger();var legacy=new ResolutionAgent.Adapter(ResolutionAgent.FIXED,input->{legacyCalls.incrementAndGet();return ResolutionPortalTest.fixed().model().decide(input);});
@@ -51,6 +57,13 @@ public final class SalesforceTimesalePipelineTest {
             WorkflowTest.require(legacyCalls.get()==0,"accepted Salesforce discount Cases do not run a second unrelated investigation");
             for(var raw:result.getAsJsonArray("inquiries")){var row=raw.getAsJsonObject();WorkflowTest.require(row.get("case_identity").getAsString().equals(ResolutionWorkflow.crmIdentity(row.get("salesforce_case_id").getAsString())),"source ID is the existing workflow identity");}
             source.start(300);presentation.open();WorkflowTest.require(remote.writes==100&&timer.calls==1,"repeat start and document refresh do not create another cohort");
+            TimesaleAiFlowTest.await(service,v->v.getAsJsonObject("salesforce_intake").get("state").getAsString().equals("COMPLETE"),5);
+            int finalQueries=remote.queryCount();Thread.sleep(100);
+            WorkflowTest.require(remote.queryCount()==finalQueries&&!remote.closed&&remote.replies==0,"completed intake cancels further scheduled source queries without closing the reply connection");
+            service.approve(0);TimesaleAutomationTest.completed(service,100);
+            var preview=service.bulkPreview("안녕하세요.","확인된 금액을 안내드립니다.");service.bulkPublish(preview.get("batch_id").getAsString(),preview.get("preview_fingerprint").getAsString());
+            TimesaleAiFlowTest.await(service,v->v.getAsJsonObject("bulk_reply").get("state").getAsString().equals("COMPLETED"),30);
+            WorkflowTest.require(remote.replies==100&&!remote.closed&&remote.queryCount()==finalQueries,"all original Salesforce reply writers remain available after source observation stops");
             var intake=result.getAsJsonObject("salesforce_intake");WorkflowTest.require(intake.get("received_count").getAsInt()==100&&intake.get("created_count").getAsInt()==100,"source creation and original receiver intake are independently counted");
         }
         Path failureRoot=ResolutionPortalTest.fixture();var uncertain=new Remote();uncertain.failAt=1;
@@ -66,6 +79,7 @@ public final class SalesforceTimesalePipelineTest {
             revoked.revoked=true;try{source.start(300);}catch(IllegalStateException expected){ /* A revoked source cannot be started. */ }
             WorkflowTest.require(revoked.writes==0&&service.view().getAsJsonObject("salesforce_intake").get("state").getAsString().equals("FAILED"),"revocation before start creates no Salesforce record and remains visibly failed");
         }
+        System.out.println("PASS completed intake stops further source queries and preserves all 100 Salesforce reply writers");
         System.out.println("PASS uncertain writes stop, first Case verifies alone, revoked source stays visibly failed");
         System.out.println("PASS no local bypass, one 30 second external start, preflight+99, original Case IDs, no duplicate AI or source cohort");
     }
