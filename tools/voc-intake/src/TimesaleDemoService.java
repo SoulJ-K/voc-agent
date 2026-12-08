@@ -198,6 +198,13 @@ final class TimesaleDemoService implements AutoCloseable {
         }
         catch(Exception failed){slackHookError="Slack 알림 준비 기록을 확인하지 못해 추가 발송을 보류합니다.";}
     }
+    /** The host fixes a future presentation period before any inquiry or rule is used. */
+    synchronized void preparePresentationWindow(Instant endsAt)throws Exception {
+        healthy();var scenario=state.getAsJsonObject("scenario");
+        VocIntake.require(inquiries().isEmpty()&&!NextAction.bool(scenario,"started")&&"DRAFT".equals(str(pricing(),"status")),"이미 사용한 행사의 기간은 변경하지 않습니다");
+        Instant now=clock.instant();VocIntake.require(endsAt!=null&&endsAt.isAfter(now)&&!endsAt.isAfter(now.plusSeconds(48*3600)),"발표용 행사 기간은 앞으로 최대 48시간입니다");
+        campaign().addProperty("ends_at",endsAt.toString());persist();
+    }
     /** Trusted host configuration; browser requests cannot opt into or widen a Salesforce cohort. */
     synchronized void configureSalesforce(String trialTag,Map<String,String> productByBody,SalesforceReplies writer)throws Exception {
         healthy();VocIntake.require(semantic!=null,"Salesforce 문의는 실제 의미 분류 연결 또는 명시한 합성 AI 시험 연결이 필요합니다");
