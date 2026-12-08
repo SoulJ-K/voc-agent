@@ -58,7 +58,7 @@ final class TimesaleReplayHost implements AutoCloseable {
         });customers.start();
         staff=new StaffLogin(new StaffLogin.Credentials(credentials),tool.resolve("ui"),account->{
             var round=Objects.requireNonNull(current,"현재 회차 준비 중");var portal=InquiryPortal.forResolution(round.root,account,tool,round.model);
-            try {var member=CaseStaffAccess.load(round.root).get(account);if(member!=null&&member.administrator())portal.enableTimesale(round.app);return portal;}
+            try {var member=CaseStaffAccess.load(round.root).get(account);if(member!=null){if(member.administrator())portal.enableTimesale(round.app);else portal.enableTimesaleObserver(round.app);}return portal;}
             catch(Exception failure){portal.close();throw failure;}
         },Integer.getInteger("voc.timesale.operations.port",0),true);
         try{current=createRound();staff.bindTimesale(current.app);save();}
@@ -112,6 +112,6 @@ final class TimesaleReplayHost implements AutoCloseable {
             current.presentation.open();record.addProperty("state","SCHEDULED");save();preparing=false;return result(!first);
         }catch(Exception failure){failed=true;preparing=false;throw failure;}
     }
-    private JsonObject result(boolean replayed)throws Exception {var result=current.app.view();result.add("workspace",current.app.workspaceView());result.addProperty("replayed",replayed);return result;}
+    private JsonObject result(boolean replayed)throws Exception {var result=current.app.view();result.add("workspace",current.app.workspaceView());result.addProperty("presentation_request_token",current.app.presentationToken());result.addProperty("replayed",replayed);return result;}
     @Override public void close(){Round round;synchronized(this){if(closed)return;closed=true;round=current;}staff.close();if(round!=null)round.close();customers.stop(0);customerWorkers.shutdownNow();}
 }

@@ -12,7 +12,7 @@
   function route(){
     const view=node('timesale-view'),tab=node('timesale-tab');
     if(!view||!tab)return false;
-    const active=location.hash==='#timesale'&&confirmedIssue(current);
+    const active=location.hash==='#timesale'&&confirmedIssue(current)&&current.can_manage!==false;
     view.hidden=!active;tab.removeAttribute('aria-current');
     if(!active)return false;
     node('list-view').hidden=true;node('detail-view').hidden=true;node('all-nav').hidden=false;node('current-view').hidden=true;tab.setAttribute('aria-current','page');
@@ -26,7 +26,7 @@
     if(preparation)return preparation;
     preparation=(async()=>{
       if(!matches(meta))throw Error('다른 실행의 알림 주소입니다. 현재 발표 회차는 다시 시작하지 않았습니다.');
-      const read=await fetch('/api/timesale',{cache:'no-store'});
+      const read=await fetch('/api/timesale/presentation/state',{cache:'no-store'});
       if(!read.ok)throw Error('발표 회차를 확인하지 못했습니다. 새로고침으로 다시 확인해 주세요.');
       const state=await read.json();
       if(state.run_id!==meta.run_id||!state.request_token)throw Error('현재 발표 회차가 바뀌었습니다. 새로고침으로 확인해 주세요.');
@@ -64,8 +64,8 @@
     if(!matches(meta)){tab.hidden=true;banner.hidden=false;status.textContent='다른 실행의 알림 주소입니다. 현재 문의를 새로 발생시키지 않았습니다.';return;}
     const received=Math.max(0,Number(meta.received_count)||0),confirmed=Math.max(0,Number(meta.confirmed_count)||0),first=!receivedSeen&&received>0,detected=confirmedIssue(meta);
     if(received>0)receivedSeen=true;
-    tab.hidden=!detected;banner.hidden=!detected;node('timesale-tab-count').textContent=detected?'긴급 · '+confirmed+'건':'';tab.classList.toggle('urgent',detected);
-    status.textContent=detected?'긴급 이슈 감지 · AI가 같은 문제 '+confirmed+'건을 확인했습니다. 타임세일 관제 탭에서 대응할 수 있습니다.':'';
+    tab.hidden=!detected||meta.can_manage===false;banner.hidden=!detected;node('timesale-tab-count').textContent=detected?'긴급 · '+confirmed+'건':'';tab.classList.toggle('urgent',detected);
+    status.textContent=detected?'긴급 이슈 감지 · AI가 같은 문제 '+confirmed+'건을 확인했습니다. '+(meta.can_manage===false?'운영 관리자에게 규칙 승인과 고객 답변 확인을 요청해 주세요.':'타임세일 관제 탭에서 대응할 수 있습니다.') :'';
     if(first&&!userSorted&&node('sort')?.value==='original')node('sort').value='newest';
     void arm(meta);if(location.hash==='#timesale')route();
   }
