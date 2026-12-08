@@ -167,3 +167,8 @@ test('새 Salesforce 회차를 만든 새로고침은 이전 알림 주소를 �
  p.context.fetch=async(_url,options)=>({ok:true,json:async()=>options?.method==='POST'?{replayed:true,workspace:meta({source_mode:'SALESFORCE',replay_enabled:true}),presentation:{state:'SCHEDULED'}}:{run_id:run,request_token:'prepare-token'}});
  assert.equal(await p.controller.prepare(meta({source_mode:'SALESFORCE',replay_enabled:true})),true);assert.deepEqual(visits,['/#list']);
 });
+
+test('도메인 시연 대기에서는 준비 쓰기를 보내지 않고 기존 문의만 열 수 있다',async()=>{
+ const p=page();p.context.location.hash='#login-ready';p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>({run_id:run,workspace:meta({presentation_held:true,can_prepare:false,staged_preparation_enabled:true})})};};
+ assert.equal(await p.controller.prepareLogin(),false);assert.equal(p.calls.length,1);assert.equal(p.nodes.get('open-operations').disabled,false);assert.match(p.nodes.get('login-preparation-status').textContent,/대기/);assert.equal(p.nodes.get('open-operations').textContent,'기존 문의 열기');
+});

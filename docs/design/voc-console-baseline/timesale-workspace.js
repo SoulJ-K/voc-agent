@@ -48,6 +48,7 @@
       const read=await fetch('/api/timesale/presentation/state',{cache:'no-store'});
       if(!read.ok)throw Error('사전 준비 상태를 확인하지 못했습니다. 문의 유입은 시작하지 않았습니다.');
       const state=await read.json();
+      if(state.workspace?.presentation_held===true){button.disabled=false;button.textContent='기존 문의 열기';if(status)status.textContent='현재 도메인 시연은 대기 중입니다. 기존 문의를 열 수 있으며 새 문의 유입과 긴급 처리는 시작하지 않습니다.';return false;}
       if(state.workspace?.staged_preparation_enabled!==true){button.disabled=false;if(status)status.textContent='로그인 완료. 이 실행 환경은 사전 준비 분리 기능 적용 전입니다.';return false;}
       if(!runPattern.test(state.run_id||'')||!state.request_token)throw Error('사전 준비할 회차를 확인하지 못했습니다.');
       if(status)status.textContent='이전 시험 정리와 새 회차 준비 중입니다. 완료될 때까지 이 화면을 유지해 주세요. 문의 유입은 시작하지 않습니다.';

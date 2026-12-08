@@ -205,7 +205,7 @@ final class TimesaleReplayHost implements AutoCloseable {
             record.addProperty("run_id",current.run());
             if(slackParent!=null) {
                 record.addProperty("transition_stage","SLACK_BIND");slackParent.bind(current.root,current.run(),document);var campaign=text(current.service.view().getAsJsonObject("campaign"),"id");
-                current.service.attachSlack(new TimesaleSlackNotifications(current.root,current.run(),campaign,operations()+"/?run_id="+current.run()+"#timesale",Clock.systemUTC(),slackParent.guard(TimesaleSlackNotifications.transport(slackToken))));
+                current.service.attachSlack(new TimesaleSlackNotifications(current.root,current.run(),campaign,TimesaleWorkspaceLinks.issue(operations(),current.run()),Clock.systemUTC(),slackParent.guard(TimesaleSlackNotifications.transport(slackToken))));
             }
             if(mode.equals("prepare")){
                 preparedRun=current.run();state.addProperty("prepared_run_id",preparedRun);record.addProperty("state","PREPARED");
