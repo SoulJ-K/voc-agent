@@ -11,6 +11,8 @@ import json
 import re
 from urllib.parse import urlsplit
 
+RUN_ID = r'[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'
+URL_FIELDS = {'url', 'embedded_url', 'link', 'customer_case_url', 'legacy_operations_url', 'legacy_customer_url', 'operations', 'customer', 'entry'}
 SUPPORT_GET = {'/', '/api/view'}
 SUPPORT_POST = {'/api/resolution-intake-preview', '/api/resolution-intake-confirm',
                 '/api/resolution-submit', '/api/resolution-answer'}
@@ -71,8 +73,9 @@ def make_server(public_origin, port, operations, support, rewrite_origins=None, 
                 return self.reply(403)
             if headers.get('Sec-Fetch-Site') not in [None, 'none', 'same-origin']:
                 return self.reply(403)
-            path = self.path
-            if any(c in path for c in ['%', '\\', '?', '#']) or '//' in path or any(p in ['.', '..'] for p in path.split('/')):
+            parsed = urlsplit(self.path)
+            path, query = parsed.path, parsed.query
+            if parsed.scheme or parsed.netloc or parsed.fragment or any(c in self.path for c in ['%', '\\', '#']) or '//' in path or any(p in ['.', '..'] for p in path.split('/')):
                 return self.reply(400)
             mount = next((p for p in upstreams if path == p or path.startswith(p + '/')), None)
             if mount is None:
@@ -80,6 +83,12 @@ def make_server(public_origin, port, operations, support, rewrite_origins=None, 
             if path == mount:
                 return self.reply(308, '', mount + '/')
             route = path[len(mount):]
+            if query:
+                allowed_query = (self.command == 'GET' and mount == '/voc' and
+                    (route == '/' and re.fullmatch('run_id=' + RUN_ID, query) or
+                     route == '/timesale' and re.fullmatch('embedded=1&run_id=' + RUN_ID, query)))
+                if not allowed_query:
+                    return self.reply(400)
             if mount == '/support' and route not in (SUPPORT_GET if self.command == 'GET' else SUPPORT_POST):
                 return self.reply(404)
             if self.command == 'GET' and (headers.get('Content-Length') not in [None, '0'] or headers.get('Transfer-Encoding')):
@@ -111,7 +120,7 @@ def make_server(public_origin, port, operations, support, rewrite_origins=None, 
                 translated['Cookie'] = '; '.join(cookies)
             connection = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=60)
             try:
-                connection.request(self.command, route, body=body, headers=translated)
+                connection.request(self.command, route + ('?' + query if query else ''), body=body, headers=translated)
                 response = connection.getresponse()
                 raw = response.read(8 * 1024 * 1024 + 1)
                 if len(raw) > 8 * 1024 * 1024:
@@ -124,13 +133,15 @@ def make_server(public_origin, port, operations, support, rewrite_origins=None, 
                     for old, new in mappings.items():
                         if value == old or value.startswith(old + '/'):
                             return new + value[len(old):]
+                    if value.startswith('/') and not value.startswith('//') and not value.startswith(mount + '/'):
+                        return mount + value
                     return value
 
                 if 'text/html' in content_type or 'javascript' in content_type or 'text/css' in content_type:
                     text = raw.decode('utf-8')
                     for old, new in mappings.items():
                         text = text.replace(old, new)
-                    text = re.sub(r'''(["'`])/(api/|staff/)''', lambda m: m[1] + mount + '/' + m[2], text)
+                    text = re.sub(r'''(["'`])(/(?:api/|staff/|timesale(?=[.?/#"'`])|presentation(?=[?#"'`])|(?=[?#"'`])))''', lambda m: m[1] + mount + m[2], text)
                     if 'text/html' in content_type:
                         import html
                         text = re.sub(r'(<body[^>]*>)', lambda m: m[1] + '<p role="note">' + html.escape(notice) + '</p>', text, count=1)
@@ -138,7 +149,7 @@ def make_server(public_origin, port, operations, support, rewrite_origins=None, 
                 elif 'application/json' in content_type:
                     def rewrite_json(value):
                         if isinstance(value, dict):
-                            return {k: rewrite_url(v) if k == 'url' and isinstance(v, str) else rewrite_json(v) for k, v in value.items()}
+                            return {k: rewrite_url(v) if k in URL_FIELDS and isinstance(v, str) else rewrite_json(v) for k, v in value.items()}
                         if isinstance(value, list):
                             return [rewrite_json(v) for v in value]
                         return value
