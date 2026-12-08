@@ -142,3 +142,5 @@ test('이전 답변 영수증을 새 등록 요청의 확인으로 사용하지 
  const form=screen.node('public-reply-form');screen.node('public-reply').value='새 검토 안내';await form.onsubmit({preventDefault(){},target:form});
  assert.equal(screen.requests.length,1);assert.match(screen.ctx.lastMessage,/등록 여부를 확인/);assert.doesNotMatch(screen.html(),/Salesforce 원래 문의에 답변 등록을 확인했습니다/);assert.match(screen.html(),/새 검토 안내/);
 });
+
+test('저장한 직원 수정본이 최초 고객용 AI 초안보다 우선한다',async()=>{const view=await paymentConsole({can_public_reply:true,status:'READY',customer_reply_draft:'최초 AI 고객 초안',draft_edit:{text:'직원이 저장한 최종 수정본',version:2,stale:false}});view.node('use-reply-draft').onclick();assert.equal(view.node('public-reply').value,'직원이 저장한 최종 수정본');});

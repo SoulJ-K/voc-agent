@@ -95,7 +95,7 @@ final class TimesaleReplayHost implements AutoCloseable {
         VocIntake.require(slackParent==null||botToken!=null&&botToken.matches("xoxb-[A-Za-z0-9-]+"),"재연 Slack 연결 설정 필요");
         customers=HttpServer.create(new InetSocketAddress("127.0.0.1",Integer.getInteger("voc.timesale.customer.port",0)),16);customers.setExecutor(customerWorkers);customers.createContext("/",exchange->{
             var round=current;if(round==null||preparing||failed||closed){StaffLogin.send(exchange,503,"text/plain","현재 시연 회차를 준비하고 있습니다.");return;}
-            if(TimesaleCustomerView.route(exchange.getRequestURI().getRawPath())){TimesaleCustomerView.handle(exchange,round.service,tool,customer());return;}round.customer.handle(exchange);
+            if(ExistingCaseCustomerView.route(exchange.getRequestURI().getRawPath())){ExistingCaseCustomerView.handle(exchange,ExistingCaseReplies.selected(round.root),tool,customer());return;}if(TimesaleCustomerView.route(exchange.getRequestURI().getRawPath())){TimesaleCustomerView.handle(exchange,round.service,tool,customer());return;}round.customer.handle(exchange);
         });customers.start();
         staff=new StaffLogin(new StaffLogin.Credentials(credentials),tool.resolve("ui"),account->{
             var round=Objects.requireNonNull(current,"현재 회차 준비 중");var portal=InquiryPortal.forResolution(round.root,account,tool,round.model);
