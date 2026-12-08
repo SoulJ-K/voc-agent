@@ -201,6 +201,17 @@ function collaborationPanel(r){
       '<option value="ACCEPT">수락</option><option value="DECLINE">거절</option></select><button>이관 응답 등록</button><p role="status" class="hint"></p></form>':'')+'</section>';
 }
 // Static preview remains usable. A host-rendered portal provides the token and server authority.
+function presentationPreview(data,previousIds){
+  const preview=JSON.parse(JSON.stringify(data));
+  function readOnly(value){if(!value||typeof value!=='object')return;for(const [key,item] of Object.entries(value)){if(key.startsWith('can_'))value[key]=false;else readOnly(item);}}
+  // display_subject is the server's timesale-only display projection, including pending AI rows.
+  preview.cases=(preview.cases||[]).filter(row=>previousIds?!previousIds.has(row.case_identity):!Object.hasOwn(row,'display_subject')&&!row.timesale_display);
+  for(const row of preview.cases){readOnly(row);row.presentation_read_only=true;}
+  preview.crm_intake=false;preview.presentation_preview=true;
+  if(preview.salesforce_catalog)preview.salesforce_catalog.presentation_preview=true;
+  preview.timesale_demo={...preview.timesale_demo,phase:'PREPARING',urgent:false,received_count:0,confirmed_count:0,auto_start_enabled:false};
+  return preview;
+}
 if(window.VOC_TOKEN) {
   const baselineDetail=renderDetail,baselineLoad=loadRows,baselineRenderRows=renderRows;
   let catalogInfo=null;
@@ -211,7 +222,7 @@ if(window.VOC_TOKEN) {
   renderRows=function(){baselineRenderRows();
     const source=$('catalog-source');if(!source||source.closest('label').hidden)return;
     const counts={salesforce:0,local:0,demo:0};rows.forEach(r=>counts[r.catalogSource]++);
-    $('data-count').textContent=(catalogInfo?'Salesforce 전체 ':'Salesforce 연결 ')+(catalogInfo&&!catalogInfo.last_success_at?'미확인 (기존 연결 '+counts.salesforce+'건)':(catalogInfo?catalogInfo.count:counts.salesforce)+'건')+' · 로컬 '+counts.local+'건 · 보존한 시안 '+counts.demo+'건 · 표시 합계 '+rows.length+'건';
+    $('data-count').textContent=(catalogInfo?.presentation_preview?'기존 Salesforce '+counts.salesforce+'건':(catalogInfo?'Salesforce 전체 ':'Salesforce 연결 ')+(catalogInfo&&!catalogInfo.last_success_at?'미확인 (기존 연결 '+counts.salesforce+'건)':(catalogInfo?catalogInfo.count:counts.salesforce)+'건'))+' · 로컬 '+counts.local+'건 · 보존한 시안 '+counts.demo+'건 · 표시 합계 '+rows.length+'건';
     const work=rows.filter(r=>r.catalogSource!=='demo');
     const metrics=[['전체 문의',work.length],['내 배정',work.filter(r=>r.assignedToMe).length],['팀 미배정',work.filter(r=>r.team==='미배정').length],['업무 미연결',work.filter(r=>r.server?.catalog_only).length]];
     const received=window.VocTimesaleWorkspace?.receivedCount?.();if(typeof received==='number')metrics.push(['신규 접수',received]);
@@ -230,6 +241,7 @@ if(window.VOC_TOKEN) {
     const sfOption=[...source.options].find(option=>option.value==='salesforce');if(sfOption)sfOption.textContent=catalogInfo?'Salesforce 전체':'Salesforce 연결 문의';
     if(!source.dataset.default){source.dataset.default=data.default_source||(catalogInfo?'salesforce':'local');source.value=new URLSearchParams(location.hash.split('?')[1]||'').get('source')||source.dataset.default;source.onchange=updateFilters;}
     status.hidden=!catalogInfo;if(!catalogInfo)return;
+    if(catalogInfo.presentation_preview){status.textContent='기존 문의의 저장된 조회 결과 · 새 시연 준비 중에도 원문과 조사 결과를 확인할 수 있습니다.';return;}
     const states={CURRENT:'전체 조회 성공',STALE:'오래된 보관 목록',LOADING:'전체 목록 조회 중',FAILED:'전체 목록 조회 실패'};
     status.textContent='Salesforce · '+states[catalogInfo.state]+' · 마지막 성공 '+(catalogInfo.last_success_at?new Date(catalogInfo.last_success_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}):'없음')+(catalogInfo.refreshing?' · 갱신 중':'')+(catalogInfo.error?' · '+catalogInfo.error:'')+' · 표시 전용, 자동 조사 없음';
   }
@@ -284,10 +296,8 @@ if(window.VOC_TOKEN) {
       }finally{busy=false;form.querySelector('button').disabled=false;$('crm-read').disabled=false;$('crm-choice').disabled=false;}
     };
   }
-  async function refresh(initial=false){
-    if(window.VocTimesaleWorkspace?.loginOnly?.()){window.VocTimesaleWorkspace.route();return;}
-    if(busy)return;busy=true;
-    try{let data=await api('/api/console');if(await window.VocTimesaleWorkspace?.prepare?.(data.timesale_demo))data=await api('/api/console');if(typeof data.request_token==='string'&&/^[a-f0-9]{32}$/.test(data.request_token))window.VOC_TOKEN=data.request_token;teamUrls=data.preview_team_urls||{};viewerAccount=data.viewer_account||'';importControls(data);catalogControls(data);window.VocTimesaleWorkspace?.sync(data.timesale_demo);const changed=JSON.stringify(data.cases)!==JSON.stringify(connectedRows);if(!initial&&!changed)return;connectedRows=data.cases;originalLoad();fillFilters();
+  function showSnapshot(data,initial){
+    if(typeof data.request_token==='string'&&/^[a-f0-9]{32}$/.test(data.request_token))window.VOC_TOKEN=data.request_token;teamUrls=data.preview_team_urls||{};viewerAccount=data.viewer_account||'';importControls(data);catalogControls(data);window.VocTimesaleWorkspace?.sync(data.timesale_demo);const changed=JSON.stringify(data.cases)!==JSON.stringify(connectedRows);if(!initial&&!changed)return;connectedRows=data.cases;originalLoad();fillFilters();
       document.querySelector('.notice').textContent=window.VOC_STAFF_SESSION
         ?'로그인 · '+data.author+' · '+data.team+(data.viewer_role&&data.viewer_role!=='STAFF'?' · '+data.role_label:'')
         :data.timesale_demo?'로컬 가상 업무 시연 · '+data.team:'가상 문의 시험 · '+data.author+' / 서버가 담당 권한을 확인합니다. 기존 시안 기록과 새 접수 기록을 함께 표시합니다.';
@@ -300,7 +310,39 @@ if(window.VOC_TOKEN) {
         if(!editing)renderDetail(decodeURIComponent(location.hash.slice(6)));
         else $('live-refresh').textContent='새 진행 확인 · 작성 중인 입력 보존';
       }
-    }catch(error){if(!window.VOC_CATALOG_READY){window.VOC_CATALOG_ERROR=true;renderRows();}tell('연결 갱신 실패: '+error.message);}finally{busy=false;}
+  }
+  function preparationStatus(message){const node=$('presentation-preparation-status');if(node){node.hidden=!message;node.textContent=message;}}
+  async function visibleBeforePreparation(){
+    if(typeof window.requestAnimationFrame!=='function')return;
+    await new Promise(resolve=>window.requestAnimationFrame(resolve));
+    const root=document.documentElement;if(!root?.hidden)return;
+    await new Promise((resolve,reject)=>{
+      const observer=new MutationObserver(()=>{if(!root.hidden){observer.disconnect();clearTimeout(timeout);resolve();}});
+      const timeout=setTimeout(()=>{observer.disconnect();reject(Error('로그인 상태를 확인하지 못했습니다. 새 시연을 시작하지 않았습니다.'));},5000);
+      observer.observe(root,{attributes:true,attributeFilter:['hidden']});
+    });
+  }
+  async function refresh(initial=false){
+    if(window.VocTimesaleWorkspace?.loginOnly?.()){window.VocTimesaleWorkspace.route();return;}
+    if(busy)return;busy=true;
+    let preview=false;
+    try{
+      let data=await api('/api/console');
+      if(window.VocTimesaleWorkspace?.needsReplay?.(data.timesale_demo)){
+        preview=true;preparationStatus('기존 문의를 먼저 표시했습니다. 새 시연을 준비하는 동안 원문과 조사 결과를 확인하실 수 있습니다.');
+        const previousIds=await window.VocTimesaleWorkspace.replayCaseIds?.(data.timesale_demo);
+        showSnapshot(presentationPreview(data,previousIds),initial);await visibleBeforePreparation();
+      }
+      if(await window.VocTimesaleWorkspace?.prepare?.(data.timesale_demo))data=await api('/api/console');
+      if(preview&&location.hash.startsWith('#case/')){
+        const selected=decodeURIComponent(location.hash.slice(6));
+        if(!data.cases.some(row=>row.case_identity===selected))window.history?.replaceState(null,'',location.pathname+'#list');
+      }
+      showSnapshot(data,initial);preparationStatus('');
+    }catch(error){
+      if(preview)preparationStatus('새 시연 준비 결과를 확인하지 못했습니다. 기존 문의는 유지했으며 자동으로 다시 시작하지 않습니다.');
+      if(!window.VOC_CATALOG_READY){window.VOC_CATALOG_ERROR=true;renderRows();}tell('연결 갱신 실패: '+error.message);
+    }finally{busy=false;}
   }
   renderDetail=function(id){
     const r=connectedRows.find(r=>r.case_identity===id);if(!r){baselineDetail(id);return;}

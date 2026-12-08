@@ -429,12 +429,13 @@ test('업무에 연결된 Salesforce 문의도 원래 번호와 출처를 상세
  assert.match(screen.html(),/00001138 · Salesforce/);assert.match(screen.html(),/처음 접수한 원문/);assert.match(screen.html(),/현재 원문/);
 });
 
-test('F5의 새 회차 준비가 끝나기 전에 이전 100건을 잠깐 표시하지 않고 새 목록·요청 인증값을 읽는다',async()=>{
+test('느린 새 회차 준비 중에도 기존 158건을 먼저 보여주고 이전 할인 문의는 표시하지 않는다',async()=>{
  let finish,reads=0;const ready=new Promise(resolve=>{finish=resolve;});
  const baseline=Array.from({length:158},(_,i)=>({case_identity:'existing-'+i,source:i<149?'salesforce':'local',subject:'보존한 문의',owner:'결제팀',status:'READY',accessible:true}));
- const old=[...baseline,...Array.from({length:100},(_,i)=>({case_identity:'old-timesale-'+i,source:'local',subject:'이전 회차 문의',owner:'전시운영팀',status:'READY',accessible:true}))];
- const screen=await paymentConsole({},null,[],()=>({cases:++reads===1?old:baseline,salesforce_catalog:{count:149,state:'CURRENT',last_success_at:'2026-12-08T00:00:00Z'},request_token:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',timesale_demo:{replay_enabled:true}}),{prepare:async()=>{await ready;return true;},sync(){}});
- assert.equal(screen.ctx.rows.length,0,'earlier round is not rendered during restart');
+ const old=[...baseline,...Array.from({length:100},(_,i)=>({case_identity:'old-timesale-'+i,source:'local',subject:'이전 회차 문의',display_subject:'이전 할인 문의',owner:'전시운영팀',status:'READY',accessible:true}))];
+ const screen=await paymentConsole({},null,[],()=>({cases:++reads===1?old:baseline,salesforce_catalog:{count:149,state:'CURRENT',last_success_at:'2026-12-08T00:00:00Z'},request_token:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',timesale_demo:{replay_enabled:true}}),{needsReplay:()=>true,prepare:async()=>{await ready;return true;},sync(){}});
+ assert.equal(screen.ctx.rows.length,158,'existing inquiries appear before preparation finishes');assert.ok(screen.ctx.rows.every(r=>!r.id.startsWith('old-timesale')));
+ assert.match(screen.node('presentation-preparation-status').textContent,/기존 문의/);assert.equal(screen.node('presentation-preparation-status').hidden,false);
  finish();await new Promise(setImmediate);
  assert.equal(screen.ctx.rows.length,158);assert.ok(screen.ctx.rows.every(r=>!r.id.startsWith('old-timesale')));
  assert.equal(screen.ctx.window.VOC_TOKEN,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');assert.equal(reads,2);
@@ -484,4 +485,30 @@ test('로그인 완료 대기 화면은 최초 로드와 폴링에서 업무 목
  let routes=0;const workspace={loginOnly:()=>true,route:()=>{routes++;return true;},prepare:()=>{throw Error('문의 유입 준비 금지');}};
  const screen=await paymentConsole({},undefined,[],{},workspace);await screen.ctx.poll();
  assert.deepEqual(screen.reads,[]);assert.deepEqual(screen.requests,[]);assert.equal(routes,2);
+});
+
+test('준비 중에는 원문과 조사 결과를 읽되 변경 폼은 제공하지 않고 준비 후 권한을 복원한다',async()=>{
+ let finish;const pending=new Promise(resolve=>{finish=resolve;});
+ const screen=await paymentConsole({description:'기존 주문 누락 원문',headline:'결제 기록은 저장되어 있습니다.',can_payment_decide:true,can_public_reply:true,
+  completion_check:[{role:'REQUEST',status:'CONFIRMED',finding:'주문 접수 기록은 추가 확인이 필요합니다.'}],
+  management:{can_assign:true,can_transfer:false,role:'ADMIN',role_label:'전체 관리자',basis:'saved',targets:[]}},null,[],{timesale_demo:{replay_enabled:true}},
+  {needsReplay:()=>true,prepare:()=>pending,sync(){}});
+ assert.match(screen.html(),/기존 주문 누락 원문/);assert.match(screen.html(),/결제 기록은 저장되어 있습니다/);assert.doesNotMatch(screen.html(),/<form|data-management="ASSIGN"/);
+ assert.equal(screen.record.can_payment_decide,true,'saved permission is not mutated');assert.equal(screen.record.management.can_assign,true);assert.equal(screen.requests.length,0);
+ finish(true);await new Promise(setImmediate);assert.match(screen.html(),/id="payment-decision-form"/);assert.match(screen.html(),/id="public-reply-form"/);assert.equal(screen.node('presentation-preparation-status').hidden,true);
+});
+
+test('새 회차 준비가 실패해도 기존 문의를 지우지 않고 읽기 상태를 유지한다',async()=>{
+ let fail;const pending=new Promise((_resolve,reject)=>{fail=reject;});
+ const screen=await paymentConsole({description:'실패해도 보존할 기존 원문',can_payment_decide:true},null,[],{timesale_demo:{replay_enabled:true}},
+  {needsReplay:()=>true,prepare:()=>pending,sync(){}});
+ fail(Error('가상 준비 오류'));await new Promise(setImmediate);assert.equal(screen.ctx.rows.length,1);assert.match(screen.html(),/실패해도 보존할 기존 원문/);assert.doesNotMatch(screen.html(),/id="payment-decision-form"/);assert.match(screen.node('presentation-preparation-status').textContent,/자동으로 다시 시작하지 않습니다/);assert.equal(screen.requests.length,0);
+});
+
+test('회차의 문의 번호로 이전 시험을 제외하므로 AI가 별도 분류한 문의도 섞이지 않는다',async()=>{
+ let finish;const pending=new Promise(resolve=>{finish=resolve;});const cases=[{case_identity:'kept',subject:'보존한 원문',display_subject:'보존할 과거 표시 제목',accessible:true,owner:'결제팀',status:'READY'},
+  {case_identity:'previous-unmatched',subject:'AI가 다른 유형으로 분류한 이전 시험',accessible:true,owner:'주문팀',status:'READY'}];
+ const screen=await paymentConsole({},null,[],{cases,timesale_demo:{replay_enabled:true}},
+  {needsReplay:()=>true,replayCaseIds:async()=>new Set(['previous-unmatched']),prepare:()=>pending,sync(){}});
+ assert.deepEqual(Array.from(screen.ctx.rows,r=>r.id),['kept']);finish(false);await new Promise(setImmediate);
 });

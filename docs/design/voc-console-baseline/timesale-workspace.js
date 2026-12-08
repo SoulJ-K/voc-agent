@@ -31,6 +31,24 @@
     document.title='타임세일 관제 · VOC 운영실';return true;
   }
   function confirmedIssue(meta){return matches(meta)&&meta.urgent===true&&(Number(meta.confirmed_count)||0)>=20;}
+  function entryMode(meta){
+    const navigation=window.performance?.getEntriesByType?.('navigation')?.[0]?.type;
+    const pinned=new URLSearchParams(location.search).has('run_id');
+    return pinned&&(navigation!=='reload'||window.history?.state?.vocLoginRun===meta.run_id)?'inspect':'replay';
+  }
+  function needsReplay(meta){return !loginOnly()&&meta?.replay_enabled===true&&!prepared&&matches(meta)&&entryMode(meta)==='replay';}
+  async function replayCaseIds(meta){
+    if(!needsReplay(meta)||meta.can_manage===false)return null;
+    const response=await fetch('/api/timesale',{cache:'no-store'});
+    if(!response.ok)throw Error('이전 시연 문의의 범위를 확인하지 못했습니다. 새 회차를 시작하지 않았습니다.');
+    const source=await response.json();
+    if(source.run_id!==meta.run_id||!Array.isArray(source.inquiries))throw Error('같은 회차의 문의 목록인지 확인하지 못했습니다. 새 회차를 시작하지 않았습니다.');
+    const ids=new Set();for(const row of source.inquiries){
+      if(typeof row.case_identity!=='string'||!row.case_identity)throw Error('이전 시연 문의 번호를 확인하지 못했습니다. 새 회차를 시작하지 않았습니다.');
+      ids.add(row.case_identity);for(const field of ['salesforce_case_id','source_case_id'])if(typeof row[field]==='string')ids.add('sf:'+row[field]);
+    }
+    return ids;
+  }
   async function prepare(meta){
     if(loginOnly())return false;
     if(!meta||meta.replay_enabled!==true||prepared)return false;
@@ -41,18 +59,17 @@
       if(!read.ok)throw Error('발표 회차를 확인하지 못했습니다. 새로고침으로 다시 확인해 주세요.');
       const state=await read.json();
       if(state.run_id!==meta.run_id||!state.request_token)throw Error('현재 발표 회차가 바뀌었습니다. 새로고침으로 확인해 주세요.');
-      const navigation=window.performance?.getEntriesByType?.('navigation')?.[0]?.type;
       const pinned=new URLSearchParams(location.search).has('run_id');
       const loginRun=window.history?.state?.vocLoginRun;
       const returningFromLogin=pinned&&loginRun===meta.run_id;
-      const mode=pinned&&(navigation!=='reload'||returningFromLogin)?'inspect':'replay';
+      const mode=entryMode(meta);
       const response=await fetch('/api/timesale/presentation/open',{method:'POST',headers:{'Content-Type':'application/json','X-VOC-Token':state.request_token},
         body:JSON.stringify({document_id:window.crypto.randomUUID(),expected_run:meta.run_id,mode})});
       if(!response.ok)throw Error('발표 회차의 준비 결과를 확인하지 못했습니다. 자동 재시도하지 않습니다. 새로고침으로 확인해 주세요.');
       const opened=await response.json();
       if(!opened.workspace?.enabled||!runPattern.test(opened.workspace.run_id||'')||['FAILED','INTERRUPTED'].includes(opened.presentation?.state))
         throw Error('새 발표 회차의 준비 상태를 확인하지 못했습니다.');
-      if(mode==='replay'&&(opened.replayed===true||opened.workspace.source_mode!=='SALESFORCE'))window.history?.replaceState(null,'','/#list');
+      if(mode==='replay'&&(opened.replayed===true||opened.workspace.source_mode!=='SALESFORCE'))window.history?.replaceState(null,'',location.hash.startsWith('#case/')?location.pathname+location.hash:'/#list');
       if(returningFromLogin){const {vocLoginRun,...rest}=window.history.state;window.history.replaceState(rest,'');}
       prepared=true;return true;
     })();
@@ -87,5 +104,5 @@
   }
   node('sort')?.addEventListener('change',()=>{userSorted=true;});
   node('open-operations')?.addEventListener('click',()=>{window.history.replaceState(null,'',location.pathname+'#list');location.reload();});
-  window.VocTimesaleWorkspace={loginOnly,prepare,sync,route,receivedCount:()=>current?.enabled===true?Math.max(0,Number(current.received_count)||0):null,metricLabel:()=>current?.enabled===true?'신규 접수':'추가한 시험 문의'};
+  window.VocTimesaleWorkspace={loginOnly,needsReplay,replayCaseIds,prepare,sync,route,receivedCount:()=>current?.enabled===true?Math.max(0,Number(current.received_count)||0):null,metricLabel:()=>current?.enabled===true?'신규 접수':'추가한 시험 문의'};
 })();
