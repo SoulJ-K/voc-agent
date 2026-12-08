@@ -153,7 +153,7 @@
     get locked(){return this.busy||this.unknown||!!(this.snapshot&&this.snapshot.state==='RUNNING');}
     get changed(){return !!this.snapshot&&(this.opening.trim()!==text(this.snapshot.opening).trim()||this.closing.trim()!==text(this.snapshot.closing).trim());}
     sync(data){
-      const source=data.bulk_reply,defaults=data.bulk_reply_defaults;if(!this.initialized&&(defaults||source)){this.opening=text((defaults||source).opening);this.closing=text((defaults||source).closing);this.initialized=true;}
+      const source=data.bulk_reply,defaults=data.bulk_reply_defaults;if(!this.initialized&&(defaults||source)){this.opening=text((source||defaults).opening);this.closing=text((source||defaults).closing);this.initialized=true;}
       if(!source)return;
       const same=this.snapshot&&source.batch_id===this.snapshot.batch_id&&source.preview_fingerprint===this.snapshot.preview_fingerprint;
       const expectedPreview=this.operation==='preview'&&this.previewExpected&&text(source.opening).trim()===this.previewExpected.opening.trim()&&text(source.closing).trim()===this.previewExpected.closing.trim();
