@@ -6,7 +6,7 @@ const run='11111111-1111-4111-8111-111111111111';
 const meta=(overrides={})=>({enabled:true,run_id:run,received_count:0,confirmed_count:0,auto_start_enabled:true,phase:'READY',...overrides});
 function page(search='',failure=false){
  const nodes=new Map(),calls=[];
- for(const id of ['login-ready-view','open-operations','timesale-tab','timesale-tab-count','timesale-intake-banner','timesale-status','timesale-view','timesale-frame','list-view','detail-view','all-nav','current-view','sort','add-open']){
+ for(const id of ['login-ready-view','login-preparation-status','open-operations','timesale-tab','timesale-tab-count','timesale-intake-banner','timesale-status','timesale-view','timesale-frame','list-view','detail-view','all-nav','current-view','sort','add-open']){
   const attrs={},classes=new Set();nodes.set(id,{hidden:!['list-view','all-nav'].includes(id),textContent:'',value:id==='sort'?'original':'',srcWrites:0,
    addEventListener(type,handler){this[type]=handler;},setAttribute(key,value){attrs[key]=value;if(key==='src')this.srcWrites++;},getAttribute:key=>attrs[key]??null,removeAttribute:key=>delete attrs[key],classList:{toggle(key,on){if(on)classes.add(key);else classes.delete(key);},contains:key=>classes.has(key)}});
  }
@@ -126,6 +126,29 @@ test('새 회차를 준비하는 동안 선택한 기존 문의 상세를 목록
   return{run_id:run,request_token:'prepare-token'};
  }});
  await p.controller.prepare(meta({replay_enabled:true}));assert.deepEqual(visits,['/#case/kept']);
+});
+
+test('사전 로그인은 준비만 한 번 수행하고 완료 전에는 시작 버튼을 잠근다',async()=>{
+ const p=page(),next='22222222-2222-4222-8222-222222222222';p.context.location.hash='#login-ready';p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};
+ let finish;const pending=new Promise(resolve=>{finish=resolve;});
+ p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>{if(options?.method==='POST'){await pending;return{workspace:meta({run_id:next,staged_preparation_enabled:true,preparation_ready:true,preparation_run_id:next}),presentation:{state:'READY'}};}return{run_id:run,request_token:'preparation-only',workspace:meta({staged_preparation_enabled:true})};}};};
+ const one=p.controller.prepareLogin(),two=p.controller.prepareLogin();await new Promise(setImmediate);assert.equal(p.nodes.get('open-operations').disabled,true);assert.equal(p.calls.length,2);assert.equal(JSON.parse(p.calls[1].options.body).mode,'prepare');
+ finish();await Promise.all([one,two]);assert.equal(p.nodes.get('open-operations').disabled,false);assert.match(p.nodes.get('login-preparation-status').textContent,/준비 완료/);await p.controller.prepareLogin();assert.equal(p.calls.length,2);
+ let state=null,reloaded=0;p.context.location.pathname='/';p.context.window.history={replaceState:value=>{state=value;}};p.context.location.reload=()=>{reloaded++;};p.nodes.get('open-operations').click();assert.equal(state?.vocPreparedStart,next);assert.equal(reloaded,1);
+});
+
+test('준비에 실패하면 시작 버튼을 잠근 채 유지하고 자동으로 다시 요청하지 않는다',async()=>{
+ const p=page();p.context.location.hash='#login-ready';p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};
+ p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:!options?.method,json:async()=>({run_id:run,request_token:'prepare-only',workspace:meta({staged_preparation_enabled:true})})};};
+ await assert.rejects(p.controller.prepareLogin(),/준비/);await assert.rejects(p.controller.prepareLogin(),/준비/);assert.equal(p.calls.length,2);assert.equal(p.nodes.get('open-operations').disabled,true);
+});
+
+test('사전 준비된 새 탭과 시작 버튼은 start, F5는 기존 replay, Slack은 inspect를 사용한다',async()=>{
+ for(const [type,state,search,expected] of [['navigate',null,'','start'],['reload',{vocPreparedStart:run},'','start'],['reload',null,'','replay'],['navigate',null,'?run_id='+run,'inspect']]){
+  const p=page(search);p.context.window.performance={getEntriesByType:()=>[{type}]};p.context.window.history={state,replaceState(value){this.state=value;}};p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};
+  p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>options?.method==='POST'?{workspace:meta({replay_enabled:true,staged_preparation_enabled:true,preparation_ready:true,preparation_run_id:run}),presentation:{state:'SCHEDULED'}}:{run_id:run,request_token:'prepare-token'}};};
+  const prepared=meta({replay_enabled:true,staged_preparation_enabled:true,preparation_ready:true,preparation_run_id:run});assert.equal(p.controller.needsReplay(prepared),expected==='replay');await p.controller.prepare(prepared);assert.equal(JSON.parse(p.calls[1].options.body).mode,expected);if(expected==='start')assert.equal(p.context.window.history.state?.vocPreparedStart,undefined);
+ }
 });
 test('재연 준비 응답 유실은 자동 재전송하지 않고 같은 문서의 폴링도 유입을 예약하지 않는다',async()=>{
  const p=page();p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};

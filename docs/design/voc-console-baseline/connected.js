@@ -323,7 +323,11 @@ if(window.VOC_TOKEN) {
     });
   }
   async function refresh(initial=false){
-    if(window.VocTimesaleWorkspace?.loginOnly?.()){window.VocTimesaleWorkspace.route();return;}
+    if(window.VocTimesaleWorkspace?.loginOnly?.()){
+      window.VocTimesaleWorkspace.route();
+      try{await visibleBeforePreparation();await window.VocTimesaleWorkspace.prepareLogin?.();}catch(error){tell(error.message);}
+      return;
+    }
     if(busy)return;busy=true;
     let preview=false;
     try{
