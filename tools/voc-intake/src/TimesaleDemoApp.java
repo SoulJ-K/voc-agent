@@ -41,6 +41,7 @@ final class TimesaleDemoApp implements AutoCloseable {
         String run=source.get("run_id").getAsString();var value=ResolutionWorkflow.json("run_id",run,"embedded_url","/timesale?embedded=1&run_id="+run+"#issue-panel");
         value.addProperty("enabled",true);value.addProperty("auto_start_enabled",presentation!=null&&replay==null);value.addProperty("received_count",source.getAsJsonArray("inquiries").size());value.addProperty("confirmed_count",confirmed);
         var issue=source.get("issue");value.addProperty("urgent",issue.isJsonObject()&&new JsonPrimitive(true).equals(issue.getAsJsonObject().getAsJsonObject("notification").get("sent")));
+        if(source.has("source_mode"))value.add("source_mode",source.get("source_mode").deepCopy());
         value.addProperty("can_manage",true);value.addProperty("can_prepare",presentation!=null);value.addProperty("replay_enabled",replay!=null);value.addProperty("phase",presentation==null?"MANUAL":presentation.view().get("state").getAsString());return value;
     }
     JsonObject workspaceView(boolean canManage)throws Exception {var value=workspaceView();value.addProperty("can_manage",canManage);return value;}
