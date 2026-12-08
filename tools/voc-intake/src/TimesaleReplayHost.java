@@ -93,7 +93,7 @@ final class TimesaleReplayHost implements AutoCloseable {
         state.addProperty("schema_version",1);state.addProperty("worker_wait_millis",WorkerStop.TIMEOUT_MILLIS);state.addProperty("catalog_wait_millis",SalesforceCaseCatalog.FREEZE_TIMEOUT_MILLIS);state.addProperty("max_runs",singleRun?1:20);state.addProperty("single_source_run",singleRun);state.addProperty("preserve_previous_business",preservePrevious);state.addProperty("replace_previous_test_cases",previousReset!=null);state.add("documents",new JsonArray());state.add("rounds",new JsonArray());
         slackParent=parentApproval==null?null:new TimesaleReplaySlackParent(root,parentApproval,recipient,clock);slackToken=botToken;
         VocIntake.require(slackParent==null||botToken!=null&&botToken.matches("xoxb-[A-Za-z0-9-]+"),"재연 Slack 연결 설정 필요");
-        customers=HttpServer.create(new InetSocketAddress("127.0.0.1",0),16);customers.setExecutor(customerWorkers);customers.createContext("/",exchange->{
+        customers=HttpServer.create(new InetSocketAddress("127.0.0.1",Integer.getInteger("voc.timesale.customer.port",0)),16);customers.setExecutor(customerWorkers);customers.createContext("/",exchange->{
             var round=current;if(round==null||preparing||failed||closed){StaffLogin.send(exchange,503,"text/plain","현재 시연 회차를 준비하고 있습니다.");return;}round.customer.handle(exchange);
         });customers.start();
         staff=new StaffLogin(new StaffLogin.Credentials(credentials),tool.resolve("ui"),account->{

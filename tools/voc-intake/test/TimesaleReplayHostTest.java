@@ -95,8 +95,12 @@ public final class TimesaleReplayHostTest {
         try(var paths=Files.walk(original)){for(var path:paths.sorted().toList()){var out=base.resolve(original.relativize(path));if(Files.isDirectory(path))Files.createDirectories(out);else Files.copy(path,out);}}
         var clock=new Time();var timers=new ArrayList<Timer>();var reports=new ArrayList<String>();for(int i=0;i<100;i++)reports.add("타임세일 할인 금액이 결제 전에 반영되지 않아요. 문의 "+i);
         var pins=Map.of("staff-admin","replay-admin-password","staff-agent-1","replay-agent-password");
+        String previousCustomerPort=System.getProperty("voc.timesale.customer.port");int customerPort;
+        try(var reserved=new java.net.ServerSocket(0,1,java.net.InetAddress.getLoopbackAddress())){customerPort=reserved.getLocalPort();}
+        System.setProperty("voc.timesale.customer.port",Integer.toString(customerPort));
         try(var host=new TimesaleReplayHost(base,tool,pins,(directory,operations,customerOrigin)->round(directory,operations,customerOrigin,tool,clock,timers,reports),null,null,null,clock)) {
             var admin=ConsoleConnectedTest.StaffBrowser.signIn(hostStaff(host),"staff-admin",pins.get("staff-admin"));
+            check(java.net.URI.create(host.customer()).getPort()==customerPort,"configured customer entrance preserves existing presentation links");
             var before=console(admin,200);check(before.getAsJsonArray("cases").size()==6,"initial workspace contains only preserved baseline inquiries");
             String initialPortalToken=before.get("request_token").getAsString();var first=host.round();String run1=first.run();
             var state=admin.send("/api/timesale",null,200);String token1=state.get("request_token").getAsString(),doc1=UUID.randomUUID().toString();
@@ -136,7 +140,7 @@ public final class TimesaleReplayHostTest {
             check(StaffSessionTest.request(host.operations(),"/staff/logout",admin.cookie(),"",initialPortalToken).statusCode()==200,"logout remains usable after multiple round changes");
             check(console(admin,401).isEmpty(),"logout revokes the preserved session");
             System.out.println("PASS READY zero, delayed intake, baseline+100 to baseline replay, same login, fresh tokens, stale links, old-run isolation, inspect, nonce and concurrent CAS");
-        }
+        }finally{if(previousCustomerPort==null)System.clearProperty("voc.timesale.customer.port");else System.setProperty("voc.timesale.customer.port",previousCustomerPort);}
         parentPreflight(tool);
         System.out.println("PASS preflight expiry, parent revocation, baseline mutation and round cap preserve the active round");
     }
