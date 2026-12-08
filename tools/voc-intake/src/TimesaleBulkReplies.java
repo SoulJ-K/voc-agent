@@ -175,6 +175,8 @@ final class TimesaleBulkReplies implements AutoCloseable {
             if(!closed){batch.addProperty("state","INTERRUPTED");batch.addProperty("completed_at","");batch.addProperty("last_error","진행 기록의 저장을 확인하지 못해 추가 등록을 멈췄습니다.");try{if(!storageFailed)save();}catch(Exception ignored){storageFailed=true;}}
         }}finally{synchronized(host.monitor()){scheduled=false;}}
     }
+    void awaitStopped()throws InterruptedException{awaitStopped(WorkerStop.TIMEOUT_MILLIS);}
+    void awaitStopped(long timeoutMillis)throws InterruptedException{WorkerStop.await("일괄 답변",host.monitor(),timeoutMillis,worker);}
     @Override public void close(){synchronized(host.monitor()){
         if(closed)return;closed=true;if(batch!=null&&"RUNNING".equals(text(batch,"state"))){batch.addProperty("state","INTERRUPTED");batch.addProperty("completed_at","");try{if(!storageFailed)save();}catch(Exception ignored){storageFailed=true;}}
         worker.shutdownNow();
