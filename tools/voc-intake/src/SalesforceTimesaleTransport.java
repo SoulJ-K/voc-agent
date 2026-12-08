@@ -25,14 +25,22 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
     private final JsonObject policy;
     private final String policyHash;
     private final Transport transport;
+    private final VisibilityFollowup.Step parentGuard;
     private final FileChannel leaseChannel;
     private final java.nio.channels.FileLock lease;
     private volatile boolean closed;
     private String startedAt="",lastError="";
     static SalesforceTimesaleTransport openLive(Path root,Path policyFile)throws Exception {
-        var policy=read(policyFile);String org=text(policy,"org_id");VocIntake.require(SalesforceAdapter.sameId(org,SalesforceAdapter.APPROVED_ORG,"00D"),"기존 호스트가 승인한 voc 조직과 다릅니다.");return new SalesforceTimesaleTransport(root,policyFile,new LiveHandle(org));
+        return openLive(root,policyFile,()->{});
+    }
+    static SalesforceTimesaleTransport openLive(Path root,Path policyFile,VisibilityFollowup.Step parentGuard)throws Exception {
+        parentGuard.run();var policy=read(policyFile);String org=text(policy,"org_id");VocIntake.require(SalesforceAdapter.sameId(org,SalesforceAdapter.APPROVED_ORG,"00D"),"기존 호스트가 승인한 voc 조직과 다릅니다.");return new SalesforceTimesaleTransport(root,policyFile,new LiveHandle(org),parentGuard);
     }
     SalesforceTimesaleTransport(Path directory,Path approval,Transport injected)throws Exception {
+        this(directory,approval,injected,()->{});
+    }
+    SalesforceTimesaleTransport(Path directory,Path approval,Transport injected,VisibilityFollowup.Step inheritedGuard)throws Exception {
+        parentGuard=Objects.requireNonNull(inheritedGuard);parentGuard.run();
         root=VocInboxRunner.scratchPath(directory);policyFile=approval.toAbsolutePath().normalize();SalesforceConnection.safe(policyFile);
         VocIntake.require(Files.isRegularFile(policyFile,LinkOption.NOFOLLOW_LINKS)&&Files.getPosixFilePermissions(policyFile).equals(PosixFilePermissions.fromString("rw-------")),"Salesforce 가상 행사 승인 파일의 소유자 전용 권한이 필요합니다.");
         policy=read(policyFile);policyHash=hash(policy);VocIntake.require(policy.keySet().equals(FIELDS),"Salesforce 행사 승인 항목이 다릅니다.");
@@ -62,6 +70,7 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
     String runId(){return text(policy,"run_id");}
     String trialTag(){return text(policy,"trial_tag");}
     private void check()throws Exception {
+        parentGuard.run();
         VocIntake.require(!closed&&!Files.exists(root.resolve("stop"))&&!Files.exists(policyFile.resolveSibling(policyFile.getFileName()+".stop")),"Salesforce 행사 실행이 중지됐습니다.");
         SalesforceConnection.safe(policyFile);VocIntake.require(Files.isRegularFile(policyFile,LinkOption.NOFOLLOW_LINKS)&&Files.getPosixFilePermissions(policyFile).equals(PosixFilePermissions.fromString("rw-------"))&&hash(read(policyFile)).equals(policyHash),"Salesforce 행사 승인이 변경·회수됐습니다.");
         Instant now=Instant.now();VocIntake.require(!now.isBefore(Instant.parse(text(policy,"valid_from")))&&now.isBefore(Instant.parse(text(policy,"expires_at"))),"Salesforce 행사 승인 기간이 아닙니다.");
