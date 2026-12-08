@@ -24,7 +24,7 @@ final class SalesforceTimesalePipeline implements AutoCloseable {
     private final ScheduledExecutorService producer=Executors.newSingleThreadScheduledExecutor();
     private final ScheduledExecutorService observer=Executors.newSingleThreadScheduledExecutor();
     private volatile boolean closed,failed;
-    private ScheduledFuture<?> generation;
+    private ScheduledFuture<?> generation,observation;
 
     SalesforceTimesalePipeline(Path root,ResolutionWorkflow workflow,TimesaleDemoService service,SalesforceTimesaleTransport transport)throws Exception {
         this(root,workflow,service,new Source(){
@@ -69,7 +69,7 @@ final class SalesforceTimesalePipeline implements AutoCloseable {
         try{
             service.beginSalesforceIntake();state.addProperty("started",true);state.addProperty("running",true);state.addProperty("started_at",Instant.now().toString());state.addProperty("state","RUNNING");save();publish();
             generation=producer.scheduleWithFixedDelay(this::seed,0,batchIntervalMillis,TimeUnit.MILLISECONDS);
-            observer.scheduleWithFixedDelay(this::collect,0,pollIntervalMillis,TimeUnit.MILLISECONDS);
+            observation=observer.scheduleWithFixedDelay(this::collect,0,pollIntervalMillis,TimeUnit.MILLISECONDS);
         }catch(Exception unavailable){fail();throw unavailable;}
         return service.view();
     }
@@ -87,7 +87,7 @@ final class SalesforceTimesalePipeline implements AutoCloseable {
         try{
             collector.poll();
             if(service.view().getAsJsonArray("inquiries").size()==reports.size()){
-                service.finishSalesforceIntake();synchronized(this){if(!"FAILED".equals(VocIntake.string(state,"state"))){state.addProperty("state","COMPLETE");state.addProperty("running",false);save();}}
+                service.finishSalesforceIntake();synchronized(this){if(!"FAILED".equals(VocIntake.string(state,"state"))){state.addProperty("state","COMPLETE");state.addProperty("running",false);save();if(observation!=null)observation.cancel(false);}}
             }
             publish();
         }catch(Exception unavailable){fail();}
