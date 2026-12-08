@@ -23,7 +23,7 @@ public final class TimesaleIntegratedRuntime {
         }
         @Override public void close(){for(int i=connections.size()-1;i>=0;i--)connections.get(i).close();}
     }
-    private static TimesaleReplayHost.Round replayRound(Path root,Path tool,boolean live,String operations,String customerOrigin)throws Exception {
+    private static TimesaleReplayHost.Round replayRound(Path root,Path tool,boolean live,String operations,String customerOrigin,SalesforceTimesaleReplayParent salesforceParent)throws Exception {
         var model=live?null:ConsoleIntakeIntegrationTest.storeConsultationModel();
         AiConnections pool=null;ResolutionWorkflow flow=null;InquiryPortal customer=null;TimesaleDemoService service=null;TimesalePresentation presentation=null;TimesaleDemoApp app=null;SalesforceTimesalePipeline source=null;
         try {
@@ -33,9 +33,12 @@ public final class TimesaleIntegratedRuntime {
             customer=InquiryPortal.forResolution(root,"customer-verified",tool,model,intake);
             service=live?new TimesaleDemoService(root,flow,operations,customerOrigin,java.time.Clock.systemUTC(),pool.classifiers,pool.analyst,TimesaleCorpus.reports(),true):new TimesaleDemoService(root,flow,operations,customerOrigin);
             if(Boolean.getBoolean("voc.timesale.salesforce-source")){
+                if(salesforceParent!=null)service.preparePresentationWindow(salesforceParent.expiresAt());
                 VocIntake.require(live,"Salesforce 문의 수집은 실제 AI 연결 모드가 필요합니다.");
-                String policy=System.getenv("VOC_TIMESALE_SALESFORCE_POLICY_FILE");VocIntake.require(policy!=null&&!policy.isBlank(),"할인 문의 100건의 Salesforce 등록·결과기록 승인 설정이 필요합니다.");
-                var transport=SalesforceTimesaleTransport.openLive(root,Path.of(policy));
+                String policy=System.getenv("VOC_TIMESALE_SALESFORCE_POLICY_FILE");
+                VocIntake.require(salesforceParent!=null||policy!=null&&!policy.isBlank(),"할인 문의 100건의 Salesforce 등록·결과기록 승인 설정이 필요합니다.");
+                Path child=salesforceParent==null?Path.of(policy):salesforceParent.bind(root);
+                var transport=salesforceParent==null?SalesforceTimesaleTransport.openLive(root,child):SalesforceTimesaleTransport.openLive(root,child,salesforceParent::check);
                 try{source=new SalesforceTimesalePipeline(root,flow,service,transport);}catch(Exception failure){transport.close();throw failure;}
                 presentation=new TimesalePresentation(root,service,source::start);
             }else presentation=new TimesalePresentation(root,service);
@@ -46,13 +49,17 @@ public final class TimesaleIntegratedRuntime {
     private static void replay(Path base,Path output,Path tool,Map<String,String> pins,boolean live)throws Exception {
         boolean slack=Boolean.getBoolean("voc.timesale.slack-self");String approval=System.getenv("VOC_TIMESALE_SLACK_REPLAY_POLICY_FILE");
         VocIntake.require(!slack||approval!=null&&!approval.isBlank()&&System.getenv("VOC_TIMESALE_SLACK_POLICY_FILE")==null,"재연용 부모 승인만 한 가지 연결해 주세요. 이전 단일 실행 승인은 재사용하지 않습니다.");
+        String salesforceReplayPolicy=System.getenv("VOC_TIMESALE_SALESFORCE_REPLAY_POLICY_FILE");
+        boolean salesforceReplay=salesforceReplayPolicy!=null&&!salesforceReplayPolicy.isBlank();
+        VocIntake.require(!salesforceReplay||Boolean.getBoolean("voc.timesale.salesforce-source")&&live&&System.getenv("VOC_TIMESALE_SALESFORCE_POLICY_FILE")==null,"Salesforce 재연용 부모 승인만 한 가지 연결해 주세요.");
+        var salesforceParent=salesforceReplay?new SalesforceTimesaleReplayParent(base.getParent(),Path.of(salesforceReplayPolicy)):null;
         Thread main=Thread.currentThread();var finished=new CountDownLatch(1);
         Thread shutdown=new Thread(()->{main.interrupt();try{finished.await(15,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}},"timesale-replay-close");Runtime.getRuntime().addShutdownHook(shutdown);
-        try(var host=new TimesaleReplayHost(base,tool,pins,(root,operations,customer)->replayRound(root,tool,live,operations,customer),
-                slack?Path.of(approval):null,System.getenv("VOC_TIMESALE_SLACK_SELF_RECIPIENT"),slack?System.getenv("VOC_TIMESALE_SLACK_BOT_TOKEN"):null,java.time.Clock.systemUTC(),Boolean.getBoolean("voc.timesale.salesforce-source"))) {
+        try(var host=new TimesaleReplayHost(base,tool,pins,(root,operations,customer)->replayRound(root,tool,live,operations,customer,salesforceParent),
+                slack?Path.of(approval):null,System.getenv("VOC_TIMESALE_SLACK_SELF_RECIPIENT"),slack?System.getenv("VOC_TIMESALE_SLACK_BOT_TOKEN"):null,java.time.Clock.systemUTC(),Boolean.getBoolean("voc.timesale.salesforce-source")&&!salesforceReplay,salesforceReplay,()->{if(salesforceParent!=null)salesforceParent.check();})) {
             var urls=ResolutionWorkflow.json("operations",host.operations(),"customer",host.customer(),"runtime",host.round().root.toString(),"baseline",base.toString(),"entry",host.operations()+"/","mode",live?"EXISTING_SALESFORCE_WORKSPACE_LIVE_REPLAY":"EXISTING_WORKSPACE_SYNTHETIC_REPLAY");
             urls.addProperty("replay_enabled",true);urls.addProperty("slack_self_enabled",slack);urls.addProperty("salesforce_catalog_enabled",Boolean.getBoolean("voc.console.salesforce-catalog"));urls.addProperty("staff_accounts",pins.size());urls.addProperty("classification_workers",live?4:0);urls.addProperty("analysis_workers",live?1:0);
-            urls.addProperty("source_mode",Boolean.getBoolean("voc.timesale.salesforce-source")?"SALESFORCE":"LOCAL_SIMULATION");urls.addProperty("refresh_preserves_source_run",Boolean.getBoolean("voc.timesale.salesforce-source"));
+            urls.addProperty("source_mode",Boolean.getBoolean("voc.timesale.salesforce-source")?"SALESFORCE":"LOCAL_SIMULATION");urls.addProperty("refresh_preserves_source_run",Boolean.getBoolean("voc.timesale.salesforce-source")&&!salesforceReplay);urls.addProperty("salesforce_replay_enabled",salesforceReplay);
             Files.writeString(output,urls.toString(),StandardOpenOption.CREATE_NEW);System.out.println(urls);System.out.flush();new CountDownLatch(1).await();
         }finally{finished.countDown();try{Runtime.getRuntime().removeShutdownHook(shutdown);}catch(IllegalStateException ignored){ /* Shutdown cleanup is already waiting. */ }}
     }

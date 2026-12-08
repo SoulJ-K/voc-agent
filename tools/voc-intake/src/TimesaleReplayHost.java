@@ -11,6 +11,7 @@ import java.util.concurrent.*;
 /** Stable authenticated entrance; a document replay creates a new preserved round from the immutable baseline. */
 final class TimesaleReplayHost implements AutoCloseable {
     @FunctionalInterface interface RoundFactory {Round open(Path root,String operations,String customer)throws Exception;}
+    @FunctionalInterface interface ReplayGuard {void check()throws Exception;}
     static final class Round implements AutoCloseable {
         final Path root;
         final ResolutionAgent.Adapter model;
@@ -45,7 +46,8 @@ final class TimesaleReplayHost implements AutoCloseable {
     private final ExecutorService customerWorkers=Executors.newFixedThreadPool(4);
     private final TimesaleReplaySlackParent slackParent;
     private final String slackToken;
-    private final boolean singleRun;
+    private final boolean singleRun,preservePrevious;
+    private final ReplayGuard replayGuard;
     private volatile Round current;
     private volatile boolean preparing,failed,closed;
     private int roundCount;
@@ -56,14 +58,20 @@ final class TimesaleReplayHost implements AutoCloseable {
     /** Salesforce mode preserves its one approved source cohort across document reloads. */
     TimesaleReplayHost(Path baselineRoot,Path toolDirectory,Map<String,String> credentials,RoundFactory roundFactory,
                        Path parentApproval,String recipient,String botToken,Clock clock,boolean singleRun)throws Exception {
+        this(baselineRoot,toolDirectory,credentials,roundFactory,parentApproval,recipient,botToken,clock,singleRun,false,()->{});
+    }
+    /** Approved Salesforce replays keep business records while replacing only round-owned controls. */
+    TimesaleReplayHost(Path baselineRoot,Path toolDirectory,Map<String,String> credentials,RoundFactory roundFactory,
+                       Path parentApproval,String recipient,String botToken,Clock clock,boolean singleRun,boolean preservePrevious,ReplayGuard replayGuard)throws Exception {
         base=baselineRoot;root=base.getParent();tool=toolDirectory;factory=roundFactory;
-        this.singleRun=singleRun;
+        this.singleRun=singleRun;this.preservePrevious=preservePrevious;this.replayGuard=Objects.requireNonNull(replayGuard);
+        VocIntake.require(!singleRun||!preservePrevious,"단일 회차와 새 회차 보존 모드를 동시에 선택할 수 없습니다.");
         rounds=root.resolve("replay-rounds");Files.createDirectory(rounds);Files.setPosixFilePermissions(rounds,PosixFilePermissions.fromString("rwx------"));
         ledger=root.resolve("replay-host.json");VocIntake.require(!Files.exists(ledger)&&!Files.exists(base.resolve("timesale-state.json")),"새 호스트와 문의 유입 전 원본만 재연에 사용할 수 있습니다.");
         try(var paths=Files.walk(base)) {for(var file:paths.sorted().toList()) {
             VocIntake.require(!Files.isSymbolicLink(file),"재연 원본에 링크가 있습니다.");if(Files.isRegularFile(file))baseline.put(base.relativize(file).toString(),hash(file));
         }}
-        state.addProperty("schema_version",1);state.addProperty("max_runs",singleRun?1:20);state.addProperty("single_source_run",singleRun);state.add("documents",new JsonArray());state.add("rounds",new JsonArray());
+        state.addProperty("schema_version",1);state.addProperty("max_runs",singleRun?1:20);state.addProperty("single_source_run",singleRun);state.addProperty("preserve_previous_business",preservePrevious);state.add("documents",new JsonArray());state.add("rounds",new JsonArray());
         slackParent=parentApproval==null?null:new TimesaleReplaySlackParent(root,parentApproval,recipient,clock);slackToken=botToken;
         VocIntake.require(slackParent==null||botToken!=null&&botToken.matches("xoxb-[A-Za-z0-9-]+"),"재연 Slack 연결 설정 필요");
         customers=HttpServer.create(new InetSocketAddress("127.0.0.1",0),16);customers.setExecutor(customerWorkers);customers.createContext("/",exchange->{
@@ -92,10 +100,21 @@ final class TimesaleReplayHost implements AutoCloseable {
     private Round createRound()throws Exception {
         VocIntake.require(roundCount<(singleRun?1:20),"승인된 시연 회차 한도에 도달했습니다.");
         Path directory=Files.createTempDirectory(rounds,"round-");Files.setPosixFilePermissions(directory,PosixFilePermissions.fromString("rwx------"));
-        for(var entry:baseline.entrySet()) {
-            Path source=base.resolve(entry.getKey()),target=directory.resolve(entry.getKey());VocInboxRunner.noLinks(source);
-            VocIntake.require(hash(source).equals(entry.getValue()),"재연 기준 자료가 변경되어 시작을 보류합니다.");Files.createDirectories(target.getParent());Files.copy(source,target);Files.setPosixFilePermissions(target,PosixFilePermissions.fromString("rw-------"));
-            VocIntake.require(hash(target).equals(entry.getValue()),"회차 복제 자료를 확인하지 못했습니다.");
+        Path previous=preservePrevious&&current!=null?current.root:base;
+        VocIntake.require(previous.equals(base)||current.closed,"이전 업무 기록을 닫은 뒤 새 회차로 보존합니다.");
+        var snapshot=new LinkedHashMap<String,String>();
+        if(previous.equals(base))snapshot.putAll(baseline);
+        else try(var paths=Files.walk(previous)){for(var path:paths.sorted().toList()){
+            VocIntake.require(!Files.isSymbolicLink(path),"이전 회차에 링크가 있어 보존을 보류합니다.");
+            if(Files.isRegularFile(path)){
+                Path relative=previous.relativize(path);String top=relative.getName(0).toString();
+                if(!top.startsWith("timesale-")&&!top.startsWith("salesforce-timesale"))snapshot.put(relative.toString(),hash(path));
+            }
+        }}
+        for(var entry:snapshot.entrySet()) {
+            Path source=previous.resolve(entry.getKey()),target=directory.resolve(entry.getKey());VocInboxRunner.noLinks(source);
+            VocIntake.require(hash(source).equals(entry.getValue()),"보존할 업무 자료가 변경되어 시작을 보류합니다.");Files.createDirectories(target.getParent());Files.copy(source,target);Files.setPosixFilePermissions(target,PosixFilePermissions.fromString("rw-------"));
+            VocIntake.require(hash(target).equals(entry.getValue())&&hash(source).equals(entry.getValue()),"회차 업무 자료 복제를 확인하지 못했습니다.");
         }
         var round=factory.open(directory,operations(),customer());round.customer.bindCustomerWorkspaceOrigin(customer());round.app.bindAuthenticatedWorkspace(operations());round.app.enableReplay(this::open);
         roundCount++;var record=ResolutionWorkflow.json("run_id",round.run(),"directory",directory.toString(),"state","READY");state.getAsJsonArray("rounds").add(record);return round;
@@ -118,7 +137,7 @@ final class TimesaleReplayHost implements AutoCloseable {
             state.getAsJsonArray("documents").add(resumed);save();return result(false);
         }
         boolean first=state.getAsJsonArray("documents").isEmpty()&&"READY".equals(text(current.presentation.view(),"state"))&&current.service.view().getAsJsonArray("inquiries").isEmpty();
-        VocIntake.require(first||roundCount<20,"재연 회차는 호스트당 최대 20회입니다.");verifyBaseline();if(slackParent!=null)slackParent.checkAvailable(document);
+        VocIntake.require(first||roundCount<20,"재연 회차는 호스트당 최대 20회입니다.");verifyBaseline();replayGuard.check();if(slackParent!=null)slackParent.checkAvailable(document);
         var record=ResolutionWorkflow.json("document_id",document,"expected_run",expected,"mode",mode,"state","RESERVED");state.getAsJsonArray("documents").add(record);save();preparing=true;
         try {
             if(!first){current.close();var next=createRound();current=next;staff.replaceTimesale(next.app);}
