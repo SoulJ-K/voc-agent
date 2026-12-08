@@ -2201,6 +2201,46 @@ final class ResolutionWorkflow implements AutoCloseable {
         };
     }
 
+    /** Display metadata only: original subjects, business states and publication evidence are never rewritten. */
+    private static void timesaleDisplay(JsonObject row,JsonObject result,boolean details){
+        String subject=optional(result,"subject");
+        boolean scoped=timesaleSource(row)&&row.has("timesale_finding");
+        if(!scoped&&!subject.matches("\\[FASHION-TRIAL-[A-Z0-9]{8,32}\\] TS-[0-9]{3} · 타임세일 문의"))return;
+        result.addProperty("display_subject",title(optional(result,"description")));
+        if(!scoped)return; // A catalog original alone is not proof of workflow progress.
+        boolean salesforce=row.has("timesale_salesforce"),published=false;
+        var replies=row.has("public_replies")?row.getAsJsonArray("public_replies"):new JsonArray();
+        if(salesforce&&row.has("crm_source")&&row.has("salesforce_reply_receipts")){
+            String caseId=optional(row.getAsJsonObject("crm_source"),"Id");
+            if(caseId.equals(optional(row.getAsJsonObject("timesale_salesforce"),"case_id")))for(var raw:row.getAsJsonArray("salesforce_reply_receipts")){
+                var receipt=raw.getAsJsonObject();
+                if(!new JsonPrimitive(true).equals(receipt.get("registered"))||!new JsonPrimitive(true).equals(receipt.get("published"))||!new JsonPrimitive(true).equals(receipt.get("result_recorded"))||
+                    !caseId.equals(optional(receipt,"case_id"))||!optional(receipt,"comment_id").matches("00a[A-Za-z0-9]{15}")||!optional(receipt,"result_comment_id").matches("00a[A-Za-z0-9]{15}"))continue;
+                for(var replyRaw:replies){var reply=replyRaw.getAsJsonObject();if(!optional(reply,"id").isBlank()&&!optional(reply,"body").isBlank()&&optional(reply,"id").equals(optional(receipt,"request_id"))&&optional(reply,"body").equals(optional(receipt,"body")))published=true;}
+            }
+        }else if(!salesforce)published=!replies.isEmpty();
+        var finding=row.getAsJsonObject("timesale_finding");var proof=row.has("timesale_resolution")?row.getAsJsonObject("timesale_resolution"):new JsonObject();
+        boolean verified=new JsonPrimitive(true).equals(finding.get("matched"))&&"RESOLVED".equals(optional(proof,"status"))&&
+            optional(row,"id").equals(optional(proof,"inquiry_id"))&&optional(finding,"campaign_id").equals(optional(proof,"campaign_id"))&&
+            optional(finding,"product_id").equals(optional(proof,"product_id"))&&proof.has("rule_version")&&proof.get("rule_version").getAsInt()>0&&!optional(row,"draft").isBlank()&&ResolutionCompletion.complete(row);
+        String state,label,instruction;
+        if(published){state="REPLY_REGISTERED";label="답변 등록 완료";instruction=salesforce?"직원이 검토한 답변과 처리 결과가 원래 Salesforce 문의에 등록된 것을 확인했습니다. 문의 종결과는 별개입니다.":"직원이 검토한 답변이 같은 문의에 등록됐습니다. 문의 종결과는 별개입니다.";}
+        else if(!replies.isEmpty()){state="REPLY_UNCONFIRMED";label="답변 등록 확인 필요";instruction="보존된 답변과 원래 Salesforce 문의의 등록 확인 기록이 일치하지 않습니다. 다시 보내기 전에 등록 결과를 확인해 주세요.";}
+        else if(verified&&"READY".equals(optional(row,"status"))){state="REPLY_REVIEW";label="답변 검토 대기";instruction="할인 적용 결과와 상품별 초안이 준비됐습니다. 직원이 검토한 뒤 답변을 등록해 주세요.";}
+        else if(new JsonPrimitive(true).equals(finding.get("matched"))&&"WAITING_TEAM".equals(optional(row,"status"))){state="WAITING_RULE";label="규칙 승인 대기";instruction="같은 할인 문제로 확인된 문의입니다. 관제 화면에서 근거와 대응안을 검토하고 규칙을 승인해 주세요.";}
+        else return;
+        var display=json("state",state,"label",label);display.addProperty("reply_registered",published);result.add("timesale_display",display);
+        if(!details)return;
+        if(!row.has("source_hold")&&!ResolutionOperations.closed(row)&&!ResolutionOperations.stopped(row)){
+            result.addProperty("headline",instruction);
+            if(result.has("staff_task")){var task=result.getAsJsonObject("staff_task").deepCopy();task.addProperty("body",instruction);result.add("staff_task",task);}
+        }
+        if(salesforce&&result.has("completion")){
+            var completion=result.getAsJsonObject("completion");completion.addProperty("customer_delivery",published?"RECORDED":"NOT_RECORDED");
+            if(published){completion.addProperty("result_record","SALESFORCE_VERIFIED");completion.addProperty("record_system","SALESFORCE");completion.addProperty("actual_salesforce","VERIFIED");}
+        }
+    }
+
     private JsonObject project(JsonObject row, Actor actor) throws Exception {
         String id = value(row, "id"), status = value(row, "status");
         String body = row.get("body").getAsString();
@@ -2369,6 +2409,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             for(String permission:List.of("can_finish","can_team_report","can_payment_decide","can_request_order_reference"))result.addProperty(permission,false);
         if(row.has("reopened_at"))result.addProperty("can_finish",false);
         if(row.has("engine_binding")){result.addProperty("can_finish",false);result.addProperty("can_team_report",false);}
+        timesaleDisplay(row,result,true);
         return result;
     }
 
@@ -2490,7 +2531,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                     if(employee&&catalog!=null)
                         VocIntake.require(linked.put(SalesforceAdapter.identity(id,"500"),projected)==null,"동일 Salesforce 문의의 로컬 연결 중복이 있습니다");
                 }
-                projected.add("received_at",row.get("received_at"));rows.add(projected);
+                projected.add("received_at",row.get("received_at"));timesaleDisplay(row,projected,access);rows.add(projected);
             }
         }
         if(employee&&catalog!=null) {
@@ -2508,6 +2549,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                 row.add("case_number",record.get("CaseNumber"));row.add("subject",record.get("Subject"));
                 row.add("description",record.get("Description"));row.add("salesforce_status",record.get("Status"));
                 row.add("salesforce_priority",record.get("Priority"));
+                timesaleDisplay(record,row,false);
                 if(row.has("catalog_only"))row.addProperty("priority",switch(value(record,"Priority")){case "High"->"높음";case "Low"->"낮음";default->"보통";});
             }
             snapshot.remove("records");out.add("salesforce_catalog",snapshot);
