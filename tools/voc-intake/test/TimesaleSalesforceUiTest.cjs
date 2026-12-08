@@ -24,3 +24,8 @@ test('Salesforce 완료 안내는 원래 문의의 공개 답변과 비공개 �
  const data={source_mode:'SALESFORCE',bulk_reply:{state:'COMPLETED',total_count:1,registered_count:1,pending_count:0,held_count:0,entries:[{status:'REGISTERED'}]}};
  const view=ui.nextAction(data);assert.match(view.detail,/Salesforce/);assert.match(view.detail,/비공개/);
 });
+
+test('Salesforce 문의는 내부 식별자 대신 실제 문의 번호를 우선 표시한다',()=>{
+ assert.equal(ui.inquiryReference({id:'internal-uuid',case_number:'00001176'}),'00001176');
+ assert.equal(ui.inquiryReference({id:'local-inquiry'}),'local-inquiry');
+});
