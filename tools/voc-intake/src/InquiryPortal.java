@@ -17,6 +17,7 @@ public final class InquiryPortal implements AutoCloseable {
     private final ResolutionWorkflow resolution;
     private SalesforceAutoIntake autoIntake;
     private TimesaleDemoApp timesaleWorkspace;
+    private String loopbackWorkspaceOrigin;
     private Path publicPreviewDirectory;
     private final PublicRuntime.Context publicContext;
     private final ResolutionWorkflow.Actor resolutionActor;
@@ -141,7 +142,10 @@ public final class InquiryPortal implements AutoCloseable {
         }
         return Map.copyOf(result);
     }
-    String origin() {return publicContext!=null?publicContext.origin().toString():server==null ? staffSession.hubOrigin() : "http://127.0.0.1:"+server.getAddress().getPort();}
+    String origin() {if(loopbackWorkspaceOrigin!=null)return loopbackWorkspaceOrigin;return publicContext!=null?publicContext.origin().toString():server==null ? staffSession.hubOrigin() : "http://127.0.0.1:"+server.getAddress().getPort();}
+    synchronized void bindCustomerWorkspaceOrigin(String origin) {
+        VocIntake.require(publicContext==null&&staffSession==null&&resolutionActor!=null&&resolutionActor.isCustomer()&&loopbackWorkspaceOrigin==null&&origin.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}"),"고객 포털의 고정 로컬 주소만 연결합니다.");loopbackWorkspaceOrigin=origin;
+    }
     /** Host registration only. Registered ADMIN sessions may control the shared local campaign. */
     private boolean timesaleAuthority() throws Exception {
         if(publicContext!=null||resolutionActor==null||resolutionActor.isCustomer()||resolutionActor.store()!=null)return false;
@@ -230,6 +234,7 @@ public final class InquiryPortal implements AutoCloseable {
     private JsonObject consoleView(HttpExchange exchange) throws Exception {
         var actor=requestActor(exchange);
         var data = resolution.consoleList(actor);
+        data.addProperty("request_token",token);
         if(timesaleWorkspace!=null&&timesaleAuthority())data.add("timesale_demo",timesaleWorkspace.workspaceView());
         var runtime=VocConsoleApp.status();if(runtime!=null)data.add("runtime",runtime);
         if(staffSession!=null) data.addProperty("viewer_account",actor.key());

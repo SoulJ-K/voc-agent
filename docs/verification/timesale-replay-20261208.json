@@ -1,0 +1,106 @@
+{
+  "verified_date": "2026-12-08",
+  "scope": "기존 Salesforce 운영실 보존 / 발표 30초 자동 시작 / 새로고침 새 회차",
+  "previous_commit": "bfad3b12799c8021058c7ebf3250abd1a3c5bbb5",
+  "checks": {
+    "strict_compile_exit": 0,
+    "java_suites": 46,
+    "java_failed": 0,
+    "frontend_tests": 146,
+    "frontend_failed": 0,
+    "independent_source_review": "회차 전환 전 사전 검사와 부모 승인 회수 적용 재확인, 남은 차단 사항 없음"
+  },
+  "actual_local_replay": {
+    "baseline_cases": 158,
+    "salesforce_catalog_cases": 149,
+    "staff_accounts_preserved": 13,
+    "first_document_received": 0,
+    "first_reload_received": 0,
+    "delay_seconds": 30,
+    "observed_start_delay_seconds": 30.008,
+    "actual_ai_mode": "LIVE_LLM",
+    "ai_model": "gpt-6.1-sol",
+    "classified": 100,
+    "classification_calls": 13,
+    "analysis_calls": 1,
+    "slack_initial_confirmed": 20,
+    "slack_initial_received": 60,
+    "slack_post_before_intake_completed": true,
+    "slack_final_confirmed": 100,
+    "slack_mentions_owner": true,
+    "slack_independent_connector_read": true,
+    "same_message_updates": 2,
+    "slack_current_link_does_not_replay": true,
+    "approved_automation_resolved": 100,
+    "approved_automation_drafts": 100,
+    "edited_bulk_preview": 100,
+    "registered_replies": 100,
+    "customer_screens_verified": [
+      "소프트 립 니트 28,000원",
+      "스트레이트 데님 41,300원"
+    ],
+    "archived_replies_correct_each": true,
+    "completed_reload": {
+      "cases": 158,
+      "received": 0,
+      "issue": null,
+      "pricing": "DRAFT",
+      "automation": "IDLE",
+      "drafts": 0,
+      "bulk_reply": null,
+      "quotes": [
+        40000,
+        59000
+      ],
+      "issue_tab_hidden": true
+    },
+    "baseline_case_files_unchanged": 158,
+    "old_rounds_preserved": true
+  },
+  "final_preparation": {
+    "same_entry_port": 64555,
+    "operations_document_not_opened": true,
+    "state": "READY",
+    "received": 0,
+    "classification_calls": 0,
+    "scheduled_at_empty": true,
+    "slack_parent_runs": 0,
+    "replay_limit": 20,
+    "slack_scope_expires_at_kst": "2026-12-08T18:00:00+09:00"
+  },
+  "preservation": {
+    "original_workspace_files_unchanged": 368,
+    "original_runtime_changed_by_own_poll_only": [
+      "salesforce-auto-state.json"
+    ],
+    "original_server_untouched": true,
+    "prior_preview_runtime_preserved": true
+  },
+  "limits": [
+    "로컬 가상 문의·할인 계산·공개 답변 검증",
+    "실제 고객·금전 거래·Salesforce 쓰기·메일/SMS·배포 없음",
+    "직전 회차에서 이미 전송 중인 알림은 늦게 도착할 수 있음",
+    "API 확인과 브라우저 화면 확인을 구분; 최종 발표 회차는 실제 시작하지 않음"
+  ],
+  "source_sha256": {
+    "docs/design/voc-console-baseline/connected.js": "04947140e1c0f92ee2b328d817cc003e25b61d5a54e91bbabb864f0d53bab91e",
+    "docs/design/voc-console-baseline/timesale-workspace.js": "7ec173bf78063c4c79087e81e4f48cf88c963989df1df54685ae4e263dd8644f",
+    "docs/development/timesale-local-demo.md": "baba4cc809d5bc3ea1bd2752c8e58dd6473cfe0243c125ae24be0df9da5bf618",
+    "tools/voc-intake/run-timesale-integrated.sh": "3fcd9e6c730b9ba4f7ac6f3249cfa3c7496458132913e23a4fe3c86e4cc29da2",
+    "tools/voc-intake/src/InquiryPortal.java": "b6e9a2767b851c202c63f6ead7ce2cb5d74c4af58771c1c216627b012c95bcfd",
+    "tools/voc-intake/src/StaffLogin.java": "d86d2d05d9777d1798f35fb5b86250a7eac4fe641b203eb72877932da4675465",
+    "tools/voc-intake/src/TimesaleDemoApp.java": "ceaa245bcef0b4ec559d6263f5d7f238f5172802a2b166133f9c89f44c470a53",
+    "tools/voc-intake/src/TimesaleIntegratedRuntime.java": "a9a3596c7d7064694633ec7e13fe7e1d8581e55d3ef9e1387880c9526eaef474",
+    "tools/voc-intake/src/TimesalePresentation.java": "ea68d00390ebe6a837e10cb336388e99d5e00de46989acae868433db676bd362",
+    "tools/voc-intake/test/ConsoleContractTest.cjs": "06ed56a61cfa964cdfaffb5b9f04cb47b42c08b1683f1ab197748b7ef13df08e",
+    "tools/voc-intake/test/TimesalePresentationTest.java": "053b476fb0b385f2c461ca0a5ce1a67a0687d499dc1daf94c8d285092b234b0c",
+    "tools/voc-intake/test/TimesaleWorkspaceTest.java": "b9bbdbc3353460e36a8048d1aa2ccc1b47ea6da3b12207cf9a006114c65d289e",
+    "tools/voc-intake/test/TimesaleWorkspaceUiTest.cjs": "aac66feb6b933b8c9c35971a932f06fbf9f2991e22e726825453b1ccc7b7a8da",
+    "tools/voc-intake/ui/timesale.js": "712874e75c272fda8f6f663ac6c032ad6ebb7773f0cec0232ae836a7f6e100f2",
+    "tools/voc-intake/verify-timesale-local.sh": "7515da07427e68996561e6d348beff8f51574c0b2f070a5da86d9ad30f0f64d7",
+    "tools/voc-intake/src/TimesaleReplayHost.java": "6462c9d0a98e36f9c7b7a7c7e34ad40f7b7580962abf591620edfb5bb852dd8e",
+    "tools/voc-intake/src/TimesaleReplaySlackParent.java": "f0e9fce0cb27954dd0cb8988d6e2b0a29168c54df596aada152454b5aeeb751f",
+    "tools/voc-intake/test/TimesaleReplayHostTest.java": "c76962f46d3955e75432c7543954adfc9f6f3a29f66fd4dd1a0a77ca395dff2c",
+    "tools/voc-intake/test/TimesaleReplaySlackParentTest.java": "d471fd1488b5ab3ef1af7816bfd1cc100539cf23929d83b9b3dcb4de77936484"
+  }
+}

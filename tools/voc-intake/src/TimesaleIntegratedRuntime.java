@@ -23,6 +23,31 @@ public final class TimesaleIntegratedRuntime {
         }
         @Override public void close(){for(int i=connections.size()-1;i>=0;i--)connections.get(i).close();}
     }
+    private static TimesaleReplayHost.Round replayRound(Path root,Path tool,boolean live,String operations,String customerOrigin)throws Exception {
+        var model=live?null:ConsoleIntakeIntegrationTest.storeConsultationModel();
+        AiConnections pool=null;ResolutionWorkflow flow=null;InquiryPortal customer=null;TimesaleDemoService service=null;TimesalePresentation presentation=null;TimesaleDemoApp app=null;
+        try {
+            if(live)pool=new AiConnections(root);
+            flow=new ResolutionWorkflow(root,model);
+            var intake=live?ResolutionAgent.live(root.resolve("intake-ai"),CustomerIntake.PROMPT):CustomerIntakeTest.synthetic();
+            customer=InquiryPortal.forResolution(root,"customer-verified",tool,model,intake);
+            service=live?new TimesaleDemoService(root,flow,operations,customerOrigin,java.time.Clock.systemUTC(),pool.classifiers,pool.analyst,TimesaleCorpus.reports(),true):new TimesaleDemoService(root,flow,operations,customerOrigin);
+            presentation=new TimesalePresentation(root,service);app=new TimesaleDemoApp(service,tool.resolve("ui"),presentation);
+            return new TimesaleReplayHost.Round(root,model,flow,customer,service,presentation,app,pool);
+        }catch(Exception failure){if(app!=null)app.close();else if(presentation!=null)presentation.close();if(service!=null)service.close();if(customer!=null)customer.close();if(flow!=null)flow.close();if(pool!=null)pool.close();throw failure;}
+    }
+    private static void replay(Path base,Path output,Path tool,Map<String,String> pins,boolean live)throws Exception {
+        boolean slack=Boolean.getBoolean("voc.timesale.slack-self");String approval=System.getenv("VOC_TIMESALE_SLACK_REPLAY_POLICY_FILE");
+        VocIntake.require(!slack||approval!=null&&!approval.isBlank()&&System.getenv("VOC_TIMESALE_SLACK_POLICY_FILE")==null,"재연용 부모 승인만 한 가지 연결해 주세요. 이전 단일 실행 승인은 재사용하지 않습니다.");
+        Thread main=Thread.currentThread();var finished=new CountDownLatch(1);
+        Thread shutdown=new Thread(()->{main.interrupt();try{finished.await(15,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}},"timesale-replay-close");Runtime.getRuntime().addShutdownHook(shutdown);
+        try(var host=new TimesaleReplayHost(base,tool,pins,(root,operations,customer)->replayRound(root,tool,live,operations,customer),
+                slack?Path.of(approval):null,System.getenv("VOC_TIMESALE_SLACK_SELF_RECIPIENT"),slack?System.getenv("VOC_TIMESALE_SLACK_BOT_TOKEN"):null,java.time.Clock.systemUTC())) {
+            var urls=ResolutionWorkflow.json("operations",host.operations(),"customer",host.customer(),"runtime",host.round().root.toString(),"baseline",base.toString(),"entry",host.operations()+"/","mode",live?"EXISTING_SALESFORCE_WORKSPACE_LIVE_REPLAY":"EXISTING_WORKSPACE_SYNTHETIC_REPLAY");
+            urls.addProperty("replay_enabled",true);urls.addProperty("slack_self_enabled",slack);urls.addProperty("salesforce_catalog_enabled",Boolean.getBoolean("voc.console.salesforce-catalog"));urls.addProperty("staff_accounts",pins.size());urls.addProperty("classification_workers",live?4:0);urls.addProperty("analysis_workers",live?1:0);
+            Files.writeString(output,urls.toString(),StandardOpenOption.CREATE_NEW);System.out.println(urls);System.out.flush();new CountDownLatch(1).await();
+        }finally{finished.countDown();try{Runtime.getRuntime().removeShutdownHook(shutdown);}catch(IllegalStateException ignored){ /* Shutdown cleanup is already waiting. */ }}
+    }
     public static void main(String[] args)throws Exception {
         VocIntake.require(args.length==3,"복제한 기존 자료·주소 기록·프로그램 경로 필요");
         Path root=VocInboxRunner.scratchPath(Path.of(args[0])),output=Path.of(args[1]),tool=Path.of(args[2]);
@@ -34,6 +59,7 @@ public final class TimesaleIntegratedRuntime {
         System.setProperty("voc.console.staff-collaboration","true");
         System.setProperty("voc.investigation.read-only","true");
         System.setProperty("voc.model.transport","app-server");
+        if(Boolean.getBoolean("voc.timesale.replay")){replay(root,output,tool,pins,live);return;}
         var model=live?null:ConsoleIntakeIntegrationTest.storeConsultationModel();
         var intake=live?ResolutionAgent.live(root.resolve("intake-ai"),CustomerIntake.PROMPT):CustomerIntakeTest.synthetic();
         var workspace=new AtomicReference<TimesaleDemoApp>();
