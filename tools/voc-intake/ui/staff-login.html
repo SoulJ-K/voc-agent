@@ -9,7 +9,10 @@ form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('butt
  const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:form.account.value,password:form.password.value})});
  if(!response.ok)throw Error(response.status===403?'현재 계정으로 요청한 문의를 열 수 없습니다.':'계정과 비밀번호를 확인해 주세요.');form.reset();
  const destination=new URL((await response.json()).url);
- if(location.pathname==='/' && destination.origin===location.origin && location.hash.startsWith('#case/'))
+ if(destination.origin===location.origin && destination.pathname==='/' && location.pathname==='/' && /^\?run_id=[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(location.search) && location.hash==='#timesale'){
+   destination.search=location.search;destination.hash='#timesale';
+ }
+ if(destination.pathname===location.pathname && destination.origin===location.origin && location.hash.startsWith('#case/'))
    destination.hash=location.hash;
  if(destination.origin===location.origin && destination.pathname===location.pathname){
    history.replaceState(null,'',destination);location.reload();

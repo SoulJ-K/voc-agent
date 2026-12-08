@@ -1,0 +1,16 @@
+{
+  "authoring_sha256": "aced96a292eea5967343a2fffb1e2b9a228c3734668db41941287fe2c29b1e39",
+  "case_count": 132,
+  "created_date": "2026-12-07",
+  "files": {
+    "bindings.json": "27874642a25eb2917d9ba1c4485f1d56910ac159b81083a59a59930121f37a67",
+    "records.json": "c5aafdc63bee4b0dc145ce1e1c91f1a323c01b7941b8c617de9a3224290410dc"
+  },
+  "meaning": "2026-12-07 새로 제작한 가상 재현 데이터입니다. 과거 Salesforce 거래의 실증 자료가 아니며 기존 VOC와 이력을 변경하지 않습니다.",
+  "origin": "NEWLY_GENERATED_SYNTHETIC_OPERATIONS",
+  "record_count": 657,
+  "schema_version": 1,
+  "supplement_sha256": "411e1689021f5cdedbc60e2ea40b48a9da23fa1aa8fbc680715a317f182a783e",
+  "synthetic": true,
+  "version": "v002"
+}
