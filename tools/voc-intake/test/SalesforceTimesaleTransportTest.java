@@ -86,6 +86,15 @@ public final class SalesforceTimesaleTransportTest {
             var row=first(f);var oversized=proof(product(row));oversized.addProperty("evidence","검증 근거".repeat(1500));denied(()->f.transport.publicReceipt(id(row),UUID.randomUUID().toString(),"검토 답변",oversized),"an invalid result payload must be rejected before public publication");check(f.fake.commentCalls==0,"all comment payloads are checked before the first external write");
         }
     }
+    private static void nextDayApproval()throws Exception {
+        try(var f=fixture()){
+            f.transport.close();var policy=VocIntake.parseObject(Files.readString(f.policy));
+            policy.addProperty("expires_at",Instant.now().plusSeconds(31*3600).toString());Files.writeString(f.policy,policy.toString());
+            try(var ready=new SalesforceTimesaleTransport(f.root,f.policy,f.fake)){check(ready.view().get("delivered").getAsInt()==0&&f.fake.createCalls==0,"next-afternoon preparation creates no Cases");}
+            policy.addProperty("expires_at",Instant.now().plusSeconds(49*3600).toString());Files.writeString(f.policy,policy.toString());
+            denied(()->new SalesforceTimesaleTransport(f.root,f.policy,f.fake),"approval beyond48hours must be rejected");
+        }
+    }
     private static void officialAuthentication()throws Exception {
         var calls=new ArrayList<List<String>>();String fakeToken="SYNTHETIC_TOKEN_NEVER_A_REAL_CREDENTIAL";
         var auth=SalesforceTimesaleTransport.liveAuthentication(ORG,args->{calls.add(args);return args.contains("show-access-token")?json("accessToken",fakeToken):json("id",ORG,"instanceUrl","https://synthetic.salesforce.com","accessToken","REDACTED ACCESS TOKEN");});
@@ -93,5 +102,5 @@ public final class SalesforceTimesaleTransportTest {
         calls.clear();denied(()->SalesforceTimesaleTransport.liveAuthentication(ORG,args->{calls.add(args);return json("id","00D999999999999","instanceUrl","https://synthetic.salesforce.com");}),"wrong saved org is rejected before requesting a token");check(calls.size()==1,"org guard precedes token retrieval");
         denied(()->SalesforceTimesaleTransport.liveAuthentication(ORG,args->args.contains("show-access-token")?json("accessToken","REDACTED ACCESS TOKEN"):json("id",ORG,"instanceUrl","https://synthetic.salesforce.com")),"masked and whitespace-containing values are never sent as authentication headers");
     }
-    public static void main(String[] args)throws Exception {officialAuthentication();hundredOriginalsAndReplies();unknownResponsesNeverRepeat();ownershipAndRevocation();System.out.println("PASS 100 Salesforce-first originals, original-Case public reply and internal result, exact receipt retries, separate visibility and frozen permissions");System.out.println("PASS official in-memory authentication, response-loss, partial-create, foreign/changed/contact-linked Case, duplicate marker, visibility mismatch, org mismatch and revoked policy boundaries");}
+    public static void main(String[] args)throws Exception {nextDayApproval();officialAuthentication();hundredOriginalsAndReplies();unknownResponsesNeverRepeat();ownershipAndRevocation();System.out.println("PASS 100 Salesforce-first originals, original-Case public reply and internal result, exact receipt retries, separate visibility and frozen permissions");System.out.println("PASS official in-memory authentication, response-loss, partial-create, foreign/changed/contact-linked Case, duplicate marker, visibility mismatch, org mismatch and revoked policy boundaries");}
 }

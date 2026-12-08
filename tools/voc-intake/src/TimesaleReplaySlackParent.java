@@ -26,7 +26,7 @@ final class TimesaleReplaySlackParent {
     private static String text(JsonObject o,String key){return VocIntake.string(o,key);}
     private static int integer(JsonObject o,String key){var v=o.get(key);VocIntake.require(v!=null&&v.isJsonPrimitive()&&v.getAsJsonPrimitive().isNumber(),"승인의 정수 한도 필요");try{return v.getAsBigDecimal().intValueExact();}catch(ArithmeticException invalid){throw new IllegalArgumentException("승인의 정수 한도 필요");}}
     private static void uuid(String v){VocIntake.require(UUID.fromString(v).toString().equals(v),"고유 실행 식별자 필요");}
-    private void expiry(){Instant now=clock.instant(),end=Instant.parse(text(parent,"expires_at"));VocIntake.require(end.isAfter(now)&&!end.isAfter(now.plus(Duration.ofHours(24))),"재연 Slack 승인 기간이 만료됐거나 범위가 다릅니다.");}
+    private void expiry(){Instant now=clock.instant(),end=Instant.parse(text(parent,"expires_at"));VocIntake.require(end.isAfter(now)&&!end.isAfter(now.plus(Duration.ofHours(48))),"재연 Slack 승인 기간이 만료됐거나 범위가 다릅니다.");}
     private static void writeNew(Path file,JsonObject value)throws Exception {
         VocInboxRunner.noLinks(file);try(var writer=Files.newBufferedWriter(file,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE)){writer.write(value.toString());}
         Files.setPosixFilePermissions(file,PosixFilePermissions.fromString("rw-------"));

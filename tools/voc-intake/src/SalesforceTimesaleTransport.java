@@ -44,7 +44,7 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
         var products=policy.getAsJsonObject("product_values");VocIntake.require(products!=null&&products.keySet().equals(Set.of("TS-KNIT","TS-DENIM")),"행사 두 상품의 Salesforce 연결이 필요합니다.");
         for(String key:products.keySet())VocIntake.require(!text(products,key).isBlank()&&text(products,key).length()<=120,"상품 연결 값 범위 오류");
         VocIntake.require(corpusDigest(TimesaleCorpus.reports()).equals(text(policy,"corpus_sha256")),"승인한 100개 가상 문의 원문과 다릅니다.");
-        Instant from=Instant.parse(text(policy,"valid_from")),end=Instant.parse(text(policy,"expires_at"));VocIntake.require(end.isAfter(from)&&!end.isAfter(from.plus(Duration.ofHours(24))),"가상 행사 승인 기간은 최대 24시간입니다.");
+        Instant from=Instant.parse(text(policy,"valid_from")),end=Instant.parse(text(policy,"expires_at"));VocIntake.require(end.isAfter(from)&&!end.isAfter(from.plus(Duration.ofHours(48))),"가상 행사 승인 기간은 최대 48시간입니다.");
         transport=Objects.requireNonNull(injected);seeds=root.resolve("salesforce-timesale/seeds");replies=root.resolve("salesforce-timesale/replies");Files.createDirectories(seeds);Files.createDirectories(replies);check();
         Path started=root.resolve("salesforce-timesale/started.json");if(Files.exists(started)){var saved=read(started);VocIntake.require(runId().equals(text(saved,"run_id"))&&policyHash.equals(text(saved,"policy_sha256")),"시연 시작 기록과 현재 승인이 다릅니다.");startedAt=text(saved,"started_at");Instant.parse(startedAt);}
         Path lock=policyFile.resolveSibling(policyFile.getFileName()+".lock");SalesforceConnection.safe(lock);leaseChannel=FileChannel.open(lock,StandardOpenOption.CREATE,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);java.nio.channels.FileLock acquired;

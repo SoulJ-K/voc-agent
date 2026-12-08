@@ -35,6 +35,8 @@ public final class TimesaleReplaySlackParentTest {
         denied(()->revoked.checkAvailable(UUID.randomUUID().toString()),"changed parent must revoke future child issuance");check(!revoked.active(),"changed parent also revokes an existing child transport permission");
         Path expRoot=WorkflowTest.scratch(),expSource=approval(expRoot,time,20);var expired=new TimesaleReplaySlackParent(Files.createDirectory(expRoot.resolve("host")),expSource,"U12345678",time);time.now=time.now.plusSeconds(3601);
         denied(()->expired.checkAvailable(UUID.randomUUID().toString()),"expiry must be checked before a new round");
+        Path nextRoot=WorkflowTest.scratch(),nextSource=approval(nextRoot,time,1);var nextPolicy=VocIntake.parseObject(Files.readString(nextSource));nextPolicy.addProperty("expires_at",time.instant().plusSeconds(31*3600).toString());Files.writeString(nextSource,nextPolicy.toString());
+        var nextParent=new TimesaleReplaySlackParent(Files.createDirectory(nextRoot.resolve("host")),nextSource,"U12345678",time);check(nextParent.active(),"next-afternoon Slack approval is ready without sending");
         System.out.println("PASS strict fresh children, 20-run cap, document idempotence, parent launch once, source revocation and expiry");
     }
 }
