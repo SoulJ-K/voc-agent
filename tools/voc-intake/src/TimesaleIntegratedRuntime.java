@@ -56,10 +56,14 @@ public final class TimesaleIntegratedRuntime {
         Thread main=Thread.currentThread();var finished=new CountDownLatch(1);
         Thread shutdown=new Thread(()->{main.interrupt();try{finished.await(15,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}},"timesale-replay-close");Runtime.getRuntime().addShutdownHook(shutdown);
         try(var host=new TimesaleReplayHost(base,tool,pins,(root,operations,customer)->replayRound(root,tool,live,operations,customer,salesforceParent),
-                slack?Path.of(approval):null,System.getenv("VOC_TIMESALE_SLACK_SELF_RECIPIENT"),slack?System.getenv("VOC_TIMESALE_SLACK_BOT_TOKEN"):null,java.time.Clock.systemUTC(),Boolean.getBoolean("voc.timesale.salesforce-source")&&!salesforceReplay,salesforceReplay,()->{if(salesforceParent!=null)salesforceParent.check();})) {
+                slack?Path.of(approval):null,System.getenv("VOC_TIMESALE_SLACK_SELF_RECIPIENT"),slack?System.getenv("VOC_TIMESALE_SLACK_BOT_TOKEN"):null,java.time.Clock.systemUTC(),Boolean.getBoolean("voc.timesale.salesforce-source")&&!salesforceReplay,salesforceReplay,()->{if(salesforceParent!=null)salesforceParent.check();},
+                salesforceParent!=null&&salesforceParent.allowPreviousCaseDelete()?previous->{
+                    Path resetRoot=Files.createTempDirectory(base.getParent(),"salesforce-timesale-reset-");Path resetPolicy=salesforceParent.resetPolicy(previous.root,resetRoot);
+                    try(var reset=SalesforceTimesaleReset.openLive(resetRoot,resetPolicy,salesforceParent::check)){return reset.execute();}
+                }:null)) {
             var urls=ResolutionWorkflow.json("operations",host.operations(),"customer",host.customer(),"runtime",host.round().root.toString(),"baseline",base.toString(),"entry",host.operations()+"/","mode",live?"EXISTING_SALESFORCE_WORKSPACE_LIVE_REPLAY":"EXISTING_WORKSPACE_SYNTHETIC_REPLAY");
             urls.addProperty("replay_enabled",true);urls.addProperty("slack_self_enabled",slack);urls.addProperty("salesforce_catalog_enabled",Boolean.getBoolean("voc.console.salesforce-catalog"));urls.addProperty("staff_accounts",pins.size());urls.addProperty("classification_workers",live?4:0);urls.addProperty("analysis_workers",live?1:0);
-            urls.addProperty("source_mode",Boolean.getBoolean("voc.timesale.salesforce-source")?"SALESFORCE":"LOCAL_SIMULATION");urls.addProperty("refresh_preserves_source_run",Boolean.getBoolean("voc.timesale.salesforce-source")&&!salesforceReplay);urls.addProperty("salesforce_replay_enabled",salesforceReplay);
+            urls.addProperty("source_mode",Boolean.getBoolean("voc.timesale.salesforce-source")?"SALESFORCE":"LOCAL_SIMULATION");urls.addProperty("refresh_preserves_source_run",Boolean.getBoolean("voc.timesale.salesforce-source")&&!salesforceReplay);urls.addProperty("salesforce_replay_enabled",salesforceReplay);urls.addProperty("replace_previous_test_cases",salesforceParent!=null&&salesforceParent.allowPreviousCaseDelete());
             Files.writeString(output,urls.toString(),StandardOpenOption.CREATE_NEW);System.out.println(urls);System.out.flush();new CountDownLatch(1).await();
         }finally{finished.countDown();try{Runtime.getRuntime().removeShutdownHook(shutdown);}catch(IllegalStateException ignored){ /* Shutdown cleanup is already waiting. */ }}
     }
