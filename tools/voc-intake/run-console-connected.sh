@@ -2,6 +2,11 @@
 # --salesforce requires a host-issued synthetic intake policy; never silently falls back.
 set -euo pipefail
 SALESFORCE_ENABLED=false
+CATALOG_ENABLED="${VOC_CONSOLE_SALESFORCE_CATALOG:-false}"
+[[ "$CATALOG_ENABLED" == true || "$CATALOG_ENABLED" == false ]] || { printf '%s\n' '전체 목록 조회 설정은 true 또는 false만 허용합니다.' >&2; exit 2; }
+if [[ "$CATALOG_ENABLED" == true ]]; then
+    : "${VOC_APPROVED_ORG_ID:?전체 목록의 승인 개발 조직 설정 필요}"
+fi
 if [[ "${1:-}" == --fixed && "${2:-}" == --salesforce && $# -eq 2 ]]; then
     SALESFORCE_ENABLED=true
     set -- --fixed
@@ -40,4 +45,10 @@ JDK="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 ARGS=("$BUILD_ROOT/preview-urls.json"); [[ -z "${2:-}" ]] || ARGS+=("$2")
 [[ "$1" == --live ]] || ARGS+=("--synthetic-preview")
 printf '실행 복제본: %s\n' "$BUILD_ROOT"
-exec "$JDK/bin/java" --add-modules jdk.httpserver "${PORT_OPTIONS[@]}" "-Dvoc.portal.salesforce=$SALESFORCE_ENABLED" -Dvoc.root="$BUILD_ROOT" -cp "$BUILD_ROOT/build:$JAR:$ANNOTATIONS" ConsoleConnectedTest "${ARGS[@]}"
+if [[ "$1" == --fixed && "$SALESFORCE_ENABLED" == true ]]; then
+    exec "$JDK/bin/java" --add-modules jdk.httpserver "${PORT_OPTIONS[@]}" \
+        -Dvoc.portal.salesforce=true -Dvoc.console.salesforce-catalog=true \
+        -Dvoc.root="$BUILD_ROOT" -Dvoc.tool.home="$BUILD_ROOT/tools/voc-intake" \
+        -cp "$BUILD_ROOT/build:$JAR:$ANNOTATIONS" VocConsoleApp "$FIXED_DATA" "$BUILD_ROOT/preview-urls.json"
+fi
+exec "$JDK/bin/java" --add-modules jdk.httpserver "${PORT_OPTIONS[@]}" "-Dvoc.portal.salesforce=$SALESFORCE_ENABLED" "-Dvoc.console.salesforce-catalog=$CATALOG_ENABLED" -Dvoc.root="$BUILD_ROOT" -cp "$BUILD_ROOT/build:$JAR:$ANNOTATIONS" ConsoleConnectedTest "${ARGS[@]}"

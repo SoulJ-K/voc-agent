@@ -253,8 +253,25 @@ public final class SalesforcePortalIntakeTest {
         rejects(()->new SalesforcePortalIntake(root,sf),"ongoing mode requires intact verified trial evidence");
         System.out.println("PASS continuous Salesforce intake: verified trial, independent submissions, no timer expiry, restart dedupe, customer scope and stop");
     }
+    static void journalRecovery() throws Exception {
+        Path root=ResolutionPortalTest.fixture();policy(root);var sf=new Fake(root);
+        try(var workflow=flow(root,sf)) {
+            var actor=workflow.actor("customer-verified");var request=payload(UUID.randomUUID().toString());
+            var context=new ResolutionProduct(new ResolutionSources(root.resolve("systems"))).bind(actor,"product:trail-flex:fog-270");
+            new SalesforcePortalIntake(root,sf).submit(actor,request,context,null);
+            check(sf.creates==1&&count(root)==0,"simulate committed CRM receipt before local workflow connection");
+            check(workflow.recoverPortalSubmissions()==1&&count(root)==1&&sf.creates==1,"journal recovery connects same Case without another POST");
+            check(workflow.recoverPortalSubmissions()==0&&sf.creates==1,"connected receipt is not ingested or investigated twice");
+            for(int i=0;i<200;i++){
+                var stored=VocInboxRunner.read(root.resolve("cases/"+ResolutionWorkflow.crmIdentity(CASE)+".json"));
+                if(!stored.get("status").getAsString().equals("INVESTIGATING"))break;
+                Thread.sleep(10);
+            }
+        }
+        System.out.println("PASS committed receipt recovery: original journal, same Case, no repeated create or duplicate workflow");
+    }
     public static void main(String[] args) throws Exception {
         if(args.length>0 && args[0].equals("continuous")){continuous();return;}
-        missingPolicy();successAndRecovery("normal");successAndRecovery("lost-response");failures();httpJourney();cliTransport();continuous();
+        missingPolicy();successAndRecovery("normal");successAndRecovery("lost-response");failures();httpJourney();cliTransport();continuous();journalRecovery();
     }
 }

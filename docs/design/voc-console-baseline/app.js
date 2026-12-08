@@ -2,27 +2,31 @@
 const M=VOC_MODEL, $=id=>document.getElementById(id), PREFIX='voc-console-baseline:v1:';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const seed=VOC_SEED;
+window.VOC_CATALOG_READY=!window.VOC_TOKEN;
 let rows=[],lastList='#list',listScroll=0,lastOpened='',role='운영 관리자',flashTimer;
 function tell(text){$('message').textContent=text;$('message').hidden=false;clearTimeout(flashTimer);flashTimer=setTimeout(()=>$('message').hidden=true,6500);}
 function read(key,fallback){try{const v=localStorage.getItem(PREFIX+key);return v===null?fallback:JSON.parse(v);}catch{tell('저장 자료를 읽지 못했습니다. 원본 자료는 유지됩니다.');return fallback;}}
 function write(key,value){try{localStorage.setItem(PREFIX+key,JSON.stringify(value));return true;}catch{tell('브라우저에 저장하지 못했습니다. 입력 내용은 화면에 유지됩니다.');return false;}}
-function loadRows(){const extras=[];let invalid=0;try{for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key.startsWith(PREFIX+'case:')){try{const x=JSON.parse(localStorage.getItem(key));if(M.valid(x))extras.push(x);else invalid++;}catch{invalid++;}}}}catch{tell('브라우저 저장소에 접근할 수 없습니다. 기존 문의만 표시합니다.');}rows=M.combine(seed,extras);if(invalid)tell('읽을 수 없는 추가 자료가 있습니다. 삭제하지 않고 기존 문의를 표시합니다.');}
+function loadRows(){if(window.VOC_TOKEN&&!window.VOC_CATALOG_READY){rows=[];return;}const extras=[];let invalid=0;try{for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key.startsWith(PREFIX+'case:')){try{const x=JSON.parse(localStorage.getItem(key));if(M.valid(x))extras.push(x);else invalid++;}catch{invalid++;}}}}catch{tell('브라우저 저장소에 접근할 수 없습니다. 기존 문의만 표시합니다.');}rows=M.combine(seed,extras);if(invalid)tell('읽을 수 없는 추가 자료가 있습니다. 삭제하지 않고 기존 문의를 표시합니다.');}
 function options(values,first){return (first?'<option value="">'+esc(first)+'</option>':'')+values.map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join('');}
 function badge(x){const tone=x.state==='담당자 응답 대기'?'wait':x.state==='조사 중'?'active':x.state==='접수'?'new':'';return '<span class="badge '+tone+'">'+esc(x.state)+'</span>';}
 function priority(x){return '<span class="priority '+(x.priority==='긴급'?'urgent':x.priority==='높음'?'high':'')+'">'+esc(x.priority)+'</span>';}
-function filters(){return {team:$('team').value,state:$('state').value,priority:$('priority').value,q:$('search').value};}
-function listHash(){const params=new URLSearchParams();for(const [key,value] of Object.entries(filters()))if(value)params.set(key,value);if($('sort').value!=='original')params.set('sort',$('sort').value);return '#list'+(params.size?'?'+params:'');}
-function restoreFilters(hash){const params=new URLSearchParams(hash.split('?')[1]||'');for(const id of ['team','state','priority','sort']){const field=$(id),value=params.get(id)|| (id==='sort'?'original':'');field.value=[...field.options].some(o=>o.value===value)?value:(id==='sort'?'original':'');}$('search').value=params.get('q')||'';}
+function filters(){return {team:$('team').value,state:$('state').value,priority:$('priority').value,q:$('search').value,source:$('catalog-source-label')?.hidden?'':$('catalog-source')?.value||''};}
+function listHash(){const params=new URLSearchParams();for(const [key,value] of Object.entries(filters()))if(value||(key==='team'&&window.VOC_LIST_DEFAULTS))params.set(key,value);if($('sort').value!=='original')params.set('sort',$('sort').value);return '#list'+(params.size?'?'+params:'');}
+function restoreFilters(hash){const params=new URLSearchParams(hash.split('?')[1]||''),view=M.initialView(hash,window.VOC_LIST_DEFAULTS||{});for(const id of ['team','state','priority','sort']){const field=$(id),value=id==='team'?view.team:params.get(id)|| (id==='sort'?'original':'');field.value=[...field.options].some(o=>o.value===value)?value:(id==='sort'?'original':'');}const source=$('catalog-source');if(source)source.value=view.source||source.dataset.default||'';$('search').value=params.get('q')||'';}
 function renderRows(){
-  const f=filters(),filtered=M.filter(rows,f),sort=$('sort').value;
-  if(sort==='newest')filtered.sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));
-  if(sort==='priority')filtered.sort((a,b)=>M.priorities.indexOf(a.priority)-M.priorities.indexOf(b.priority));
+  if(window.VOC_TOKEN&&!window.VOC_CATALOG_READY){
+    $('rows').innerHTML='';$('empty').hidden=true;$('result-count').textContent='미확인';
+    $('metrics').innerHTML='<div class="metric"><span>전체 문의</span><strong>—</strong></div>';
+    $('data-count').textContent=window.VOC_CATALOG_ERROR?'Salesforce 연결 문의 목록을 확인하지 못했습니다. 연결을 다시 확인하고 있습니다.':'Salesforce 연결 문의 목록 확인 중';return;
+  }
+  const f=filters(),filtered=M.order(M.filter(rows,f),$('sort').value);
   $('result-count').textContent=filtered.length+'건';
   $('filter-description').textContent=[f.team,f.state,f.priority,f.q?'“'+f.q+'” 검색':''].filter(Boolean).join(' · ')||'모든 팀의 문의를 보여줍니다.';
-  $('rows').innerHTML=filtered.map(x=>'<tr><td><a href="#case/'+encodeURIComponent(x.id)+'" data-case="'+esc(x.id)+'"><span class="row-id">'+esc(x.id)+(x.origin==='test'?'<span class="test-tag">추가 시험</span>':'')+'</span><span class="row-title">'+esc(x.title)+'</span>'+(x.server?.collaboration?.mentioned?'<span class="test-tag">태그된 문의</span>':'')+'</a></td><td>'+esc(x.team)+'</td><td>'+badge(x)+'</td><td>'+priority(x)+'</td><td class="row-next">'+esc(x.origin==='connected'?x.next:x.state==='담당자 응답 대기'?x.next:x.state==='조사 중'?'AI 조사 중 · 담당자 응답 요청 없음':x.state==='미배정'?'담당 배정과 조사 대기':'접수 완료 · 조사 대기')+'</td></tr>').join('');
+  $('rows').innerHTML=filtered.map(x=>'<tr><td><a href="#case/'+encodeURIComponent(x.id)+'" data-case="'+esc(x.id)+'"><span class="row-id">'+esc(x.displayId||x.id)+(x.origin==='test'?'<span class="test-tag">추가 시험</span>':'')+'</span><span class="row-title">'+esc(x.title)+'</span>'+(x.assignedToMe?'<span class="test-tag">내 배정</span>':'')+(x.server?.collaboration?.mentioned?'<span class="test-tag">태그된 문의</span>':'')+'</a></td><td>'+esc(x.team)+'</td><td>'+badge(x)+'</td><td>'+priority(x)+'</td><td class="row-next">'+esc(x.origin==='connected'?x.next:x.state==='담당자 응답 대기'?x.next:x.state==='조사 중'?'AI 조사 중 · 담당자 응답 요청 없음':x.state==='미배정'?'담당 배정과 조사 대기':'접수 완료 · 조사 대기')+'</td></tr>').join('');
   $('empty').hidden=filtered.length!==0;
   $('data-count').textContent='기존 '+seed.length+'건 · 추가 '+(rows.length-seed.length)+'건 · 전체 '+rows.length+'건';
-  const metrics=[['전체 문의',rows.length],['조사 중',rows.filter(x=>x.state==='조사 중').length],['담당자 응답 대기',rows.filter(x=>x.state==='담당자 응답 대기').length],['추가한 시험 문의',rows.length-seed.length]];
+  const metrics=[['전체 문의',rows.length],['조사 중',rows.filter(x=>x.state==='조사 중').length],['담당자 응답 대기',rows.filter(x=>x.state==='담당자 응답 대기').length],[window.VocTimesaleWorkspace?.metricLabel()||'추가한 시험 문의',rows.length-seed.length]];
   $('metrics').innerHTML=metrics.map(([label,n])=>'<div class="metric"><span>'+label+'</span><strong>'+n+'<small>건</small></strong></div>').join('');
 }
 function updateFilters(){const h=listHash();history.replaceState(null,'',h);lastList=h;renderRows();}
@@ -30,6 +34,7 @@ function resetFilters(){restoreFilters('#list');updateFilters();}
 function responseRecords(x){const values=[];try{for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key.startsWith(PREFIX+'response:'+x.id+':')){try{const item=JSON.parse(localStorage.getItem(key));if(item&&typeof item.text==='string'&&typeof item.at==='string')values.push(item);}catch{}}}}catch{}return values.sort((a,b)=>a.at.localeCompare(b.at));}
 function renderDetail(id){
   const x=rows.find(x=>x.id===id),container=$('detail-view');
+  if(window.VOC_TOKEN&&!window.VOC_CATALOG_READY){container.innerHTML='<p>연결된 문의 목록 확인 중입니다.</p>';return;}
   const back='<a class="back" id="back-list" href="'+esc(lastList)+'">‹ 전체 목록으로</a>';
   if(!x){container.innerHTML=back+'<div class="denied"><h1>이 문의를 찾지 못했습니다.</h1><p>다른 브라우저에서 추가한 시험 문의일 수 있습니다. 문의를 추가한 브라우저에서 확인해 주세요.</p></div>';return;}
   if(!M.canRead(x,role)){container.innerHTML=back+'<div class="denied"><p class="eyebrow">상세 접근 제한 · 시연</p><h1>담당 팀의 접근 권한이 필요합니다.</h1><p>'+esc(x.id)+' · '+esc(x.team)+'</p><p>목록은 전체 문의를 보여주지만, 이 문의의 원문과 실행 가능한 행동은 담당 팀 또는 운영 관리자 역할에서 볼 수 있습니다.</p><p class="hint">상단의 직원 역할을 바꾸어 화면을 시험할 수 있습니다. 실제 직원 인증은 연결 전입니다.</p></div>';return;}
@@ -38,7 +43,7 @@ function renderDetail(id){
   $('copy-link').onclick=async()=>{try{await navigator.clipboard.writeText(location.href);tell('이 문의의 상세 링크를 복사했습니다.');}catch{tell('복사하지 못했습니다. 브라우저 주소창의 현재 주소를 복사해 주세요.');}};
   if(canRespond){$('response').oninput=()=>{$('draft-status').textContent=write('draft:'+x.id,$('response').value)?'작성 중인 내용을 저장했습니다.':'저장하지 못했습니다. 입력 내용을 유지해 주세요.';};$('response-form').onsubmit=event=>{event.preventDefault();const text=$('response').value.trim();if(!text){$('response').setCustomValidity('확인한 내용을 입력해 주세요.');$('response').reportValidity();$('response').oninput=()=>{$('response').setCustomValidity('');write('draft:'+x.id,$('response').value);};return;}if(!M.canRespond(x,role))return;const item={text,at:new Date().toISOString(),role};if(!write('response:'+x.id+':'+crypto.randomUUID(),item))return;write('draft:'+x.id,'');renderDetail(x.id);tell('확인 결과를 시안에 기록했습니다. 원본 검증과 전체 종결은 아직입니다.');};}
 }
-function route(){const hash=location.hash||'#list';let id='';if(hash.startsWith('#case/')){try{id=decodeURIComponent(hash.slice(6));}catch{id='';}}const detail=hash.startsWith('#case/');
+function route(){const leavingList=!$('list-view').hidden;if(window.VocTimesaleWorkspace?.route()){if(leavingList){lastList=listHash();listScroll=window.scrollY;}$('all-nav').href=lastList;return;}const hash=location.hash||'#list';let id='';if(hash.startsWith('#case/')){try{id=decodeURIComponent(hash.slice(6));}catch{id='';}}const detail=hash.startsWith('#case/');
   $('current-view').hidden=!detail;
   if(detail) $('all-nav').removeAttribute('aria-current');
   else $('all-nav').setAttribute('aria-current','page');
@@ -46,7 +51,7 @@ function route(){const hash=location.hash||'#list';let id='';if(hash.startsWith(
 $('team').innerHTML=options(M.teams,'모든 팀');$('state').innerHTML=options(M.states,'모든 상태');$('priority').innerHTML=options(M.priorities,'모든 우선순위');$('add-team').innerHTML=options(M.teams);$('add-priority').innerHTML=options(M.priorities);$('add-priority').value='보통';$('role').innerHTML=options(['운영 관리자',...M.teams]);
 const savedRole=read('role','운영 관리자');if(['운영 관리자',...M.teams].includes(savedRole))role=savedRole;$('role').value=role;
 $('role').onchange=()=>{role=$('role').value;write('role',role);route();};
-$('filters').onsubmit=e=>e.preventDefault();for(const id of ['team','state','priority','sort'])$(id).onchange=updateFilters;$('search').oninput=updateFilters;$('reset').onclick=resetFilters;$('empty-reset').onclick=resetFilters;
+$('filters').onsubmit=e=>e.preventDefault();for(const id of ['team','state','priority','sort'])$(id).onchange=updateFilters;$('search').oninput=updateFilters;$('reset').onclick=resetFilters;$('empty-reset').onclick=()=>{restoreFilters('#list?source=work&team=');updateFilters();};
 $('rows').onclick=e=>{const link=e.target.closest('a[data-case]');if(link){lastList=listHash();listScroll=window.scrollY;lastOpened=link.dataset.case;}};
 $('all-nav').onclick=()=>{listScroll=0;lastOpened='';};
 $('add-open').onclick=()=>{$('add-error').hidden=true;$('add-dialog').showModal();$('add-form').elements.title.focus();};for(const id of ['add-close','add-cancel'])$(id).onclick=()=>$('add-dialog').close();

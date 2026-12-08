@@ -1,0 +1,73 @@
+{
+  "verified_date": "2026-12-08",
+  "scope": "일반 직원 운영실의 30초 유입·새로고침 누락 수정",
+  "previous_commit": "41852b5f2e56abbb0f2c7bf26bb7450e7de335cd",
+  "cause": "타임세일 메타데이터가 ADMIN에게만 제공되어 STAFF 문서에서 예약 요청이 누락됨",
+  "fix": "정상 직원에게 최소 요약과 별도 준비용 인증값을 제공하고 준비 경로만 허용. 관제 상세·승인·일괄 답변은 기존 ADMIN 권한 유지",
+  "checks": {
+    "strict_compile_exit": 0,
+    "java_suites": 46,
+    "frontend_tests": 148,
+    "all_passed": true,
+    "independent_source_review": "일반 직원 준비 응답 최소화·인증값 분리·현재 명부 검사·기존 권한 유지 확인. 새 차단 문제 없음"
+  },
+  "actual_local_trial": {
+    "initial_role": "STAFF / 주문팀",
+    "initial_cases": 158,
+    "initial_received": 0,
+    "first_document_scheduled": true,
+    "before_intake_reload_new_run": true,
+    "observed_start_delay_seconds": 30.014,
+    "intake_total": 100,
+    "live_ai_classified": 100,
+    "classification_calls": 13,
+    "analysis_calls": 1,
+    "staff_summary_observed": true,
+    "staff_can_manage": false,
+    "staff_full_api_status": 403,
+    "slack_at_confirmed": 20,
+    "slack_final_confirmed": 100,
+    "slack_mentions_owner": true,
+    "slack_independent_connector_read": true,
+    "admin_pinned_link_preserved_same_run": true,
+    "admin_resolved": 100,
+    "admin_drafts": 100,
+    "admin_bulk_registered": 100,
+    "customer_screens_verified": [
+      "소프트 립 니트 28,000원",
+      "스트레이트 데님 41,300원"
+    ],
+    "archived_replies_each_correct": true,
+    "staff_reload_after_completion": {
+      "baseline_cases": 158,
+      "received": 0,
+      "new_delay_seconds": 30,
+      "can_manage": false,
+      "full_api_status": 403
+    },
+    "baseline_case_files_unchanged": 158,
+    "old_rounds_preserved": true
+  },
+  "permission_tests": [
+    "STAFF 준비 nonce로 승인·일괄 답변 403",
+    "ADMIN도 준비 nonce로 승인·일괄 답변 403",
+    "STAFF가 관리 인증값을 사용해도 관제 API 403",
+    "이전 준비 nonce 403",
+    "현재 직원 명부에서 회수 후 목록·준비 조회·시작 403",
+    "고객 준비 조회 403, 미로그인 401"
+  ],
+  "limits": [
+    "로컬 가상자료 검증이며 실제 결제·환불·Salesforce 쓰기·배포 없음",
+    "현재 사용자의 내장 브라우저는 서버 교체 후 재로그인이 필요하며 로그인 후 동작은 사용자가 직접 확인",
+    "이전 검증 기록과 실행 폴더는 보존"
+  ],
+  "source_sha256": {
+    "docs/design/voc-console-baseline/timesale-workspace.js": "0aa78f77dd05fddbc609f1ab698f81d096498dafa000b44942fb89ab60b35f65",
+    "docs/development/timesale-local-demo.md": "a54d3c3b47a49b808d1fa8d5ab7de40cf45e44aa771a1b055feca9f52f8b1b16",
+    "tools/voc-intake/src/InquiryPortal.java": "f8ed3ca4de6920a8e5c7dcdec382e6d77ff13ce93f0d54e7b219fb01613213c9",
+    "tools/voc-intake/src/TimesaleDemoApp.java": "46250b4a6e755a6ed0ff8586424e7617e76bd9ed01833d714bc6af01bc9b90b1",
+    "tools/voc-intake/src/TimesaleReplayHost.java": "01f848e4a41aa826812117bba6fc03fed07ebcbfa784a5ece6712072a69d41f2",
+    "tools/voc-intake/test/TimesaleReplayHostTest.java": "2351f3d33df06d116ec7c8df1529e07c7169e77fd3c6ae912d0354b0e8b3ea4e",
+    "tools/voc-intake/test/TimesaleWorkspaceUiTest.cjs": "99b03d1ca54a0817e5096b5698ca4a7841b07d4a631243682d0257f236b99020"
+  }
+}

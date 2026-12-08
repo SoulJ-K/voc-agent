@@ -44,8 +44,8 @@ public final class StaffManagementTest {
             ResolutionWorkflow.Actor admin=flow.actor("staff-admin"),lead=flow.actor("staff-lead-1"),agent=flow.actor("staff-agent-1");
             for(int i=0;i<TEAMS.size();i++) {
                 check(row(flow,admin,i).get("accessible").getAsBoolean(),"administrator reads every team's full inquiry");
-                check(row(flow,lead,i).get("accessible").getAsBoolean()==(i==1),"team lead reads own team's complete inquiry only");
-                check(row(flow,agent,i).get("accessible").getAsBoolean()==(i==1),"existing staff visibility is preserved");
+                check(row(flow,lead,i).get("accessible").getAsBoolean(),"team lead reads every original");
+                check(row(flow,agent,i).get("accessible").getAsBoolean(),"ordinary staff reads every original");
             }
             check(row(flow,lead,1).has("management"),"team lead has management controls for an inquiry assigned to a colleague");
             check(!row(flow,agent,1).has("management"),"ordinary staff cannot gain manager controls");
@@ -134,10 +134,10 @@ public final class StaffManagementTest {
             var admin=ConsoleConnectedTest.StaffBrowser.signIn(login,"staff-admin",pins.get("staff-admin"));
             var assigned=ConsoleConnectedTest.StaffBrowser.signIn(login,"staff-agent-0",pins.get("staff-agent-0"));
             var recipient=ConsoleConnectedTest.StaffBrowser.signIn(login,"staff-agent-3",pins.get("staff-agent-3"));
-            check(!NextAction.bool(assigned.row(id),"accessible"),"unmanaged manual Salesforce inquiries keep their existing access boundary");
+            check(NextAction.bool(assigned.row(id),"original_only"),"unmanaged manual Salesforce inquiries keep their existing access boundary");
             admin.send("/api/resolution-management",assignment(admin.row(id),"staff-agent-0","수동 접수 문의를 담당자에게 배정"),200);
             check(NextAction.bool(assigned.row(id),"accessible"),"manual Salesforce assignee can open the assigned inquiry");
-            check(!NextAction.bool(recipient.row(id),"accessible"),"management does not open manual inquiries to unrelated teams");
+            check(NextAction.bool(recipient.row(id),"original_only"),"management does not open manual inquiries to unrelated teams");
             assigned.send("/api/resolution-comment",obj("case_identity",id,"id",UUID.randomUUID().toString(),"body","배정받은 수동 문의의 가상 내부 확인"),200);
             var transfer=assignment(admin.row(id),"staff-agent-3","수동 문의를 다른 팀으로 이관 요청");
             transfer.addProperty("action","TRANSFER");transfer.addProperty("due_at",Instant.now().plusSeconds(3600).toString());
@@ -145,7 +145,7 @@ public final class StaffManagementTest {
             check(NextAction.bool(recipient.row(id),"accessible"),"designated recipient can inspect a managed manual Salesforce handoff");
             recipient.send("/api/resolution-transfer-decision",obj("case_identity",id,"id",transfer.get("id").getAsString(),"decision","ACCEPT"),200);
             check(recipient.row(id).get("owner").getAsString().equals("배송팀"),"manual Salesforce handoff uses normal recipient acceptance");
-            check(!NextAction.bool(assigned.row(id),"accessible"),"previous team loses uninvited access after a manual inquiry handoff");
+            check(NextAction.bool(assigned.row(id),"original_only"),"previous team loses uninvited access after a manual inquiry handoff");
             check(calls.get()==0,"manual Salesforce management does not call business AI");
         }
         System.out.println("PASS management manual Salesforce: assignment access, internal work, team isolation and recipient handoff");

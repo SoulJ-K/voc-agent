@@ -40,6 +40,8 @@ final class StaffLogin implements AutoCloseable {
         final Instant expires=Instant.now().plus(Duration.ofHours(1));
         Instant revokedAt;
         InquiryPortal workspace;
+        String account,logoutToken;
+        long generation;
         boolean sharedWorkspace(){return sharedWorkspace;}
         String hubOrigin(){return origin();}
         synchronized boolean active(HttpExchange x) {
@@ -63,7 +65,7 @@ final class StaffLogin implements AutoCloseable {
                 if(!local.substring(7).equals(x.getRequestHeaders().getFirst("Host")) ||
                     !(logout?"POST":"GET").equals(x.getRequestMethod()) ||
                     (logout && !(local.equals(x.getRequestHeaders().getFirst("Origin")) &&
-                        nonce.equals(x.getRequestHeaders().getFirst("X-VOC-Token"))))) {
+                        Objects.equals(logoutToken,x.getRequestHeaders().getFirst("X-VOC-Token"))))) {
                     send(x,403,"text/plain","요청을 확인해 주세요.");return;
                 }
                 if(logout){revoke();setCookie(x,"",0);}
@@ -87,7 +89,7 @@ final class StaffLogin implements AutoCloseable {
                     }catch{if(v===version)location.replace(home);}
                   }
                   document.getElementById('staff-out').onclick=async()=>{
-                    hide();try{const r=await fetch('/staff/logout',{method:'POST',headers:{'X-VOC-Token':'NONCE'}});
+                    hide();try{const r=await fetch('/staff/logout',{method:'POST',headers:{'X-VOC-Token':'LOGOUT_TOKEN'}});
                       if(r.ok){location.replace(home);return;}
                     }catch{}await check();
                   };
@@ -95,7 +97,7 @@ final class StaffLogin implements AutoCloseable {
                   document.addEventListener('visibilitychange',()=>document.hidden?hide():check());
                   setInterval(async()=>{if(document.hidden)return;try{if(!(await fetch('/staff/status',{cache:'no-store'})).ok){hide();location.replace(home);}}catch{hide();location.replace(home);}},2500);
                 })();</script>
-                """.replace("NONCE",nonce).replace("HUB",origin()+"/");
+                """.replace("NONCE",nonce).replace("LOGOUT_TOKEN",logoutToken).replace("HUB",origin()+"/");
             return html.replace("</html>",controls+script+"</html>");
         }
     }
@@ -106,6 +108,8 @@ final class StaffLogin implements AutoCloseable {
     final WorkspaceFactory factory;
     final Path ui;
     final boolean sharedWorkspace;
+    private TimesaleDemoApp timesaleWorkspace;
+    private long generation;
     private final List<HttpServer> aliases=new ArrayList<>();
     final Map<String,Session> sessions=new HashMap<>();
     final ScheduledExecutorService cleaner=Executors.newSingleThreadScheduledExecutor();
@@ -124,6 +128,20 @@ final class StaffLogin implements AutoCloseable {
         cleaner.scheduleWithFixedDelay(this::clean,1,1,TimeUnit.MINUTES);
     }
     String origin(){return "http://127.0.0.1:"+server.getAddress().getPort();}
+    synchronized void bindTimesale(TimesaleDemoApp app) {
+        VocIntake.require(sharedWorkspace&&timesaleWorkspace==null,"공유 직원 운영실에만 관제를 연결합니다.");
+        app.bindAuthenticatedWorkspace(origin());timesaleWorkspace=app;
+    }
+    synchronized void replaceTimesale(TimesaleDemoApp app) {
+        VocIntake.require(sharedWorkspace&&timesaleWorkspace!=null,"기존 재연 운영실 연결이 필요합니다.");
+        app.bindAuthenticatedWorkspace(origin());timesaleWorkspace=app;generation++;
+    }
+    private void refreshWorkspace(Session session)throws Exception {
+        if(session.generation==generation)return;
+        InquiryPortal next;OPENING.set(session);
+        try{next=factory.open(session.account);}finally{OPENING.remove();}
+        var previous=session.workspace;session.workspace=next;session.generation=generation;previous.close();
+    }
     void addSharedAlias(int port) throws IOException {
         if(!sharedWorkspace || port<=0 || port==server.getAddress().getPort())return;
         var alias=HttpServer.create(new InetSocketAddress("127.0.0.1",port),8);
@@ -165,13 +183,15 @@ final class StaffLogin implements AutoCloseable {
     private synchronized void handle(HttpExchange x) throws IOException {
         try {
             VocIntake.require(origin().substring(7).equals(x.getRequestHeaders().getFirst("Host")),"호스트 오류");
-            String path=x.getRequestURI().toString();
+            String path=x.getRequestURI().getRawPath(),query=x.getRequestURI().getRawQuery();
+            VocIntake.require(query==null||timesaleWorkspace!=null&&("GET".equals(x.getRequestMethod())&&(path.equals("/")&&timesaleWorkspace.matchesRunQuery(query)||path.equals("/timesale")&&timesaleWorkspace.matchesEmbeddedQuery(query))),"현재 실행의 화면 링크만 허용합니다.");
             String caseId=path.startsWith(StaffNotifications.CASE_PATH)?path.substring(StaffNotifications.CASE_PATH.length()):null;
             VocIntake.require(caseId==null || StaffNotifications.uuid(caseId),"문의 링크 확인 필요");
             var current=sessions.get(cookie(x));
             if(sharedWorkspace && !path.equals("/staff/login") && caseId==null &&
                (current!=null && current.active(x) || !path.equals("/"))) {
                 if(current==null){send(x,401,"text/plain","다시 로그인해 주세요.");return;}
+                if(current.active(x))refreshWorkspace(current);
                 current.dispatch(x,origin(),current.workspace.token,current.workspace::handle);
                 return;
             }
@@ -189,8 +209,8 @@ final class StaffLogin implements AutoCloseable {
             String account=VocIntake.string(fields,"account");
             if(!accounts.matches(account,VocIntake.string(fields,"password"))){send(x,401,"text/plain","계정과 비밀번호를 확인해 주세요.");return;}
             clean();VocIntake.require(sessions.size()<32,"동시 로그인 한도");
-            Session session=new Session();OPENING.set(session);
-            try{session.workspace=factory.open(account);}finally{OPENING.remove();}
+            Session session=new Session();session.account=account;session.generation=generation;OPENING.set(session);
+            try{session.workspace=factory.open(account);session.logoutToken=session.workspace.token;}finally{OPENING.remove();}
             String url;
             try{url=destination(session,caseId);}
             catch(Exception denied){session.workspace.close();throw denied;}

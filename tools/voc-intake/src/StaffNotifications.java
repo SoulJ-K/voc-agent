@@ -111,9 +111,14 @@ final class StaffNotifications {
 
     /** Uses an app bot token to resolve a single user into a bot DM and disables Slack link previews. */
     static Transport slack(String token) {
+        return slack(slackApi(token));
+    }
+
+    /** Shared authenticated API; callers still own their narrowly scoped permission checks. */
+    static SlackApi slackApi(String token) {
         VocIntake.require(token != null && token.matches("xoxb-[A-Za-z0-9-]+"),"Slack 봇 토큰이 필요합니다");
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).followRedirects(HttpClient.Redirect.NEVER).build();
-        return slack((method, payload) -> call(client, token, method, payload));
+        return (method, payload) -> call(client, token, method, payload);
     }
 
     @FunctionalInterface interface SlackApi {
