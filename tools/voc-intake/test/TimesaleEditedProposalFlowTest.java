@@ -40,7 +40,7 @@ public final class TimesaleEditedProposalFlowTest {
         var policy=json("schema_version",1,"approval_id",UUID.randomUUID().toString(),"run_id",UUID.randomUUID().toString(),"trial_tag","FASHION-TRIAL-EDITFLOW100","org_id","00D000000000001","owner_id","005000000000001AAA","status","New","origin","Web","valid_from",Instant.now().minusSeconds(20).toString(),"expires_at",Instant.now().plusSeconds(3600).toString(),"approved_synthetic",true,"notifications_checked",true,"allow_case_create",true,"allow_case_read",true,"allow_public_comment",true,"allow_result_comment",true,"max_cases",100,"campaign_id","TS-WINTER","corpus_sha256",SalesforceTimesaleTransport.corpusDigest(TimesaleCorpus.reports()));
         policy.add("product_values",json("TS-KNIT","TS-KNIT","TS-DENIM","TS-DENIM"));Path file=root.resolve("synthetic-edit-approval.json");Files.writeString(file,policy.toString());Files.setPosixFilePermissions(file,PosixFilePermissions.fromString("rw-------"));return new SalesforceTimesaleTransport(root,file,wire);
     }
-    private static TimesaleReplayHost.Round round(Path root,Path tool,String operations,String customer,Wire wire)throws Exception {
+    static TimesaleReplayHost.Round round(Path root,Path tool,String operations,String customer,Wire wire)throws Exception {
         var model=ResolutionPortalTest.fixed();var flow=new ResolutionWorkflow(root,model);var portal=InquiryPortal.forResolution(root,"customer-verified",tool,model);
         var service=new TimesaleDemoService(root,flow,operations,customer,Clock.systemUTC(),new TimesaleAi(TimesaleAiFlowTest::response),TimesaleCorpus.reports(),false);
         var transport=transport(root,wire);var source=new SalesforceTimesalePipeline.Source(){
@@ -61,8 +61,13 @@ public final class TimesaleEditedProposalFlowTest {
         var response=StaffSessionTest.request(host.operations(),path,actor.cookie(),request.toString(),host.round().app.token);
         check(response.statusCode()==expected,"HTTP "+path+" expected "+expected+" got "+response.statusCode()+" "+response.body());return JsonParser.parseString(response.body()).getAsJsonObject();
     }
+    static Path baseline()throws Exception {
+        Path source=StaffManagementTest.fixture(),base=Files.createTempDirectory(source.getParent(),"edited-proposal-host-").resolve("data");
+        try(var files=Files.walk(source)){for(var file:files.toList()){Path target=base.resolve(source.relativize(file));if(Files.isDirectory(file))Files.createDirectories(target);else Files.copy(file,target);}}
+        return base;
+    }
     public static void main(String[] args)throws Exception {
-        Path base=StaffManagementTest.fixture(),tool=WorkflowTest.ROOT.resolve("tools/voc-intake");var wire=new Wire();
+        Path base=baseline(),tool=WorkflowTest.ROOT.resolve("tools/voc-intake");var wire=new Wire();
         var originals=new HashMap<String,byte[]>();try(var files=Files.list(base.resolve("cases"))){for(var file:files.toList())originals.put(file.getFileName().toString(),Files.readAllBytes(file));}
         byte[] originalStaff=Files.readAllBytes(base.resolve("collaboration-staff.json"));
         try(var host=new TimesaleReplayHost(base,tool,Map.of("staff-admin","synthetic-edit-flow-admin","staff-agent-1","synthetic-edit-flow-staff"),(root,operations,customer)->round(root,tool,operations,customer,wire),null,null,null,Clock.systemUTC());var client=HttpClient.newHttpClient()){
