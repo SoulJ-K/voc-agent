@@ -36,6 +36,10 @@ final class TimesaleDemoService implements AutoCloseable {
     private ScheduledFuture<?> pending;
     private JsonObject state;
     private boolean storageFailed;
+    @FunctionalInterface interface SalesforceReplies {JsonObject register(String caseId,String requestId,String body,JsonObject resolution)throws Exception;}
+    private String salesforceTag;
+    private Map<String,String> salesforceProducts=Map.of();
+    private SalesforceReplies salesforceReplies;
     private static final int THRESHOLD=20;
     private static final int WINDOW=300;
     private static final String MANAGER="staff-timesale-manager";
@@ -189,11 +193,58 @@ final class TimesaleDemoService implements AutoCloseable {
         if(slackNotifications==null||closed||storageFailed)return;
         try{
             JsonObject snapshot=state.get("issue").isJsonNull()?null:state.getAsJsonObject("issue").deepCopy();
-            if(snapshot!=null){int confirmed=0;for(var raw:inquiries())if(matched(raw.getAsJsonObject()))confirmed++;snapshot.addProperty("total_confirmed_count",confirmed);snapshot.addProperty("classification_complete",state.getAsJsonObject("scenario").get("delivered").getAsInt()>=reports.size()&&pendingCount()==0&&activeClassifiers()==0&&!flag("classification_failed"));}
+            if(snapshot!=null){int confirmed=0;for(var raw:inquiries())if(matched(raw.getAsJsonObject()))confirmed++;snapshot.addProperty("total_confirmed_count",confirmed);snapshot.addProperty("classification_complete",state.getAsJsonObject("scenario").get("delivered").getAsInt()>=expectedTotal()&&pendingCount()==0&&activeClassifiers()==0&&!flag("classification_failed"));}
             slackNotifications.observe(str(state,"run_id"),campaign().deepCopy(),snapshot,semantic!=null);
         }
         catch(Exception failed){slackHookError="Slack 알림 준비 기록을 확인하지 못해 추가 발송을 보류합니다.";}
     }
+    /** Trusted host configuration; browser requests cannot opt into or widen a Salesforce cohort. */
+    synchronized void configureSalesforce(String trialTag,Map<String,String> productByBody,SalesforceReplies writer)throws Exception {
+        healthy();VocIntake.require(semantic!=null,"Salesforce 문의는 실제 의미 분류 연결 또는 명시한 합성 AI 시험 연결이 필요합니다");
+        VocIntake.require(salesforceTag==null||salesforceTag.equals(trialTag)&&salesforceProducts.equals(productByBody),"Salesforce 행사 범위는 한 번만 연결합니다");
+        for(var raw:inquiries())VocIntake.require(raw.getAsJsonObject().has("salesforce_case_id"),"로컬 가상 문의 실행을 Salesforce 실행으로 바꾸지 않습니다");
+        workflow.bindSalesforceTimesale(trialTag,productByBody);salesforceTag=trialTag;salesforceProducts=Map.copyOf(productByBody);salesforceReplies=Objects.requireNonNull(writer);
+        if(state.has("source_mode"))VocIntake.require("SALESFORCE".equals(str(state,"source_mode"))&&state.getAsJsonObject("salesforce_intake").get("run_tag").getAsString().equals(trialTag),"보존한 Salesforce 실행의 범위가 다릅니다");
+        else {
+            state.addProperty("source_mode","SALESFORCE");var source=ResolutionWorkflow.json("state","READY","last_error","","run_tag",trialTag);
+            source.addProperty("created_count",0);source.addProperty("received_count",inquiries().size());source.addProperty("total_count",productByBody.size());state.add("salesforce_intake",source);
+        }
+        state.getAsJsonObject("scenario").addProperty("total",productByBody.size());persist();
+    }
+    synchronized void beginSalesforceIntake()throws Exception {
+        healthy();VocIntake.require(salesforceTag!=null,"Salesforce 수집 연결 필요");var scenario=state.getAsJsonObject("scenario");
+        scenario.addProperty("started",true);if(scenario.get("started_at").getAsString().isEmpty())scenario.addProperty("started_at",clock.instant().toString());scenario.addProperty("running",inquiries().size()<expectedTotal());state.getAsJsonObject("salesforce_intake").addProperty("state","RECEIVING");persist();
+    }
+    synchronized void finishSalesforceIntake()throws Exception {
+        healthy();VocIntake.require(salesforceTag!=null,"Salesforce 수집 연결 필요");state.getAsJsonObject("scenario").addProperty("running",false);flushRequested=true;
+        state.getAsJsonObject("salesforce_intake").addProperty("state",inquiries().size()==expectedTotal()?"RECEIVED":"WAITING_COLLECTION");automationChanged();persist();scheduleAi();
+    }
+    synchronized void updateSalesforceSource(JsonObject observation)throws Exception {
+        healthy();VocIntake.require(salesforceTag!=null&&observation!=null,"Salesforce 수집 관측 필요");var source=state.getAsJsonObject("salesforce_intake");
+        String count=observation.has("created_count")?"created_count":observation.has("delivered")?"delivered":"";
+        if(!count.isEmpty()){int created=observation.get(count).getAsInt();VocIntake.require(created>=source.get("created_count").getAsInt()&&created<=expectedTotal(),"Salesforce 생성 관측 건수가 범위를 벗어났습니다");source.addProperty("created_count",created);}
+        if(observation.has("last_error"))source.add("last_error",observation.get("last_error").deepCopy());
+        if(observation.has("state"))source.add("state",observation.get("state").deepCopy());source.addProperty("received_count",inquiries().size());persist();
+    }
+    private int expectedTotal(){return salesforceTag==null?reports.size():salesforceProducts.size();}
+    synchronized JsonObject ingestSalesforce(JsonObject original)throws Exception {
+        healthy();VocIntake.require(salesforceTag!=null,"먼저 승인한 Salesforce 코호트 수집을 연결해 주세요");
+        var binding=workflow.salesforceTimesaleOriginal(original);String id=str(binding,"case_identity"),body=str(original,"Description"),product=str(binding,"product_id");
+        VocIntake.require(product.equals(salesforceProducts.get(body)),"Salesforce 원문과 승인된 상품 연결이 다릅니다");
+        for(var raw:inquiries()){var prior=raw.getAsJsonObject();if(id.equals(str(prior,"case_identity"))){VocIntake.require(body.equals(str(prior,"body"))&&product.equals(str(prior,"product_id"))&&str(original,"Id").equals(str(prior,"salesforce_case_id")),"동일 Salesforce 문의의 원문이나 연결이 바뀌었습니다");return prior.deepCopy();}}
+        VocIntake.require(inquiries().size()<expectedTotal(),"승인된 Salesforce 문의 수집 한도에 도달했습니다");
+        var row=ResolutionWorkflow.json("id",id,"case_identity",id,"body",body,"product_id",product,"campaign_id","TS-WINTER","received_at",SalesforceAutoIntake.created(original).toString(),"status","AI_PENDING","draft","","salesforce_case_id",str(original,"Id"),"salesforce_case_number",str(original,"CaseNumber"),"case_number",str(original,"CaseNumber"),"source","SALESFORCE");
+        row.add("matched",JsonNull.INSTANCE);row.addProperty("category","AI 분류 대기");row.addProperty("cluster_key","");row.add("before_quote",quote(product));
+        inquiries().add(row);queuedAt.put(id,System.nanoTime());if(!state.has("timing"))state.add("timing",new JsonObject());if(inquiries().size()==1)state.getAsJsonObject("timing").addProperty("first_received_at",str(row,"received_at"));
+        var scenario=state.getAsJsonObject("scenario");scenario.addProperty("delivered",inquiries().size());scenario.addProperty("running",inquiries().size()<expectedTotal());
+        var source=state.getAsJsonObject("salesforce_intake");source.addProperty("received_count",inquiries().size());if(inquiries().size()==expectedTotal()){source.addProperty("state","RECEIVED");flushRequested=true;}
+        automationChanged();persist();scheduleAi();return row.deepCopy();
+    }
+    private boolean originalReplyScope(JsonObject row,JsonObject summary){
+        if(row.has("salesforce_case_id"))return salesforceTag!=null&&"SALESFORCE_TIMESALE".equals(str(summary,"source"))&&row.get("salesforce_case_id").equals(summary.get("salesforce_case_id"));
+        return new JsonPrimitive("customer-verified").equals(summary.get("customer_key"))&&new JsonPrimitive("LOCAL_TIMESALE_SIMULATION").equals(summary.get("source"));
+    }
+
     synchronized JsonObject view() throws Exception {
         // GET is a projection only: no rule execution, AI scheduling, or journal mutation.
         var out=state.deepCopy();var quotes=new JsonArray();
@@ -220,8 +271,7 @@ final class TimesaleDemoService implements AutoCloseable {
     private boolean canPublish(JsonObject row,JsonObject summary){
         if(!matched(row)||!"RESOLVED".equals(str(row,"status"))||!row.has("draft")||row.get("draft").getAsString().isBlank())return false;
         if(!new JsonPrimitive(true).equals(summary.get("can_public_reply"))||!new JsonPrimitive(true).equals(summary.get("draft_ready"))||
-            !new JsonPrimitive("customer-verified").equals(summary.get("customer_key"))||
-            !new JsonPrimitive("LOCAL_TIMESALE_SIMULATION").equals(summary.get("source"))||!row.get("case_identity").equals(summary.get("case_identity"))||
+            !originalReplyScope(row,summary)||!row.get("case_identity").equals(summary.get("case_identity"))||
             !row.get("draft").equals(summary.get("draft")))return false;
         var binding=summary.getAsJsonObject("timesale_binding");
         return binding!=null&&binding.has("report_id")&&binding.has("campaign_id")&&binding.has("product_id")&&
@@ -252,9 +302,10 @@ final class TimesaleDemoService implements AutoCloseable {
         if(!matched(row))return; // Unrelated cases may legitimately belong to a different owning team.
         try{
             var summary=workflow.replySummary(workflow.actor("catalog"),str(row,"case_identity"));
-            VocIntake.require(new JsonPrimitive("customer-verified").equals(summary.get("customer_key")),"현재 시연 고객과 원본 문의의 소유자가 다릅니다.");
+            VocIntake.require(originalReplyScope(row,summary),"현재 시연 범위와 원본 문의의 출처가 다릅니다.");
             row.add("public_replies",summary.get("public_replies").deepCopy());row.add("public_reply_count",summary.get("public_reply_count").deepCopy());
-            row.addProperty("can_public_reply",canPublish(row,summary)&&currentDraftMatches(row));row.addProperty("customer_case_url",customerCaseUrl(str(row,"case_identity")));
+            if(summary.has("salesforce_receipt"))row.add("salesforce_receipt",summary.get("salesforce_receipt").deepCopy());
+            row.addProperty("can_public_reply",canPublish(row,summary)&&currentDraftMatches(row));row.addProperty("customer_case_url",row.has("salesforce_case_id")?"":customerCaseUrl(str(row,"case_identity")));
         }catch(Exception unavailable){row.addProperty("public_reply_unavailable",true);}
     }
     synchronized JsonObject publicReply(JsonObject payload) throws Exception {
@@ -274,7 +325,15 @@ final class TimesaleDemoService implements AutoCloseable {
         return recordPublicReply(actor,selected,id,body);
     }
     private JsonObject recordPublicReply(ResolutionWorkflow.Actor actor,String selected,String id,String body)throws Exception{
-        workflow.publicReply(actor,ResolutionWorkflow.json("case_identity",selected,"id",id,"body",body));
+        var request=ResolutionWorkflow.json("case_identity",selected,"id",id,"body",body);var row=bulkRow(selected);
+        if(row.has("salesforce_case_id")) {
+            VocIntake.require(salesforceReplies!=null,"Salesforce 원래 문의의 답변 기록 연결이 필요합니다");
+            if(!state.has("salesforce_reply_requests"))state.add("salesforce_reply_requests",new JsonArray());var requests=state.getAsJsonArray("salesforce_reply_requests");JsonObject requestRecord=null;
+            for(var raw:requests){var candidate=raw.getAsJsonObject();if(id.equals(str(candidate,"request_id"))){VocIntake.require(selected.equals(str(candidate,"case_identity"))&&body.equals(str(candidate,"body")),"같은 Salesforce 답변 요청의 대상이나 본문이 달라졌습니다");requestRecord=candidate;break;}}
+            if(requestRecord==null){requestRecord=ResolutionWorkflow.json("request_id",id,"case_identity",selected,"body",body);requestRecord.add("resolution",TimesaleRules.resolution(row,row.getAsJsonObject("before_quote"),quote(str(row,"product_id")),pricing()));requests.add(requestRecord);persist();}
+            var receipt=salesforceReplies.register(str(row,"salesforce_case_id"),id,body,requestRecord.getAsJsonObject("resolution").deepCopy());
+            workflow.publicReplyFromSalesforceTimesale(actor,request,receipt);
+        } else workflow.publicReply(actor,request);
         var after=workflow.replySummary(actor,selected);JsonObject confirmed=null;
         for(var raw:after.getAsJsonArray("public_replies")){var reply=raw.getAsJsonObject();if(id.equals(str(reply,"id"))&&body.equals(str(reply,"body"))){confirmed=reply;break;}}
         VocIntake.require(confirmed!=null,"원본 문의에서 등록한 답변을 확인하지 못했습니다. 같은 식별자로 등록 결과를 다시 확인해 주세요.");
@@ -302,7 +361,7 @@ final class TimesaleDemoService implements AutoCloseable {
     private synchronized JsonArray bulkOriginalReplies(String identity)throws Exception{
         healthy();var row=bulkRow(identity);VocIntake.require(matched(row),"현재 공통 이슈에 연결된 문의가 아닙니다.");
         var summary=workflow.replySummary(workflow.actor("catalog"),identity);var binding=summary.getAsJsonObject("timesale_binding");
-        VocIntake.require(new JsonPrimitive("customer-verified").equals(summary.get("customer_key"))&&new JsonPrimitive("LOCAL_TIMESALE_SIMULATION").equals(summary.get("source"))&&binding!=null&&
+        VocIntake.require(originalReplyScope(row,summary)&&binding!=null&&
             row.get("id").equals(binding.get("report_id"))&&row.get("campaign_id").equals(binding.get("campaign_id"))&&row.get("product_id").equals(binding.get("product_id")),"현재 문의와 원본 고객·행사 연결이 다릅니다.");
         return summary.getAsJsonArray("public_replies").deepCopy();
     }
@@ -312,7 +371,7 @@ final class TimesaleDemoService implements AutoCloseable {
         var observed=quote(str(row,"product_id"));
         VocIntake.require(observed.get("verified").getAsBoolean()&&observed.get("source_verified").getAsBoolean()&&observed.get("rule_active").getAsBoolean()&&
             observed.get("rule_version").equals(pricing().get("version")),"현재 상품의 승인된 할인 금액을 확인할 수 없습니다.");
-        var result=ResolutionWorkflow.json("case_identity",identity,"product_id",str(row,"product_id"),"product_name",str(observed,"product_name"),"customer_case_url",customerCaseUrl(identity));
+        var result=ResolutionWorkflow.json("case_identity",identity,"product_id",str(row,"product_id"),"product_name",str(observed,"product_name"),"customer_case_url",row.has("salesforce_case_id")?"":customerCaseUrl(identity));
         result.add("amount",observed.get("checkout_price").deepCopy());result.add("public_replies",summary.get("public_replies").deepCopy());
         var basis=summary.deepCopy();var facts=new JsonObject();
         for(String field:List.of("product_id","product_name","original_price","expected_price","checkout_price","source_verified","rule_active","rule_version"))facts.add(field,observed.get(field).deepCopy());
@@ -334,7 +393,7 @@ final class TimesaleDemoService implements AutoCloseable {
     synchronized JsonObject bulkPublish(String id,String fingerprint)throws Exception{healthy();return bulkReplies.publish(id,fingerprint,false);}
     synchronized JsonObject bulkRetry(String id,String fingerprint)throws Exception{healthy();return bulkReplies.publish(id,fingerprint,true);}
     synchronized JsonObject start(int interval) throws Exception {
-        healthy();
+        healthy();VocIntake.require(salesforceTag==null,"Salesforce 실행에서는 승인한 원래 시스템 유입기를 사용합니다");
         VocIntake.require(interval>=100 && interval<=10000,"유입 간격은 100~10000ms 범위입니다");
         var scenario=state.getAsJsonObject("scenario");
         if(scenario.get("running").getAsBoolean() || scenario.get("delivered").getAsInt()>=reports.size())return view();
@@ -362,7 +421,7 @@ final class TimesaleDemoService implements AutoCloseable {
         sc.addProperty("delivered",i+1);if(i+1==reports.size()){sc.addProperty("running",false);if(pending!=null)pending.cancel(false);}automationChanged();persist();if(semantic!=null)scheduleAi();
     }
     synchronized JsonObject submit(String body,String product,String campaignId,String submission) throws Exception {
-        healthy();
+        healthy();VocIntake.require(salesforceTag==null,"Salesforce 문의를 로컬 가상 접수로 우회할 수 없습니다");
         VocIntake.require(body!=null && !body.isBlank() && body.length()<=4000 && submission!=null && submission.length()<=150,"문의 원문과 접수 식별자 확인 필요");
         String id=UUID.nameUUIDFromBytes((str(state,"run_id")+":"+submission).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
         for(var raw:inquiries()) {
@@ -639,7 +698,7 @@ final class TimesaleDemoService implements AutoCloseable {
             var waiting=waitingRows();if(waiting.isEmpty())return;
             int limit=discovery?discoverySize:batchSize;
             String first=str(waiting.get(0).getAsJsonObject(),"id");long since=queuedAt.computeIfAbsent(first,key->System.nanoTime());
-            var scenario=state.getAsJsonObject("scenario");boolean finished=scenario.get("delivered").getAsInt()>=reports.size();
+            var scenario=state.getAsJsonObject("scenario");boolean finished=scenario.get("delivered").getAsInt()>=expectedTotal();
             boolean receiving=scenario.get("running").getAsBoolean();long age=System.nanoTime()-since;
             if(waiting.size()<limit&&!flushRequested&&!finished){
                 if(discovery){if(receiving||age<FLUSH_NANOS)return;}
