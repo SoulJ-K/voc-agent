@@ -117,11 +117,20 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
     synchronized JsonObject view()throws Exception {check();int delivered=0;try(var paths=Files.list(seeds)){for(var p:paths.toList())if(Files.isRegularFile(p.resolve("verified.json")))delivered++;}return json("run_id",runId(),"trial_tag",trialTag(),"started",!startedAt.isBlank(),"running",!startedAt.isBlank()&&delivered<100&&lastError.isBlank(),"delivered",delivered,"total",100,"started_at",startedAt,"last_error",lastError);}
     private JsonObject boundCase(String caseId)throws Exception {VocIntake.require(caseId.matches("500[A-Za-z0-9]{15}"),"원래 Salesforce 문의 식별자가 필요합니다.");try(var paths=Files.list(seeds)){for(var d:paths.toList()){Path verified=d.resolve("verified.json");if(Files.isRegularFile(verified)&&caseId.equals(text(read(verified),"Id"))){var binding=read(d.resolve("binding.json"));VocIntake.require(Files.isRegularFile(d.resolve("attempt.json"))&&read(d.resolve("attempt.json")).equals(binding),"원래 Salesforce 생성 시도 기록이 필요합니다.");VocIntake.require(text(binding,"run_id").equals(runId())&&text(binding,"policy_sha256").equals(policyHash),"다른 실행의 문의입니다.");var found=findSubjects(List.of(text(binding,"subject")));VocIntake.require(found.size()==1,"원래 Salesforce 문의를 확인하지 못했습니다.");var original=verifyCase(found.get(0).getAsJsonObject(),binding);VocIntake.require(caseId.equals(text(original,"Id")),"다른 Salesforce 문의로 바뀌었습니다.");return binding;}}}throw new IllegalArgumentException("이번 승인으로 등록·확인한 Salesforce 문의가 아닙니다.");}
     private JsonArray comments(String caseId)throws Exception {check();var rows=transport.query("SELECT Id,ParentId,CommentBody,IsPublished FROM CaseComment WHERE ParentId = '"+caseId+"' LIMIT 101",this::check);check();VocIntake.require(rows.size()<=100,"같은 문의의 댓글 범위를 확인해 주세요.");return rows;}
-    private JsonObject comment(Path directory,String name,JsonObject request)throws Exception {
+    private static Instant ruleDeadline(JsonObject proof){
+        if(!proof.has("rule_ends_at"))return null; // Previously frozen receipts keep their original proof format.
+        var value=proof.get("rule_ends_at");
+        VocIntake.require(value!=null&&value.isJsonPrimitive()&&value.getAsJsonPrimitive().isString(),"승인 규칙의 종료 시각을 확인해 주세요.");
+        return Instant.parse(value.getAsString());
+    }
+    private void postingAllowed(Collection<JsonObject> proofs)throws Exception {
+        check();Instant now=Instant.now();for(var proof:proofs){Instant end=ruleDeadline(proof);VocIntake.require(end==null||now.isBefore(end),"승인 규칙의 적용 기간이 끝나 새 답변 등록을 보류합니다.");}
+    }
+    private JsonObject comment(Path directory,String name,JsonObject request,JsonObject proof)throws Exception {
         Path binding=directory.resolve(name+"-request.json"),attempt=directory.resolve(name+"-attempt.json"),receipt=directory.resolve(name+"-verified.json");sameOrCreate(binding,request);boolean tried=Files.exists(attempt,LinkOption.NOFOLLOW_LINKS);if(tried)VocIntake.require(read(attempt).equals(request),"원래 댓글 등록 시도와 다릅니다.");
         JsonObject found=matchingComment(comments(text(request,"ParentId")),request);
         if(found!=null){VocIntake.require(tried,"이 실행에서 등록한 댓글인지 확인하지 못했습니다.");WorkLifecycle.persist(receipt,found);return found;}
-        if(!tried){check();writeOnce(attempt,request);try{transport.createComment(request,this::check);}catch(Exception unknown){lastError="Salesforce 댓글 등록 응답 미확인 · 중복 송신 없이 재조회합니다.";}check();found=matchingComment(comments(text(request,"ParentId")),request);}
+        if(!tried){postingAllowed(List.of(proof));writeOnce(attempt,request);try{transport.createComment(request,()->postingAllowed(List.of(proof)));}catch(Exception unknown){lastError="Salesforce 댓글 등록 응답 미확인 · 중복 송신 없이 재조회합니다.";}check();found=matchingComment(comments(text(request,"ParentId")),request);}
         VocIntake.require(found!=null,"원래 문의의 댓글 등록 결과를 확인하지 못했습니다. 같은 요청으로 재조회하며 다시 보내지 않습니다.");WorkLifecycle.persist(receipt,found);return found;
     }
     private static JsonObject matchingComment(JsonArray rows,JsonObject request){JsonObject found=null;for(var raw:rows){var row=raw.getAsJsonObject();if(!Objects.equals(row.get("CommentBody"),request.get("CommentBody")))continue;VocIntake.require(Objects.equals(row.get("ParentId"),request.get("ParentId"))&&Objects.equals(row.get("IsPublished"),request.get("IsPublished"))&&text(row,"Id").matches("00a[A-Za-z0-9]{15}"),"댓글의 원래 문의·공개 여부가 다릅니다.");VocIntake.require(found==null,"같은 본문의 Salesforce 댓글이 중복됐습니다.");found=row.deepCopy();}return found;}
@@ -136,10 +145,10 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
         if(!Files.exists(proofFile)){VocIntake.require(text(claim,"resolution_sha256").equals(hash(materialProof(resolution))),"원래 결과 근거를 확인해 주세요.");writeOnce(proofFile,resolution);}var savedResolution=read(proofFile);VocIntake.require(text(claim,"resolution_sha256").equals(hash(materialProof(savedResolution))),"보존한 결과 근거가 변경됐습니다.");
         var pub=json("ParentId",caseId,"CommentBody",body,"IsPublished",true);
         String marker="[VOC-TS-RESULT:"+runId()+":"+requestId+"]";String resultBody=marker+"\n직원이 검토한 고객 답변을 같은 문의에 등록했습니다.\n"+savedResolution+"\n가상 할인 계산 결과이며 실제 금전 거래·환불·Case 종결은 수행하지 않았습니다.";VocIntake.require(resultBody.length()<=4000,"원래 문의에 기록할 결과 근거가 너무 깁니다.");
-        var result=json("ParentId",caseId,"CommentBody",resultBody,"IsPublished",false);var publicComment=comment(directory,"public",pub);var resultComment=comment(directory,"result",result);check();lastError="";
+        var result=json("ParentId",caseId,"CommentBody",resultBody,"IsPublished",false);var publicComment=comment(directory,"public",pub,savedResolution);var resultComment=comment(directory,"result",result,savedResolution);check();lastError="";
         var receipt=json("registered",true,"case_id",caseId,"comment_id",text(publicComment,"Id"),"published",true,"body",body,"request_id",requestId,"result_comment_id",text(resultComment,"Id"),"result_recorded",true,"verified_at",Instant.now().toString());WorkLifecycle.persist(directory.resolve("receipt.json"),receipt);return receipt;
     }
-    private record BatchReply(String caseId,String requestId,String body,Path directory,JsonObject pub,JsonObject result){ }
+    private record BatchReply(String caseId,String requestId,String body,Path directory,JsonObject pub,JsonObject result,JsonObject proof){ }
     private BatchReply prepareBatchReply(String caseId,String requestId,String body,JsonObject resolution,JsonObject binding)throws Exception {
         uuid(requestId);VocIntake.require(body!=null&&!body.isBlank()&&body.length()<=2000,"직원이 검토한 2000자 이내 답변이 필요합니다.");
         VocIntake.require(resolution!=null&&text(resolution,"status").equals("RESOLVED")&&text(resolution,"campaign_id").equals("TS-WINTER")&&text(resolution,"product_id").equals(text(binding,"product_id"))&&integer(resolution,"rule_version")>0&&WorkLedger.integer(resolution,"checkout_price")>0,"승인 규칙과 상품별 해결 확인 근거가 필요합니다.");Instant.parse(text(resolution,"verified_at"));
@@ -151,7 +160,7 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
         if(!Files.exists(proofFile)){VocIntake.require(text(claim,"resolution_sha256").equals(hash(materialProof(resolution))),"원래 결과 근거를 확인해 주세요.");writeOnce(proofFile,resolution);}var savedResolution=read(proofFile);VocIntake.require(text(claim,"resolution_sha256").equals(hash(materialProof(savedResolution))),"보존한 결과 근거가 변경됐습니다.");
         var pub=json("ParentId",caseId,"CommentBody",body,"IsPublished",true);
         String marker="[VOC-TS-RESULT:"+runId()+":"+requestId+"]";String resultBody=marker+"\n직원이 검토한 고객 답변을 같은 문의에 등록했습니다.\n"+savedResolution+"\n가상 할인 계산 결과이며 실제 금전 거래·환불·Case 종결은 수행하지 않았습니다.";VocIntake.require(resultBody.length()<=4000,"원래 문의에 기록할 결과 근거가 너무 깁니다.");
-        var result=json("ParentId",caseId,"CommentBody",resultBody,"IsPublished",false);return new BatchReply(caseId,requestId,body,directory,pub,result);
+        var result=json("ParentId",caseId,"CommentBody",resultBody,"IsPublished",false);return new BatchReply(caseId,requestId,body,directory,pub,result,savedResolution);
     }
     private Map<String,JsonObject> batchBindings(Set<String> ids)throws Exception {
         var bindings=new LinkedHashMap<String,JsonObject>();try(var paths=Files.list(seeds)){for(var d:paths.toList()){
@@ -171,7 +180,7 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
         for(var raw:requests){var request=raw.getAsJsonObject();String id=text(request,"case_id"),requestId=text(request,"request_id");uuid(requestId);VocIntake.require(id.matches("500[A-Za-z0-9]{15}")&&ids.add(id)&&requestIds.add(requestId),"고정한 문의와 요청의 중복을 허용하지 않습니다.");}
         checkOrg();var bindings=batchBindings(ids);var prepared=new ArrayList<BatchReply>();
         for(var raw:requests){var request=raw.getAsJsonObject();String id=text(request,"case_id");prepared.add(prepareBatchReply(id,text(request,"request_id"),text(request,"body"),request.getAsJsonObject("resolution"),bindings.get(id)));}
-        var before=batchComments(ids);var writes=new JsonArray();
+        var before=batchComments(ids);var writes=new JsonArray();var writeProofs=new ArrayList<JsonObject>();
         // Validate every existing comment before any attempt is committed or sent.
         for(var pair:prepared){var rows=before.get(pair.caseId());for(var raw:rows){var row=raw.getAsJsonObject();VocIntake.require(!NextAction.bool(row,"IsPublished")||Objects.equals(row.get("CommentBody"),pair.pub().get("CommentBody")),"이미 다른 고객 답변이 등록된 문의는 묶음 게시하지 않습니다.");}
             for(var named:List.of(Map.entry("public",pair.pub()),Map.entry("result",pair.result()))){var request=named.getValue();Path directory=pair.directory();sameOrCreate(directory.resolve(named.getKey()+"-request.json"),request);Path attempt=directory.resolve(named.getKey()+"-attempt.json");boolean tried=Files.exists(attempt,LinkOption.NOFOLLOW_LINKS);
@@ -179,16 +188,16 @@ final class SalesforceTimesaleTransport implements AutoCloseable {
             }
         }
         for(var pair:prepared)for(var named:List.of(Map.entry("public",pair.pub()),Map.entry("result",pair.result()))){Path attempt=pair.directory().resolve(named.getKey()+"-attempt.json");if(!Files.exists(attempt,LinkOption.NOFOLLOW_LINKS)){
-            check();writeOnce(attempt,named.getValue());var payload=named.getValue().deepCopy();payload.add("attributes",json("type","CaseComment"));writes.add(payload);
+            postingAllowed(List.of(pair.proof()));writeOnce(attempt,named.getValue());var payload=named.getValue().deepCopy();payload.add("attributes",json("type","CaseComment"));writes.add(payload);writeProofs.add(pair.proof());
         }}
-        if(!writes.isEmpty()){check();try{transport.createComments(writes,this::check);}catch(Exception unknown){lastError="Salesforce 묶음 댓글 응답 미확인 · 중복 송신 없이 독립 조회합니다.";}check();}
+        if(!writes.isEmpty()){postingAllowed(writeProofs);try{transport.createComments(writes,()->postingAllowed(writeProofs));}catch(Exception unknown){lastError="Salesforce 묶음 댓글 응답 미확인 · 중복 송신 없이 독립 조회합니다.";}check();}
         var observed=writes.isEmpty()?before:batchComments(ids);var receipts=new JsonArray();
         for(var pair:prepared){var rows=observed.get(pair.caseId());var pub=matchingComment(rows,pair.pub());var result=matchingComment(rows,pair.result());if(pub==null||result==null)continue;
             WorkLifecycle.persist(pair.directory().resolve("public-verified.json"),pub);WorkLifecycle.persist(pair.directory().resolve("result-verified.json"),result);
             var receipt=json("registered",true,"case_id",pair.caseId(),"comment_id",text(pub,"Id"),"published",true,"body",pair.body(),"request_id",pair.requestId(),"result_comment_id",text(result,"Id"),"result_recorded",true,"verified_at",Instant.now().toString());WorkLifecycle.persist(pair.directory().resolve("receipt.json"),receipt);receipts.add(receipt);
         }if(receipts.size()==requests.size())lastError="";return receipts;
     }
-    private static JsonObject materialProof(JsonObject resolution){var material=new JsonObject();for(String key:List.of("campaign_id","product_id","status","rule_version","checkout_price"))material.add(key,resolution.get(key).deepCopy());return material;}
+    private static JsonObject materialProof(JsonObject resolution){var material=new JsonObject();for(String key:List.of("campaign_id","product_id","status","rule_version","checkout_price"))material.add(key,resolution.get(key).deepCopy());if(ruleDeadline(resolution)!=null)material.add("rule_ends_at",resolution.get("rule_ends_at").deepCopy());return material;}
     @Override public synchronized void close(){if(closed)return;closed=true;try{lease.release();leaseChannel.close();}catch(IOException ignored){ /* A closed process still cannot duplicate a journaled request. */ }if(transport instanceof AutoCloseable closeable)try{closeable.close();}catch(Exception ignored){ /* No retry or extra external action. */ }}
 
     /** Approval validation and the single-host lock precede even reading saved authentication. */
