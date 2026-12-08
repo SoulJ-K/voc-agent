@@ -2,6 +2,7 @@ import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Real executors deliberately ignore cancellation until released; no live model or external service. */
 @SuppressWarnings("try")
@@ -17,7 +18,30 @@ public final class TimesaleStopConfirmationTest {
             synchronized(monitor){check(true,"worker completion can reacquire its owner monitor");}
         });check(began.await(2,TimeUnit.SECONDS),"synthetic worker starts");return release;
     }
+    private static void catalogFreeze()throws Exception {
+        Path root=WorkflowTest.scratch();var entered=new CountDownLatch(1);var release=new CountDownLatch(1);var reads=new AtomicInteger();var queries=SalesforceCaseCatalogTest.fixture(List.of(),reads);
+        try(var worker=Executors.newSingleThreadExecutor()){
+            var catalog=new SalesforceCaseCatalog(root,q->{if(reads.get()==0){entered.countDown();release.await();}return queries.read(q);},Clock.systemUTC(),worker,SalesforceAdapter.APPROVED_ORG);
+            catalog.view();check(entered.await(2,TimeUnit.SECONDS),"catalog refresh starts");rejected(()->catalog.freezeAndAwait(20));release.countDown();catalog.freezeAndAwait(2000);
+            int before=reads.get();var next=catalog.getClass().getDeclaredField("next");next.setAccessible(true);next.set(catalog,Instant.MIN);catalog.view();check(reads.get()==before,"frozen catalog cannot schedule another refresh");
+            check(!catalog.view().get("refreshing").getAsBoolean(),"catalog writes finish before freeze succeeds");
+        }
+    }
+    private static void replayDelegationReleasesPortal()throws Exception {
+        Path root=ResolutionPortalTest.fixture(),tool=WorkflowTest.ROOT.resolve("tools/voc-intake");
+        try(var flow=new ResolutionWorkflow(root,ResolutionPortalTest.fixed());var portal=InquiryPortal.forResolution(root,"catalog",tool,ResolutionPortalTest.fixed());
+            var service=new TimesaleDemoService(root,flow,portal.origin(),"");var presentation=new TimesalePresentation(root,service);var app=new TimesaleDemoApp(service,tool.resolve("ui"),presentation)){
+            portal.enableTimesale(app);var calls=new AtomicInteger();app.enableReplay(request->{
+                check(!Thread.holdsLock(portal),"reset delegate holds no current portal monitor");
+                try(var thread=Executors.newSingleThreadExecutor()){thread.submit(()->{synchronized(portal){calls.incrementAndGet();}}).get(1,TimeUnit.SECONDS);}return app.view();
+            });
+            var denied=StaffSessionTest.request(portal.origin(),"/api/timesale/presentation/open",null,"{}","wrong");check(denied.statusCode()==403&&calls.get()==0,"wrong token cannot reach the monitor-free reset delegate");
+            var opened=StaffSessionTest.request(portal.origin(),"/api/timesale/presentation/open",null,"{}",app.presentationToken());check(opened.statusCode()==200&&calls.get()==1,"authorized real HTTP reset permits another worker to acquire the portal monitor");
+            check(presentation.view().get("state").getAsString().equals("READY")&&service.view().getAsJsonArray("inquiries").isEmpty(),"delegation check creates no timer or inquiry");
+        }
+    }
     public static void main(String[] args)throws Exception {
+        catalogFreeze();replayDelegationReleasesPortal();
         Path root=ResolutionPortalTest.fixture();
         try(var flow=new ResolutionWorkflow(root,ResolutionPortalTest.fixed());var service=new TimesaleDemoService(root,flow,"","")){
             rejected(()->service.awaitStopped(20));var release=block(service,"aiWorker",service);service.close();
