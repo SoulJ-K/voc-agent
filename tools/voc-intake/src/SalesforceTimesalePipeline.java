@@ -106,10 +106,14 @@ final class SalesforceTimesalePipeline implements AutoCloseable {
         if(closed)return;failed=true;state.addProperty("state","FAILED");state.addProperty("running",false);state.addProperty("last_error","Salesforce 문의 등록·수집 결과를 확인하지 못했습니다. 원래 실행 기록을 보존했으며 자동 재등록하지 않습니다.");
         if(generation!=null)generation.cancel(false);try{save();project();}catch(Exception ignored){ /* No mutation retry after an uncertain result. */ }
     }
-    @Override public void close(){
-        closed=true;producer.shutdownNow();observer.shutdownNow();
+    @Override public void close(){close(30000);}
+    /** Java-only bounded wait seam; an in-flight external write is never interrupted by a normal refresh. */
+    void close(long timeoutMillis){
+        VocIntake.require(timeoutMillis>=1&&timeoutMillis<=30000,"작업 종료 확인 시간 범위 오류");closed=true;producer.shutdown();observer.shutdown();
+        long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         try{
-            boolean produced=producer.awaitTermination(5,TimeUnit.SECONDS),observed=observer.awaitTermination(5,TimeUnit.SECONDS);
+            boolean produced=producer.awaitTermination(timeoutMillis,TimeUnit.MILLISECONDS);
+            boolean observed=observer.awaitTermination(Math.max(0,deadline-System.nanoTime()),TimeUnit.NANOSECONDS);
             VocIntake.require(produced&&observed,"이전 Salesforce 생성·수집 작업의 종료를 확인하지 못해 새 회차를 보류합니다.");
         }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IllegalStateException("이전 Salesforce 작업 종료 확인이 중단됐습니다.",interrupted);}
         source.close();
