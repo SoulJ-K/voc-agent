@@ -19,3 +19,8 @@ test('등록 수 미확인과 Salesforce 연결 오류를 성공 0건으로 대�
 test('Salesforce 모드에서 로컬 직접 문의 발생과 후속 문의 버튼을 허용하지 않는다',()=>{
  const v=ui.controls({source_mode:'SALESFORCE',scenario:{running:false,delivered:0,total:100},inquiries:[],quotes:[],campaign:{products:[]},issue:null});assert.equal(v.start,false);assert.equal(v.followup,false);assert.equal(v.submit,false);
 });
+
+test('Salesforce 완료 안내는 원래 문의의 공개 답변과 비공개 결과 기록을 명시한다',()=>{
+ const data={source_mode:'SALESFORCE',bulk_reply:{state:'COMPLETED',total_count:1,registered_count:1,pending_count:0,held_count:0,entries:[{status:'REGISTERED'}]}};
+ const view=ui.nextAction(data);assert.match(view.detail,/Salesforce/);assert.match(view.detail,/비공개/);
+});
