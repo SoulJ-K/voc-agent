@@ -45,8 +45,8 @@ public final class TimesaleConsecutiveRefreshTest {
             // Twelve sessions still point at the closed first generation; the additional browser opens the second.
             var additional=ConsoleConnectedTest.StaffBrowser.signIn(host.staffForTest(),"staff-admin",pins.get("staff-admin"));
             open(host,additional,200);
-            WorkflowTest.require(timers.size()==3&&resets.get()==2&&sourceClosed.get()==2,"two consecutive refreshes finish before their thirty-second timers and preserve stale session generations");
-            for(var timer:timers)WorkflowTest.require(timer.calls==1&&timer.delay==30000,"each new document keeps one fixed thirty-second timer");
+            WorkflowTest.require(timers.size()==3&&resets.get()==2&&sourceClosed.get()==2,"two consecutive refreshes finish before their ten-second timers and preserve stale session generations");
+            for(var timer:timers)WorkflowTest.require(timer.calls==1&&timer.delay==10000,"each new document keeps one fixed ten-second timer");
             for(var actor:actors.values()){
                 var response=StaffSessionTest.request(host.operations(),"/api/timesale/presentation/state",actor.cookie(),null,null);WorkflowTest.require(response.statusCode()==200,"each of thirteen old cookies rebinds to the new generation");
             }

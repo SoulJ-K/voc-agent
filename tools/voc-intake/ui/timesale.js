@@ -201,7 +201,7 @@
       if(delivered>0&&scenario.running===false)return {visible:true,failed:false,phase:'INTAKE_PAUSED',title:'가상 문의 자동 유입 일시정지',detail:delivered+' / '+total+'건을 수신한 뒤 멈춰 있습니다. 저장된 상태를 확인해 주세요. 자동 재시작하지 않습니다.',remaining:0};
       return {visible:true,failed:false,phase:delivered>0?'INTAKE_RUNNING':'WAITING_FIRST_INQUIRY',title:'가상 고객 문의 자동 유입',detail:delivered>0?'다양한 표현의 문의를 자동으로 받고 있습니다. AI가 같은 문제를 묶어 긴급 이슈를 확인합니다.':'가상 문의 자동 유입 시작 기록이 있습니다. 첫 문의 수신은 아직 확인하지 못했습니다. 자동 재시작하지 않습니다.',remaining:0};
     }
-    return {visible:true,failed:false,title:'가상 문의 자동 유입 시작을 준비하고 있습니다.',detail:'발표 화면이 준비되면 서버가 30초 뒤 가상 고객 문의를 자동으로 발생시킵니다. 별도 시작 버튼을 누르지 않아도 됩니다.',remaining:null};
+    return {visible:true,failed:false,title:'가상 문의 자동 유입 시작을 준비하고 있습니다.',detail:'시연 시작 후 10초가 지나면 가상 문의 유입이 시작됩니다. AI 분석과 긴급 알림은 문의가 들어온 뒤 진행됩니다.',remaining:null};
   }
   class PresentationOpener {
     constructor(api,path){this.api=api;this.active=/^\/presentation\/?$/.test(path||'');this.attempted=false;this.error='';}

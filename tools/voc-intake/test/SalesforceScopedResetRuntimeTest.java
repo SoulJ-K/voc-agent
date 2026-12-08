@@ -81,10 +81,10 @@ public final class SalesforceScopedResetRuntimeTest {
             open(host,admin,200);
             var oldRoots=new ArrayList<Path>();
             for(int round=0;round<3;round++){
-                var current=host.round();oldRoots.add(current.root);WorkflowTest.require(cases(current.root)==158&&sources.get(round).writes==0&&timers.get(round).calls==1&&timers.get(round).delay==30000,"each replacement is empty and waits its own fixed 30 seconds");
+                var current=host.round();oldRoots.add(current.root);WorkflowTest.require(cases(current.root)==158&&sources.get(round).writes==0&&timers.get(round).calls==1&&timers.get(round).delay==10000,"each replacement is empty and waits its own fixed 10 seconds");
                 var response=StaffSessionTest.request(host.operations(),"/api/console",admin.cookie(),null,null);WorkflowTest.require(response.statusCode()==200&&JsonParser.parseString(response.body()).getAsJsonObject().getAsJsonArray("cases").size()==158,"same signed-in cookie rebinds to the new empty round without losing its account");
                 unchanged(current.root,originals,originalRoster);WorkflowTest.require(!Files.exists(current.root.resolve("salesforce-catalog-cache.json")),"deleted trial Cases cannot reappear from a copied catalog cache");
-                clock.now=clock.now.plusSeconds(30);timers.get(round).action.run();
+                clock.now=clock.now.plusSeconds(10);timers.get(round).action.run();
                 TimesaleAiFlowTest.await(current.service,v->v.getAsJsonObject("ai").get("classified").getAsInt()==100&&v.getAsJsonObject("ai").get("state").getAsString().equals("READY"),30);
                 WorkflowTest.require(active.size()==249&&cases(current.root)==258,"active scope stays at 149 protected plus exactly 100 current Salesforce trial Cases");
                 if(round==0){current.service.approve(0);TimesaleAutomationTest.completed(current.service,100);var preview=current.service.bulkPreview("안녕하세요.","금액을 확인해 주세요.");current.service.bulkPublish(preview.get("batch_id").getAsString(),preview.get("preview_fingerprint").getAsString());TimesaleAiFlowTest.await(current.service,v->v.getAsJsonObject("bulk_reply").get("state").getAsString().equals("COMPLETED"),30);}

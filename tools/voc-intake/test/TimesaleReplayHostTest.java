@@ -64,14 +64,14 @@ public final class TimesaleReplayHostTest {
             String run=state.get("run_id").getAsString(),nonce=state.get("request_token").getAsString();check(!nonce.equals(host.round().app.token),"preparation nonce differs from the management token");
             post(employee,host.round().app.token,request(UUID.randomUUID().toString(),run,"replay"),403);
             var opened=post(employee,nonce,request(UUID.randomUUID().toString(),run,"replay"),200);check(opened.keySet().equals(Set.of("run_id","request_token","presentation","workspace","replayed"))&&!opened.getAsJsonObject("workspace").get("can_manage").getAsBoolean(),"prepare response is filtered for STAFF");
-            check(timers.getFirst().calls==1&&timers.getFirst().delay==30000,"STAFF document opens the 30 second countdown");
-            time.now=time.now.plusSeconds(30);timers.getFirst().action.run();synchronized(host.round().service){while(host.round().service.view().getAsJsonArray("inquiries").size()<100)host.round().service.deliverNext();}
+            check(timers.getFirst().calls==1&&timers.getFirst().delay==10000,"STAFF document opens the 10 second countdown");
+            time.now=time.now.plusSeconds(10);timers.getFirst().action.run();synchronized(host.round().service){while(host.round().service.view().getAsJsonArray("inquiries").size()<100)host.round().service.deliverNext();}
             check(console(employee,200).getAsJsonArray("cases").size()==106,"STAFF keeps existing inquiries and sees the new 100 reports");
             for(String path:List.of("/api/timesale","/timesale?embedded=1&run_id="+run))check(StaffSessionTest.request(host.operations(),path,employee.cookie(),null,null).statusCode()==403,"STAFF cannot access management detail "+path);
             for(String path:List.of("/api/timesale/approve","/api/timesale/bulk-preview","/api/timesale/bulk-publish"))check(StaffSessionTest.request(host.operations(),path,employee.cookie(),"{}",nonce).statusCode()==403,"STAFF cannot mutate campaign actions "+path);
             check(StaffSessionTest.request(host.customer(),"/api/timesale/presentation/state",null,null,null).statusCode()==403,"customer does not receive staff preparation authority");
             check(StaffSessionTest.request(host.operations(),"/api/timesale/presentation/state",null,null,null).statusCode()==401,"anonymous caller receives no preparation state");
-            var reloaded=post(employee,nonce,request(UUID.randomUUID().toString(),run,"replay"),200);check(console(employee,200).getAsJsonArray("cases").size()==6&&host.round().service.view().getAsJsonArray("inquiries").isEmpty()&&timers.get(1).delay==30000,"STAFF refresh returns to preserved baseline and a new 30 second countdown");
+            var reloaded=post(employee,nonce,request(UUID.randomUUID().toString(),run,"replay"),200);check(console(employee,200).getAsJsonArray("cases").size()==6&&host.round().service.view().getAsJsonArray("inquiries").isEmpty()&&timers.get(1).delay==10000,"STAFF refresh returns to preserved baseline and a new 10 second countdown");
             check(!reloaded.getAsJsonObject("workspace").get("can_manage").getAsBoolean(),"replay cannot upgrade STAFF management authority");
             post(employee,nonce,request(UUID.randomUUID().toString(),host.round().run(),"replay"),403);
             var admin=ConsoleConnectedTest.StaffBrowser.signIn(hostStaff(host),"staff-admin",pins.get("staff-admin"));var detailed=admin.send("/api/timesale",null,200);check(detailed.has("inquiries")&&console(admin,200).getAsJsonObject("timesale_demo").get("can_manage").getAsBoolean(),"ADMIN retains full detail and management metadata");
@@ -106,9 +106,9 @@ public final class TimesaleReplayHostTest {
             var state=admin.send("/api/timesale",null,200);String token1=state.get("request_token").getAsString(),doc1=UUID.randomUUID().toString();
             check(before.getAsJsonObject("timesale_demo").get("replay_enabled").getAsBoolean()&&!before.getAsJsonObject("timesale_demo").get("auto_start_enabled").getAsBoolean()&&timers.getFirst().calls==0,"GET and sign-in leave READY with no scheduled intake");
             post(admin,token1,request(doc1,run1,"replay"),200);post(admin,token1,request(doc1,run1,"replay"),200);
-            check(timers.getFirst().calls==1&&timers.getFirst().delay==30000,"one document schedules exactly once with a 30 second delay");
+            check(timers.getFirst().calls==1&&timers.getFirst().delay==10000,"one document schedules exactly once with a 10 second delay");
             check(console(admin,200).getAsJsonArray("cases").size()==6,"no incoming inquiry is shown before the timer fires");
-            clock.now=clock.now.plusSeconds(30);timers.getFirst().action.run();
+            clock.now=clock.now.plusSeconds(10);timers.getFirst().action.run();
             synchronized(first.service){while(first.service.view().getAsJsonArray("inquiries").size()<100)first.service.deliverNext();}
             check(console(admin,200).getAsJsonArray("cases").size()==106,"100 inquiries append to the preserved baseline");
             String doc2=UUID.randomUUID().toString();var replayed=post(admin,token1,request(doc2,run1,"replay"),200);var second=host.round();String run2=second.run();
@@ -116,7 +116,7 @@ public final class TimesaleReplayHostTest {
             var after=console(admin,200);
             check(after.getAsJsonArray("cases").size()==6&&after.getAsJsonObject("timesale_demo").get("received_count").getAsInt()==0,"same signed-in cookie now sees baseline and zero new inquiries");
             check(!initialPortalToken.equals(after.get("request_token").getAsString()),"rebound workspace gets a fresh business CSRF token");
-            check(replayed.getAsJsonObject("workspace").get("run_id").getAsString().equals(run2)&&timers.get(1).delay==30000,"prepare returns the newly scheduled run metadata");
+            check(replayed.getAsJsonObject("workspace").get("run_id").getAsString().equals(run2)&&timers.get(1).delay==10000,"prepare returns the newly scheduled run metadata");
             post(admin,token1,request(UUID.randomUUID().toString(),run1,"replay"),403);
             String token2=replayed.get("request_token").getAsString();post(admin,token2,request(doc1,run1,"replay"),409);
             check(StaffSessionTest.request(host.operations(),"/?run_id="+run1,admin.cookie(),null,null).statusCode()==403,"old Slack run links are blocked");

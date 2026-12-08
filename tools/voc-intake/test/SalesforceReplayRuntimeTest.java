@@ -53,8 +53,8 @@ public final class SalesforceReplayRuntimeTest {
             return new TimesaleReplayHost.Round(directory,model,flow,customer,service,presentation,app,null,pipeline);
         },null,null,null,clock,false,true,()->WorkflowTest.require(approved[0],"synthetic replay approval revoked"))) {
             WorkflowTest.require(sources.size()==1&&sources.getFirst().writes==0&&timers.getFirst().calls==0,"preparing a host creates no source records and schedules no countdown");
-            var first=host.round();host.open(request(first.run()));WorkflowTest.require(timers.getFirst().delay==30000&&sources.getFirst().writes==0,"first open only schedules the fixed 30 second delay");
-            clock.now=clock.now.plusSeconds(30);timers.getFirst().action.run();
+            var first=host.round();host.open(request(first.run()));WorkflowTest.require(timers.getFirst().delay==10000&&sources.getFirst().writes==0,"first open only schedules the fixed 10 second delay");
+            clock.now=clock.now.plusSeconds(10);timers.getFirst().action.run();
             TimesaleAiFlowTest.await(first.service,v->v.getAsJsonObject("ai").get("classified").getAsInt()==100&&v.getAsJsonObject("ai").get("state").getAsString().equals("READY"),30);
             first.service.approve(0);TimesaleAutomationTest.completed(first.service,100);var preview=first.service.bulkPreview("안녕하세요.","확인된 금액을 안내드립니다.");first.service.bulkPublish(preview.get("batch_id").getAsString(),preview.get("preview_fingerprint").getAsString());
             var completed=TimesaleAiFlowTest.await(first.service,v->v.getAsJsonObject("bulk_reply").get("state").getAsString().equals("COMPLETED"),30);
@@ -65,8 +65,8 @@ public final class SalesforceReplayRuntimeTest {
             WorkflowTest.require(reloaded.get("replayed").getAsBoolean()&&second!=first&&!second.run().equals(first.run())&&sources.getFirst().closed,"refresh closes the old source and prepares a distinct round");
             WorkflowTest.require(cases(second.root)==baseline+100&&Files.readString(second.root.resolve(oldCase)).equals(oldReply)&&Files.readString(first.root.resolve(oldCase)).equals(oldReply),"new round and retained original both preserve earlier source inquiries and replies");
             WorkflowTest.require(Files.readString(second.root.resolve("collaboration-staff.json")).equals(roster)&&Files.readString(second.root.resolve("operator-config.json")).contains("preserved")&&Files.readString(second.root.resolve("business-evidence/proof.txt")).contains("retained"),"staff accounts, configuration and business evidence carry forward");
-            WorkflowTest.require(second.service.view().getAsJsonArray("inquiries").isEmpty()&&sources.get(1).writes==0&&timers.get(1).calls==1&&timers.get(1).delay==30000,"fresh round has zero new inquiries until its own 30 second timer fires");
-            clock.now=clock.now.plusSeconds(30);timers.get(1).action.run();
+            WorkflowTest.require(second.service.view().getAsJsonArray("inquiries").isEmpty()&&sources.get(1).writes==0&&timers.get(1).calls==1&&timers.get(1).delay==10000,"fresh round has zero new inquiries until its own 10 second timer fires");
+            clock.now=clock.now.plusSeconds(10);timers.get(1).action.run();
             TimesaleAiFlowTest.await(second.service,v->v.getAsJsonObject("ai").get("classified").getAsInt()==100&&v.getAsJsonObject("ai").get("state").getAsString().equals("READY"),30);
             WorkflowTest.require(cases(second.root)==baseline+200&&sources.get(1).writes==100&&sources.getFirst().writes==100,"second distinct 100-case source cohort appends without losing the first");
             approved[0]=false;try{host.open(request(second.run()));throw new AssertionError("revoked replay must be rejected");}catch(AssertionError expected){WorkflowTest.require(!expected.getMessage().equals("revoked replay must be rejected"),"guard rejects before replacing current round");}
