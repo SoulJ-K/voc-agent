@@ -482,9 +482,9 @@ test('상품 답변은 읽기 쉽게 보이고 긴 출처 식별값은 접힌 �
 });
 
 test('로그인 완료 대기 화면은 최초 로드와 폴링에서 업무 목록조차 조회하지 않는다',async()=>{
- let routes=0;const workspace={loginOnly:()=>true,route:()=>{routes++;return true;},prepare:()=>{throw Error('문의 유입 준비 금지');}};
+ let routes=0,loginPreparations=0;const workspace={loginOnly:()=>true,route:()=>{routes++;return true;},prepareLogin:async()=>{loginPreparations++;},prepare:()=>{throw Error('문의 유입 준비 금지');}};
  const screen=await paymentConsole({},undefined,[],{},workspace);await screen.ctx.poll();
- assert.deepEqual(screen.reads,[]);assert.deepEqual(screen.requests,[]);assert.equal(routes,2);
+ assert.deepEqual(screen.reads,[]);assert.deepEqual(screen.requests,[]);assert.equal(routes,2);assert.equal(loginPreparations,2);
 });
 
 test('준비 중에는 원문과 조사 결과를 읽되 변경 폼은 제공하지 않고 준비 후 권한을 복원한다',async()=>{
