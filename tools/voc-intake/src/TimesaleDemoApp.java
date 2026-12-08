@@ -13,6 +13,7 @@ final class TimesaleDemoApp implements AutoCloseable {
     private final Path ui;
     private final HttpServer server;
     private final ExecutorService workers=Executors.newFixedThreadPool(4);
+    private String workspaceOrigin;
     final String token=UUID.randomUUID().toString().replace("-","");
     TimesaleDemoApp(TimesaleDemoService service,Path ui) throws Exception {
         this(service,ui,null);
@@ -23,25 +24,39 @@ final class TimesaleDemoApp implements AutoCloseable {
         server.setExecutor(workers);server.createContext("/",this::handle);server.start();
     }
     String origin(){return "http://127.0.0.1:"+server.getAddress().getPort();}
+    void bindWorkspace(String origin){VocIntake.require(workspaceOrigin==null&&origin.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}"),"하나의 로컬 운영실에만 관제를 연결합니다.");workspaceOrigin=origin;}
+    static boolean workspaceRoute(String path){return path.equals("/timesale")||path.equals("/timesale.js")||path.equals("/timesale.css")||path.equals("/api/timesale")||path.startsWith("/api/timesale/");}
+    JsonObject workspaceView()throws Exception {
+        var source=service.view();int confirmed=0;for(var raw:source.getAsJsonArray("inquiries"))if(new JsonPrimitive(true).equals(raw.getAsJsonObject().get("matched")))confirmed++;
+        String run=source.get("run_id").getAsString();var value=ResolutionWorkflow.json("run_id",run,"embedded_url","/timesale?embedded=1&run_id="+run+"#issue-panel");
+        value.addProperty("enabled",true);value.addProperty("auto_start_enabled",presentation!=null);value.addProperty("received_count",source.getAsJsonArray("inquiries").size());value.addProperty("confirmed_count",confirmed);
+        var issue=source.get("issue");value.addProperty("urgent",issue.isJsonObject()&&new JsonPrimitive(true).equals(issue.getAsJsonObject().getAsJsonObject("notification").get("sent")));
+        value.addProperty("phase",presentation==null?"MANUAL":presentation.view().get("state").getAsString());return value;
+    }
+    void handleWorkspace(HttpExchange x)throws java.io.IOException {handle(x,Objects.requireNonNull(workspaceOrigin));}
     private void send(HttpExchange x,int status,String type,String value) throws java.io.IOException {
         var h=x.getResponseHeaders();h.set("Content-Type",type+"; charset=utf-8");h.set("Cache-Control","no-store");
         h.set("X-Content-Type-Options","nosniff");h.set("Referrer-Policy","no-referrer");
-        h.set("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+        boolean embedded=workspaceOrigin!=null&&URI.create(workspaceOrigin).getAuthority().equals(x.getRequestHeaders().getFirst("Host"));
+        h.set("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors "+(embedded?"'self'":"'none'")+"; base-uri 'none'; form-action 'none'");
         var data=value.getBytes(StandardCharsets.UTF_8);x.sendResponseHeaders(status,data.length);x.getResponseBody().write(data);
     }
     private JsonObject view() throws Exception {var value=service.view();value.addProperty("request_token",token);value.add("presentation",presentation==null?TimesalePresentation.disabled():presentation.view());return value;}
     private void handle(HttpExchange x) throws java.io.IOException {
+        handle(x,origin());
+    }
+    private void handle(HttpExchange x,String expectedOrigin) throws java.io.IOException {
         try {
-            if(!URI.create(origin()).getAuthority().equals(x.getRequestHeaders().getFirst("Host"))){send(x,403,"text/plain","로컬 시험 주소에서 접속해 주세요.");return;}
+            if(!URI.create(expectedOrigin).getAuthority().equals(x.getRequestHeaders().getFirst("Host"))){send(x,403,"text/plain","로컬 시험 주소에서 접속해 주세요.");return;}
             String route=x.getRequestURI().getPath(), method=x.getRequestMethod();
             if(method.equals("GET")) {
                 if(route.equals("/api/timesale")){send(x,200,"application/json",view().toString());return;}
                 String asset=switch(route){case "/","/timesale"->"timesale.html";case "/presentation"->presentation==null?null:"timesale.html";case "/timesale.css"->"timesale.css";case "/timesale.js"->"timesale.js";default->null;};
-                if(asset!=null){send(x,200,asset.endsWith("css")?"text/css":asset.endsWith("js")?"text/javascript":"text/html",Files.readString(ui.resolve(asset)).replace("@@TOKEN@@",token));return;}
+                if(asset!=null){String content=Files.readString(ui.resolve(asset)).replace("@@TOKEN@@",token);if(asset.endsWith("html")&&expectedOrigin.equals(workspaceOrigin))content=content.replace("<body>","<body class=\"embedded-workspace\">");send(x,200,asset.endsWith("css")?"text/css":asset.endsWith("js")?"text/javascript":"text/html",content);return;}
                 send(x,404,"text/plain","화면을 찾을 수 없습니다.");return;
             }
             if(!method.equals("POST")){send(x,405,"text/plain","허용되지 않은 요청입니다.");return;}
-            if(!origin().equals(x.getRequestHeaders().getFirst("Origin")) || !token.equals(x.getRequestHeaders().getFirst("X-VOC-Token"))){send(x,403,"text/plain","현재 로컬 가상 담당자의 요청인지 확인해 주세요.");return;}
+            if(!expectedOrigin.equals(x.getRequestHeaders().getFirst("Origin")) || !token.equals(x.getRequestHeaders().getFirst("X-VOC-Token"))){send(x,403,"text/plain","현재 로컬 가상 담당자의 요청인지 확인해 주세요.");return;}
             if(!Objects.toString(x.getRequestHeaders().getFirst("Content-Type"),"").startsWith("application/json")){send(x,415,"text/plain","JSON 요청이 필요합니다.");return;}
             byte[] input=x.getRequestBody().readNBytes(16385);if(input.length>16384){send(x,413,"text/plain","요청 크기를 줄여 주세요.");return;}
             var body=VocIntake.parseObject(new String(input,StandardCharsets.UTF_8));

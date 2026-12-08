@@ -166,7 +166,7 @@
     fail(error){this.busy=false;this.unknown=true;this.error=text(error)||'일괄 등록 결과를 확인하지 못했습니다.';}
   }
   function slackIssueLink(value) {
-    try{const url=new URL(value);if(url.protocol!=='http:'||url.hostname!=='127.0.0.1'||url.username||url.password||!['/timesale','/presentation'].includes(url.pathname))return '';for(const key of url.searchParams.keys())if(!['run_id','issue_id','run','issue'].includes(key))return '';url.hash='issue-panel';return url.href;}catch(_){return '';}
+    try{const url=new URL(value);if(url.protocol!=='http:'||url.hostname!=='127.0.0.1'||url.username||url.password)return '';if(url.pathname==='/'&&url.hash==='#timesale'&&url.searchParams.getAll('run_id').length===1&&/^[a-f0-9-]{36}$/.test(url.searchParams.get('run_id'))&&[...url.searchParams.keys()].every(key=>key==='run_id'))return url.href;if(!['/timesale','/presentation'].includes(url.pathname))return '';for(const key of url.searchParams.keys())if(!['run_id','issue_id','run','issue'].includes(key))return '';url.hash='issue-panel';return url.href;}catch(_){return '';}
   }
   function slackPermalink(value) {
     try{const url=new URL(value);return url.protocol==='https:'&&/^[a-z0-9-]+\.slack\.com$/i.test(url.hostname)&&!url.username&&!url.password&&/^\/archives\/[CDG][A-Z0-9]+\/p[0-9]+$/.test(url.pathname)&&!url.search&&!url.hash?url.href:'';}catch(_){return '';}
@@ -316,7 +316,7 @@
     }
     function renderSlack(data) {
       const info=slackNotificationView(data);set('slack-notification-status',info.title);set('slack-notification-detail',info.detail);set('slack-update-status',info.update);set('slack-verification-status',info.verification);node('slack-notification-panel').classList.toggle('warning',info.warning);set('slack-posted-at',info.postedAt?'접수 시각 '+time(info.postedAt):'');set('slack-updated-at',info.updatedAt?'수정 접수 시각 '+time(info.updatedAt):'');
-      for(const [id,url] of [['slack-issue-link',info.link],['slack-message-link',info.permalink]]){node(id).hidden=!url;if(url)node(id).href=url;else node(id).removeAttribute('href');}
+      for(const [id,url] of [['slack-issue-link',info.link],['slack-message-link',info.permalink]]){node(id).hidden=!url;if(url){node(id).href=url;if(id==='slack-issue-link')node(id).target='_top';}else node(id).removeAttribute('href');}
     }
     function renderPresentation(data) {
       const panel=node('presentation-panel');panel.hidden=!presentation.active;if(!presentation.active)return;
