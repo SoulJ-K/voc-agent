@@ -20,13 +20,19 @@ final class TimesaleReplayHost implements AutoCloseable {
         final TimesalePresentation presentation;
         final TimesaleDemoApp app;
         final AutoCloseable pool;
+        final AutoCloseable source;
         private boolean closed;
         Round(Path root,ResolutionAgent.Adapter model,ResolutionWorkflow flow,InquiryPortal customer,TimesaleDemoService service,TimesalePresentation presentation,TimesaleDemoApp app,AutoCloseable pool){
-            this.root=root;this.model=model;this.flow=flow;this.customer=customer;this.service=service;this.presentation=presentation;this.app=app;this.pool=pool;
+            this(root,model,flow,customer,service,presentation,app,pool,null);
+        }
+        Round(Path root,ResolutionAgent.Adapter model,ResolutionWorkflow flow,InquiryPortal customer,TimesaleDemoService service,TimesalePresentation presentation,TimesaleDemoApp app,AutoCloseable pool,AutoCloseable source){
+            this.root=root;this.model=model;this.flow=flow;this.customer=customer;this.service=service;this.presentation=presentation;this.app=app;this.pool=pool;this.source=source;
         }
         String run()throws Exception{return service.view().get("run_id").getAsString();}
         @Override public void close(){
-            if(closed)return;closed=true;app.close();service.close();customer.close();flow.close();
+            if(closed)return;closed=true;
+            if(source!=null)try{source.close();}catch(Exception ignored){System.err.println("Salesforce 수집 연결 종료를 확인해 주세요.");}
+            app.close();service.close();customer.close();flow.close();
             if(pool!=null)try{pool.close();}catch(Exception ignored){System.err.println("이전 회차의 AI 연결 종료를 확인해 주세요.");}
         }
     }
@@ -39,18 +45,25 @@ final class TimesaleReplayHost implements AutoCloseable {
     private final ExecutorService customerWorkers=Executors.newFixedThreadPool(4);
     private final TimesaleReplaySlackParent slackParent;
     private final String slackToken;
+    private final boolean singleRun;
     private volatile Round current;
     private volatile boolean preparing,failed,closed;
     private int roundCount;
     TimesaleReplayHost(Path baselineRoot,Path toolDirectory,Map<String,String> credentials,RoundFactory roundFactory,
                        Path parentApproval,String recipient,String botToken,Clock clock)throws Exception {
+        this(baselineRoot,toolDirectory,credentials,roundFactory,parentApproval,recipient,botToken,clock,false);
+    }
+    /** Salesforce mode preserves its one approved source cohort across document reloads. */
+    TimesaleReplayHost(Path baselineRoot,Path toolDirectory,Map<String,String> credentials,RoundFactory roundFactory,
+                       Path parentApproval,String recipient,String botToken,Clock clock,boolean singleRun)throws Exception {
         base=baselineRoot;root=base.getParent();tool=toolDirectory;factory=roundFactory;
+        this.singleRun=singleRun;
         rounds=root.resolve("replay-rounds");Files.createDirectory(rounds);Files.setPosixFilePermissions(rounds,PosixFilePermissions.fromString("rwx------"));
         ledger=root.resolve("replay-host.json");VocIntake.require(!Files.exists(ledger)&&!Files.exists(base.resolve("timesale-state.json")),"새 호스트와 문의 유입 전 원본만 재연에 사용할 수 있습니다.");
         try(var paths=Files.walk(base)) {for(var file:paths.sorted().toList()) {
             VocIntake.require(!Files.isSymbolicLink(file),"재연 원본에 링크가 있습니다.");if(Files.isRegularFile(file))baseline.put(base.relativize(file).toString(),hash(file));
         }}
-        state.addProperty("schema_version",1);state.addProperty("max_runs",20);state.add("documents",new JsonArray());state.add("rounds",new JsonArray());
+        state.addProperty("schema_version",1);state.addProperty("max_runs",singleRun?1:20);state.addProperty("single_source_run",singleRun);state.add("documents",new JsonArray());state.add("rounds",new JsonArray());
         slackParent=parentApproval==null?null:new TimesaleReplaySlackParent(root,parentApproval,recipient,clock);slackToken=botToken;
         VocIntake.require(slackParent==null||botToken!=null&&botToken.matches("xoxb-[A-Za-z0-9-]+"),"재연 Slack 연결 설정 필요");
         customers=HttpServer.create(new InetSocketAddress("127.0.0.1",0),16);customers.setExecutor(customerWorkers);customers.createContext("/",exchange->{
@@ -77,7 +90,7 @@ final class TimesaleReplayHost implements AutoCloseable {
         }
     }
     private Round createRound()throws Exception {
-        VocIntake.require(roundCount<20,"재연 회차는 호스트당 최대 20회입니다.");
+        VocIntake.require(roundCount<(singleRun?1:20),"승인된 시연 회차 한도에 도달했습니다.");
         Path directory=Files.createTempDirectory(rounds,"round-");Files.setPosixFilePermissions(directory,PosixFilePermissions.fromString("rwx------"));
         for(var entry:baseline.entrySet()) {
             Path source=base.resolve(entry.getKey()),target=directory.resolve(entry.getKey());VocInboxRunner.noLinks(source);
@@ -99,6 +112,11 @@ final class TimesaleReplayHost implements AutoCloseable {
         }
         VocIntake.require(current.run().equals(expected),"다른 회차의 화면입니다. 현재 운영실에서 새로 열어 주세요.");
         if(mode.equals("inspect"))return result(false);
+        if(singleRun&&!state.getAsJsonArray("documents").isEmpty()){
+            VocIntake.require(state.getAsJsonArray("documents").size()<1000,"문서 재접속 기록 한도에 도달했습니다.");
+            var resumed=ResolutionWorkflow.json("document_id",document,"expected_run",expected,"mode",mode,"state","RESUMED","run_id",current.run());
+            state.getAsJsonArray("documents").add(resumed);save();return result(false);
+        }
         boolean first=state.getAsJsonArray("documents").isEmpty()&&"READY".equals(text(current.presentation.view(),"state"))&&current.service.view().getAsJsonArray("inquiries").isEmpty();
         VocIntake.require(first||roundCount<20,"재연 회차는 호스트당 최대 20회입니다.");verifyBaseline();if(slackParent!=null)slackParent.checkAvailable(document);
         var record=ResolutionWorkflow.json("document_id",document,"expected_run",expected,"mode",mode,"state","RESERVED");state.getAsJsonArray("documents").add(record);save();preparing=true;

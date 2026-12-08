@@ -27,9 +27,9 @@ public final class SalesforceTimesaleCollectorTest {
                 Path mirror=root.resolve("cases").resolve(ResolutionWorkflow.crmIdentity(id)+".json");
                 sawOriginalMirror[0]=Files.isRegularFile(mirror)&&VocIntake.string(VocInboxRunner.read(mirror),"body").equals(VocIntake.string(row,"Description"));unique.add(id);
             };
-            var watcher=new SalesforceAutoIntake(root,flow,actor,reader,tag,accepted);watcher.poll();
-            check(unique.isEmpty(),"initial baseline does not create or import Cases");
             var fresh=SalesforceAutoIntakeTest.make(freshId,time);fresh.addProperty("Subject","["+tag+"] 할인 금액 확인");fresh.addProperty("SystemModstamp",time);fresh.addProperty("LastModifiedDate",time);rows.put(freshId,fresh);
+            var watcher=new SalesforceAutoIntake(root,flow,actor,reader,tag,accepted);watcher.poll();
+            check(unique.isEmpty(),"initial baseline does not import the preflight Case before the scheduled start");
             watcher.poll();new SalesforceAutoIntake(root,flow,actor,reader,tag,accepted).poll();
             check(sawOriginalMirror[0]&&unique.equals(Set.of(freshId)),"callback receives the same original Case mirror and deduplicates by Salesforce ID");
             check(Arrays.equals(ordinaryBytes,Files.readAllBytes(ordinary)),"scoped collector preserves the ordinary collector checkpoint");

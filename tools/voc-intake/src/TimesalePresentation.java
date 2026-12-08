@@ -8,6 +8,7 @@ import java.util.concurrent.*;
 final class TimesalePresentation implements AutoCloseable {
     static final int DELAY_SECONDS=30;
     static final int INTERVAL_MS=300;
+    @FunctionalInterface interface Starter { JsonObject start(int intervalMillis) throws Exception; }
     interface Timer extends AutoCloseable {
         void schedule(Runnable action,long delayMillis);
         @Override void close();
@@ -19,6 +20,7 @@ final class TimesalePresentation implements AutoCloseable {
     }
     private final Path file;
     private final TimesaleDemoService service;
+    private final Starter starter;
     private final Clock clock;
     private final Timer timer;
     private JsonObject state;
@@ -26,9 +28,17 @@ final class TimesalePresentation implements AutoCloseable {
     TimesalePresentation(Path root,TimesaleDemoService service)throws Exception {
         this(root,service,Clock.systemUTC(),new ServerTimer());
     }
+    /** Host-selected external source. The browser cannot replace the source or shorten the delay. */
+    TimesalePresentation(Path root,TimesaleDemoService service,Starter starter)throws Exception {
+        this(root,service,Clock.systemUTC(),new ServerTimer(),starter);
+    }
     /** Host-only clock/timer seam. Browser requests cannot select time, delay or interval. */
     TimesalePresentation(Path root,TimesaleDemoService service,Clock clock,Timer timer)throws Exception {
+        this(root,service,clock,timer,service::start);
+    }
+    TimesalePresentation(Path root,TimesaleDemoService service,Clock clock,Timer timer,Starter starter)throws Exception {
         this.service=Objects.requireNonNull(service);this.clock=Objects.requireNonNull(clock);this.timer=Objects.requireNonNull(timer);
+        this.starter=Objects.requireNonNull(starter);
         file=root.resolve("timesale-presentation.json");VocInboxRunner.noLinks(file);
         String run=VocIntake.string(service.view(),"run_id");
         if(Files.exists(file)){
@@ -87,7 +97,7 @@ final class TimesalePresentation implements AutoCloseable {
             synchronized(service){
                 if(alreadyUsed(service.view())){transition("INTERRUPTED","예약 이후 다른 화면에서 문의 유입이 시작되었습니다. 중복 실행하지 않습니다.");return;}
                 state.addProperty("start_attempted_at",now.toString());event("START_ATTEMPT");save();
-                var result=service.start(INTERVAL_MS);var scenario=result.getAsJsonObject("scenario");
+                var result=starter.start(INTERVAL_MS);var scenario=result.getAsJsonObject("scenario");
                 VocIntake.require(new JsonPrimitive(true).equals(scenario.get("started")),"새 문의 유입을 시작했다는 상태를 확인하지 못했습니다.");
                 state.addProperty("started_at",VocIntake.string(scenario,"started_at"));transition("STARTED","");
             }

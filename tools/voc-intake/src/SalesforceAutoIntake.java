@@ -74,6 +74,13 @@ final class SalesforceAutoIntake {
     }
 
     private JsonObject baseline() throws Exception {
+        if(accepted!=null){
+            // The new, explicitly approved tag may contain the host's first verified preflight Case.
+            // It is received only on the next poll; the old global cohort remains outside this scope.
+            reader.query("SELECT Id,SystemModstamp FROM Case WHERE "+filter+" ORDER BY SystemModstamp,Id LIMIT 101");
+            var scoped=ResolutionWorkflow.json("start",Instant.EPOCH.toString(),"watermark",Instant.EPOCH.toString(),"change_start",Instant.EPOCH.toString(),"change_watermark",Instant.EPOCH.toString(),"enabled_at",Instant.now().toString());
+            scoped.add("excluded",new JsonArray());scoped.add("change_excluded",new JsonArray());scoped.add("tracked_ids",new JsonArray());scoped.addProperty("duplicates",0);return scoped;
+        }
         var newest=reader.query("SELECT Id,CreatedDate FROM Case WHERE "+filter+" ORDER BY CreatedDate DESC LIMIT 1");
         var cutoff=newest.isEmpty()?Instant.EPOCH:created(newest.get(0).getAsJsonObject());
         var excluded=new JsonArray();
