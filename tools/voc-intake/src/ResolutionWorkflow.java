@@ -72,10 +72,11 @@ final class ResolutionWorkflow implements AutoCloseable {
         if(adapter.model() instanceof CustomerIntakeConnection connection)connection.close();
     }
 
-    void awaitStopped()throws InterruptedException{awaitStopped(WorkerStop.TIMEOUT_MILLIS);}
-    void awaitStopped(long timeoutMillis)throws InterruptedException{
-        WorkerStop.await("문의 조사",this,timeoutMillis,worker);
-        SalesforceCaseCatalog.freezeAndAwait(root,timeoutMillis);
+    void awaitStopped()throws InterruptedException{awaitStopped(WorkerStop.TIMEOUT_MILLIS,SalesforceCaseCatalog.FREEZE_TIMEOUT_MILLIS);}
+    void awaitStopped(long timeoutMillis)throws InterruptedException{awaitStopped(timeoutMillis,timeoutMillis);}
+    void awaitStopped(long workerTimeoutMillis,long catalogTimeoutMillis)throws InterruptedException{
+        WorkerStop.await("문의 조사",this,workerTimeoutMillis,worker);
+        SalesforceCaseCatalog.freezeAndAwait(root,catalogTimeoutMillis);
     }
 
     Path rootDirectory(){return root;}

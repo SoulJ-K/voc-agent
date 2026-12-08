@@ -24,6 +24,7 @@ final class TimesaleReplayHost implements AutoCloseable {
         final AutoCloseable pool;
         final AutoCloseable source;
         private boolean closed;
+        private String freezeFailureStage="";
         Round(Path root,ResolutionAgent.Adapter model,ResolutionWorkflow flow,InquiryPortal customer,TimesaleDemoService service,TimesalePresentation presentation,TimesaleDemoApp app,AutoCloseable pool){
             this(root,model,flow,customer,service,presentation,app,pool,null);
         }
@@ -33,8 +34,12 @@ final class TimesaleReplayHost implements AutoCloseable {
         String run()throws Exception{return service.view().get("run_id").getAsString();}
         void freeze()throws Exception {
             if(closed)return;app.close();Exception failure=null;
-            try{if(source!=null)source.close();}catch(Exception blocked){failure=blocked;}
-            try{service.close();customer.close();flow.close();if(pool!=null)pool.close();service.awaitStopped();customer.awaitStopped();flow.awaitStopped();}catch(Exception blocked){if(failure==null)failure=blocked;else failure.addSuppressed(blocked);}
+            try{if(source!=null)source.close();}catch(Exception blocked){failure=blocked;freezeFailureStage="SOURCE_CLOSE";}
+            String stage="SERVICE_CLOSE";
+            try{
+                service.close();stage="CUSTOMER_CLOSE";customer.close();stage="FLOW_CLOSE";flow.close();stage="AI_POOL_CLOSE";if(pool!=null)pool.close();
+                stage="SERVICE_AWAIT";service.awaitStopped();stage="CUSTOMER_AWAIT";customer.awaitStopped();stage="FLOW_AWAIT";flow.awaitStopped();
+            }catch(Exception blocked){if(failure==null){failure=blocked;freezeFailureStage=stage;}else failure.addSuppressed(blocked);}
             if(failure!=null)throw failure;closed=true;
         }
         @Override public void close(){
@@ -84,7 +89,7 @@ final class TimesaleReplayHost implements AutoCloseable {
         try(var paths=Files.walk(base)) {for(var file:paths.sorted().toList()) {
             VocIntake.require(!Files.isSymbolicLink(file),"재연 원본에 링크가 있습니다.");if(Files.isRegularFile(file))baseline.put(base.relativize(file).toString(),hash(file));
         }}
-        state.addProperty("schema_version",1);state.addProperty("max_runs",singleRun?1:20);state.addProperty("single_source_run",singleRun);state.addProperty("preserve_previous_business",preservePrevious);state.addProperty("replace_previous_test_cases",previousReset!=null);state.add("documents",new JsonArray());state.add("rounds",new JsonArray());
+        state.addProperty("schema_version",1);state.addProperty("worker_wait_millis",WorkerStop.TIMEOUT_MILLIS);state.addProperty("catalog_wait_millis",SalesforceCaseCatalog.FREEZE_TIMEOUT_MILLIS);state.addProperty("max_runs",singleRun?1:20);state.addProperty("single_source_run",singleRun);state.addProperty("preserve_previous_business",preservePrevious);state.addProperty("replace_previous_test_cases",previousReset!=null);state.add("documents",new JsonArray());state.add("rounds",new JsonArray());
         slackParent=parentApproval==null?null:new TimesaleReplaySlackParent(root,parentApproval,recipient,clock);slackToken=botToken;
         VocIntake.require(slackParent==null||botToken!=null&&botToken.matches("xoxb-[A-Za-z0-9-]+"),"재연 Slack 연결 설정 필요");
         customers=HttpServer.create(new InetSocketAddress("127.0.0.1",0),16);customers.setExecutor(customerWorkers);customers.createContext("/",exchange->{
@@ -157,31 +162,38 @@ final class TimesaleReplayHost implements AutoCloseable {
         }
         boolean first=state.getAsJsonArray("documents").isEmpty()&&"READY".equals(text(current.presentation.view(),"state"))&&current.service.view().getAsJsonArray("inquiries").isEmpty();
         VocIntake.require(first||roundCount<20,"재연 회차는 호스트당 최대 20회입니다.");verifyBaseline();replayGuard.check();if(slackParent!=null)slackParent.checkAvailable(document);
-        var record=ResolutionWorkflow.json("document_id",document,"expected_run",expected,"mode",mode,"state","RESERVED");state.getAsJsonArray("documents").add(record);save();preparing=true;
+        var record=ResolutionWorkflow.json("document_id",document,"expected_run",expected,"mode",mode,"state","RESERVED","transition_stage","PREPARE");state.getAsJsonArray("documents").add(record);save();preparing=true;
         try {
             if(!first){
                 Set<String> excluded=Set.of();
                 if(previousReset==null)current.close();
                 else {
-                    record.addProperty("state","STOPPING_PREVIOUS");save();staff.freezeWorkspaces();current.freeze();staff.awaitWorkspacesStopped();
-                    Set<String> seeded=seededCases(current.root);record.addProperty("state","RESETTING_PREVIOUS");save();
+                    record.addProperty("state","STOPPING_PREVIOUS");record.addProperty("transition_stage","STAFF_CLOSE");save();staff.freezeWorkspaces();
+                    record.addProperty("transition_stage","ROUND_FREEZE");current.freeze();record.addProperty("transition_stage","STAFF_AWAIT");staff.awaitWorkspacesStopped();
+                    record.addProperty("transition_stage","SEED_VERIFY");Set<String> seeded=seededCases(current.root);record.addProperty("state","RESETTING_PREVIOUS");record.addProperty("transition_stage","RESET");save();
                     var reset=previousReset.reset(current);
                     VocIntake.require(new JsonPrimitive(true).equals(reset.get("verified"))&&new JsonPrimitive(true).equals(reset.get("archived")),"이전 시험 문의의 백업·삭제 확인이 필요합니다.");
                     var deleted=new LinkedHashSet<String>();for(var raw:reset.getAsJsonArray("deleted_case_ids")){String id=raw.getAsString();VocIntake.require(id.matches("500[A-Za-z0-9]{15}")&&deleted.add(id),"삭제한 시험 문의 범위를 확인해 주세요.");}
                     VocIntake.require(deleted.equals(seeded),"직전 회차에서 직접 만든 시험 문의만 정리해야 합니다.");
                     var identities=new LinkedHashSet<String>();for(String id:deleted)identities.add(ResolutionWorkflow.crmIdentity(id));excluded=Set.copyOf(identities);record.addProperty("deleted_test_cases",deleted.size());save();
                 }
-                var next=createRound(excluded);current=next;staff.replaceTimesale(next.app);
+                record.addProperty("transition_stage","COPY_NEXT");var next=createRound(excluded);current=next;staff.replaceTimesale(next.app);
             }
             record.addProperty("run_id",current.run());
             if(slackParent!=null) {
-                slackParent.bind(current.root,current.run(),document);var campaign=text(current.service.view().getAsJsonObject("campaign"),"id");
+                record.addProperty("transition_stage","SLACK_BIND");slackParent.bind(current.root,current.run(),document);var campaign=text(current.service.view().getAsJsonObject("campaign"),"id");
                 current.service.attachSlack(new TimesaleSlackNotifications(current.root,current.run(),campaign,operations()+"/?run_id="+current.run()+"#timesale",Clock.systemUTC(),slackParent.guard(TimesaleSlackNotifications.transport(slackToken))));
             }
-            current.presentation.open();record.addProperty("state","SCHEDULED");save();preparing=false;return result(!first);
+            record.addProperty("transition_stage","SCHEDULE");current.presentation.open();record.addProperty("state","SCHEDULED");save();preparing=false;return result(!first);
         }catch(Exception failure){
             failed=true;preparing=false;
-            if(previousReset!=null){record.addProperty("state","RESET_HELD");record.addProperty("last_error","이전 시험 문의의 종료·백업·삭제 결과를 확인하지 못해 새 문의 생성을 보류했습니다.");try{save();}catch(Exception storage){failure.addSuppressed(storage);}throw new IllegalArgumentException("이전 시험 문의 정리가 확인되지 않아 새 문의 유입을 시작하지 않았습니다. 보존 기록을 확인해 주세요.",failure);}
+            if(previousReset!=null){
+                record.addProperty("state","RESET_HELD");record.addProperty("last_error","기존 문의와 직원 계정은 보존되어 있습니다. 화면 전환에 실패해 새 문의 유입을 보류했습니다.");
+                record.addProperty("failure_stage",text(record,"transition_stage")+(current.freezeFailureStage.isEmpty()?"":"/"+current.freezeFailureStage));
+                var types=new JsonArray();Throwable cause=failure;for(int i=0;i<8&&cause!=null;i++,cause=cause.getCause())types.add(cause.getClass().getName());record.add("failure_types",types);
+                var frames=new JsonArray();for(var frame:failure.getStackTrace()){if(frames.size()==8)break;frames.add(frame.getClassName()+"."+frame.getMethodName()+":"+frame.getLineNumber());}record.add("failure_locations",frames);
+                try{save();}catch(Exception storage){failure.addSuppressed(storage);}throw new IllegalArgumentException("기존 문의와 직원 계정은 보존되어 있습니다. 화면 전환에 실패해 새 문의 유입을 시작하지 않았습니다. 보존 기록을 확인해 주세요.",failure);
+            }
             throw failure;
         }
     }
