@@ -92,7 +92,8 @@ final class TimesaleDemoApp implements AutoCloseable {
                 case "/api/timesale/start"->{VocIntake.fields(body,"interval_ms");service.start(integer(body,"interval_ms"));}
                 case "/api/timesale/retry-ai"->{VocIntake.fields(body);service.retryAi();}
                 case "/api/timesale/pause"->{VocIntake.fields(body);service.pause();}
-                case "/api/timesale/approve"->{VocIntake.fields(body,"expected_version");service.approve(integer(body,"expected_version"));}
+                case "/api/timesale/rule-preview"->{service.rulePreview(body);}
+                case "/api/timesale/approve"->{if(body.has("review_fingerprint")){VocIntake.fields(body,"expected_version","review_fingerprint");service.approve(integer(body,"expected_version"),VocIntake.string(body,"review_fingerprint"));}else{VocIntake.fields(body,"expected_version");service.approve(integer(body,"expected_version"));}}
                 case "/api/timesale/apply"->{VocIntake.fields(body);service.apply();}
                 case "/api/timesale/followup"->{VocIntake.fields(body);service.followup();}
                 case "/api/timesale/revise"->{VocIntake.fields(body,"expected_version","discount_percent");service.revise(integer(body,"expected_version"),integer(body,"discount_percent"));}

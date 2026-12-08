@@ -169,7 +169,7 @@ final class TimesaleDemoService implements AutoCloseable {
     private void healthy() {VocIntake.require(!closed,"시연이 종료되었습니다");VocIntake.require(!storageFailed,"저장 실패 이후에는 새 조치를 보류합니다. 보존 기록을 확인해 주세요");}
     private void writeCheckout(JsonObject rule) throws Exception {
         // A business-source failure belongs to automation; valid AI classification records stay independent.
-        VocInboxRunner.noLinks(checkoutFile);WorkLifecycle.persist(checkoutFile,rule);
+        ruleCurrent();VocInboxRunner.noLinks(checkoutFile);WorkLifecycle.persist(checkoutFile,rule);
     }
     private static String str(JsonObject o,String k) {return VocIntake.string(o,k);}
     private JsonObject campaign() {return state.getAsJsonObject("campaign");}
@@ -182,7 +182,8 @@ final class TimesaleDemoService implements AutoCloseable {
         var currentTerms=TimesaleRules.quote(campaign(),pricing(),product,at);
         // During asynchronous rule changes, expectation comes from current approved terms, not stale checkout configuration.
         observed.add("expected_price",currentTerms.get("expected_price").deepCopy());
-        boolean agrees=observed.get("checkout_price").equals(currentTerms.get("expected_price"));observed.addProperty("verified",agrees);
+        for(String field:List.of("advertised_price","included","comparison_basis"))observed.add(field,currentTerms.get(field).deepCopy());
+        boolean agrees=observed.get("checkout_price").equals(currentTerms.get("expected_price")),active=currentTerms.get("rule_active").getAsBoolean()&&observed.get("rule_active").getAsBoolean()&&observed.get("rule_version").equals(currentTerms.get("rule_version"));observed.addProperty("rule_active",active);observed.addProperty("verified",agrees&&(!"ACTIVE".equals(str(pricing(),"status"))||active));
         if(!agrees)observed.addProperty("reason","현재 행사 기준 금액과 결제 원본의 금액이 다릅니다. 적용 결과를 확인 중입니다.");
         return observed;
     }
@@ -278,10 +279,10 @@ final class TimesaleDemoService implements AutoCloseable {
         out.add("bulk_reply_defaults",TimesaleBulkReplies.defaults());out.add("bulk_reply",bulkReplies.view());
         var slack=slackNotifications==null?TimesaleSlackNotifications.disabled():slackNotifications.view();
         if(!slackHookError.isEmpty())slack.addProperty("last_error",slackHookError);out.add("slack_notification",slack);
-        out.addProperty("approver","로컬 가상 전시운영 담당자");return out;
+        out.addProperty("legacy_revision_allowed",legacyRevisionAllowed());out.addProperty("approver","로컬 가상 전시운영 담당자");return out;
     }
     private boolean canPublish(JsonObject row,JsonObject summary){
-        if(!matched(row)||!"RESOLVED".equals(str(row,"status"))||!row.has("draft")||row.get("draft").getAsString().isBlank())return false;
+        if(!selected(row)||!"RESOLVED".equals(str(row,"status"))||!row.has("draft")||row.get("draft").getAsString().isBlank())return false;
         if(!new JsonPrimitive(true).equals(summary.get("can_public_reply"))||!new JsonPrimitive(true).equals(summary.get("draft_ready"))||
             !originalReplyScope(row,summary)||!row.get("case_identity").equals(summary.get("case_identity"))||
             !row.get("draft").equals(summary.get("draft")))return false;
@@ -436,8 +437,8 @@ final class TimesaleDemoService implements AutoCloseable {
         throw new IllegalArgumentException("이번 시연에 연결된 문의가 아닙니다.");
     }
     private synchronized JsonObject bulkContext()throws Exception{
-        healthy();VocIntake.require(!state.get("issue").isJsonNull()&&"ACTIVE".equals(str(pricing(),"status")),"공통 이슈와 승인 규칙을 먼저 확인해 주세요.");
-        var context=ResolutionWorkflow.json("issue_id",str(state.getAsJsonObject("issue"),"id"));context.add("rule_version",pricing().get("version").deepCopy());context.add("inquiries",inquiries().deepCopy());return context;
+        healthy();VocIntake.require(!state.get("issue").isJsonNull()&&"ACTIVE".equals(str(pricing(),"status")),"공통 이슈와 승인 규칙을 먼저 확인해 주세요.");ruleCurrent();
+        var context=ResolutionWorkflow.json("issue_id",str(state.getAsJsonObject("issue"),"id"));context.add("rule_version",pricing().get("version").deepCopy());var included=new JsonArray();for(var raw:inquiries())if(selected(raw.getAsJsonObject()))included.add(raw.deepCopy());context.add("inquiries",included);return context;
     }
     private synchronized JsonArray bulkOriginalReplies(String identity)throws Exception{
         healthy();var row=bulkRow(identity);VocIntake.require(matched(row),"현재 공통 이슈에 연결된 문의가 아닙니다.");
@@ -523,7 +524,9 @@ final class TimesaleDemoService implements AutoCloseable {
             var original=workflow.receiveTimesale(workflow.actor("customer-verified"),id,body,binding);
             row.add("case_identity",original.get("case_identity"));inquiries().add(row);queuedAt.put(id,System.nanoTime());automationChanged();persist();scheduleAi();return row.deepCopy();
         }
-        var assessed=TimesaleDetector.assess(row,campaign(),context);
+        // Symptom grouping still compares the original advertisement; execution retains the approved quote.
+        var detection=context.deepCopy();if(detection.has("advertised_price"))detection.add("expected_price",detection.get("advertised_price").deepCopy());
+        var assessed=TimesaleDetector.assess(row,campaign(),detection);
         row.add("assessment",assessed);row.add("before_quote",context);row.addProperty("matched",assessed.get("matched").getAsBoolean());
         row.add("category",assessed.get("category"));row.add("cluster_key",assessed.get("cluster_key"));
         var customerActor=workflow.actor("customer-verified");JsonObject original;
@@ -565,28 +568,52 @@ final class TimesaleDemoService implements AutoCloseable {
             if(matched(row)&&!at.isBefore(cutoff)&&!at.isAfter(now))count++;}
         return count;
     }
-    synchronized JsonObject approve(int expected) throws Exception {
-        healthy();
-        VocIntake.require(!"ACTIVE".equals(str(pricing(),"status")),"이미 승인된 규칙입니다. 재요청으로 새 버전을 만들지 않습니다. 변경은 규칙 변경에서 진행해 주세요.");
-        VocIntake.require(!state.get("issue").isJsonNull(),"먼저 공통 이슈를 확인해 주세요");
-        var issue=state.getAsJsonObject("issue");
+    private void approvalGate(int expected)throws Exception {
+        healthy();VocIntake.require(!"ACTIVE".equals(str(pricing(),"status")),"이미 승인된 규칙입니다. 재요청으로 새 버전을 만들지 않습니다.");
+        VocIntake.require(expected==pricing().get("version").getAsInt(),"규칙 버전이 바뀌었습니다. 최신 규칙을 확인해 주세요.");
+        VocIntake.require(!state.get("issue").isJsonNull(),"먼저 공통 이슈를 확인해 주세요");var issue=state.getAsJsonObject("issue");
         VocIntake.require(issue.getAsJsonObject("notification").get("sent").getAsBoolean(),"긴급 기준 도달 후 대응 규칙을 확정해 주세요");
-        if(semantic!=null)VocIntake.require(issue.has("analysis") && "READY".equals(str(issue.getAsJsonObject("analysis"),"state")),"실제 AI의 근거 분석과 제안이 준비된 뒤 승인해 주세요");
-        var approved=TimesaleRules.approve(campaign(),pricing(),MANAGER,expected,clock.instant());
-        if(semantic!=null) {
-            var proposal=issue.getAsJsonObject("analysis").getAsJsonObject("proposed_rule");
-            VocIntake.require(str(campaign(),"id").equals(str(proposal,"campaign_id")) && proposal.get("discount_percent").equals(campaign().get("discount_percent")),"AI 제안과 현재 행사 조건이 다릅니다");
-            var observed=new HashSet<String>();for(var raw:campaign().getAsJsonArray("products"))observed.add(str(raw.getAsJsonObject(),"id"));
-            var proposed=new HashSet<String>();for(var raw:proposal.getAsJsonArray("product_ids"))proposed.add(raw.getAsString());
-            VocIntake.require(observed.equals(proposed),"할인 오류가 확인된 전체 상품과 AI 제안 범위를 확인해 주세요");
-        }
-        state.getAsJsonArray("rule_history").add(approved.deepCopy());state.add("pricing",approved);
-        issue.add("rule",approved.deepCopy());issue.addProperty("status","APPROVED");beginAutomation();return view();
+        if(semantic!=null)VocIntake.require(issue.has("analysis")&&"READY".equals(str(issue.getAsJsonObject("analysis"),"state")),"AI의 근거 분석과 제안이 준비된 뒤 승인해 주세요");
     }
+    private JsonObject sourceProposal(){
+        var analysis=state.getAsJsonObject("issue").getAsJsonObject("analysis");
+        if(semantic!=null){
+            var proposal=analysis.getAsJsonObject("proposed_rule");VocIntake.require(proposal!=null&&campaign().get("id").equals(proposal.get("campaign_id"))&&campaign().get("discount_percent").equals(proposal.get("discount_percent")),"AI 원제안과 원래 행사 조건이 다릅니다.");
+            var expected=new HashSet<String>();for(var raw:campaign().getAsJsonArray("products"))expected.add(str(raw.getAsJsonObject(),"id"));var ids=new HashSet<String>();for(var raw:proposal.getAsJsonArray("product_ids"))VocIntake.require(ids.add(raw.getAsString()),"AI 원제안에 중복 상품이 있습니다.");VocIntake.require(!ids.isEmpty()&&expected.containsAll(ids),"AI 원제안의 상품 범위를 확인해 주세요.");
+            for(String field:List.of("starts_at","ends_at"))if(proposal.has(field))VocIntake.require(proposal.get(field).equals(campaign().get(field)),"AI 원제안의 원래 기간이 다릅니다.");return proposal.deepCopy();
+        }
+        var proposal=ResolutionWorkflow.json("campaign_id",str(campaign(),"id"),"starts_at",str(campaign(),"starts_at"),"ends_at",str(campaign(),"ends_at"));proposal.add("discount_percent",campaign().get("discount_percent").deepCopy());var ids=new JsonArray();for(var raw:campaign().getAsJsonArray("products"))ids.add(raw.getAsJsonObject().get("id").deepCopy());proposal.add("product_ids",ids);return proposal;
+    }
+    private String approvalBasis(){
+        var basis=new JsonObject();basis.add("campaign",campaign().deepCopy());basis.add("pricing",pricing().deepCopy());basis.add("issue_id",state.getAsJsonObject("issue").get("id").deepCopy());basis.add("analysis",state.getAsJsonObject("issue").get("analysis").deepCopy());return VocInboxRunner.digest(basis);
+    }
+    private static int reviewVersion(JsonObject request){
+        var value=request.get("expected_version");VocIntake.require(value!=null&&value.isJsonPrimitive()&&value.getAsJsonPrimitive().isNumber(),"규칙 버전은 정수여야 합니다.");try{return value.getAsBigDecimal().intValueExact();}catch(ArithmeticException invalid){throw new IllegalArgumentException("규칙 버전은 정수여야 합니다.");}
+    }
+    private static String reviewFingerprint(JsonObject review){var value=review.deepCopy();value.remove("fingerprint");return VocInboxRunner.digest(value);}
+    synchronized JsonObject rulePreview(JsonObject request)throws Exception {
+        VocIntake.require(Set.of("expected_version","mode","rule","reason").containsAll(request.keySet())&&request.has("expected_version")&&request.has("mode"),"규칙 검토 항목을 확인해 주세요.");int expected=reviewVersion(request);approvalGate(expected);String mode=str(request,"mode");VocIntake.require(Set.of("AI","EDITED").contains(mode),"AI 원안 또는 담당자 수정안을 선택해 주세요.");
+        var stored=TimesaleStateStore.read(file);VocIntake.require(stored.get("campaign").equals(campaign())&&stored.get("pricing").equals(pricing())&&stored.getAsJsonObject("issue").get("analysis").equals(state.getAsJsonObject("issue").get("analysis")),"저장된 원제안·상품 가격이 바뀌었습니다. 현재 원본을 확인해 주세요.");
+        var proposal=sourceProposal();String reason=request.has("reason")?str(request,"reason").strip():"";VocIntake.require(reason.length()<=500&&(!mode.equals("EDITED")||!reason.isBlank()),"수정 사유는 1~500자로 입력해 주세요.");
+        JsonObject requested;
+        if(mode.equals("AI")){VocIntake.require(!request.has("rule"),"AI 원안은 조건을 바꾸지 않습니다.");requested=new JsonObject();requested.add("discount_percent",proposal.get("discount_percent").deepCopy());requested.add("product_ids",proposal.get("product_ids").deepCopy());requested.add("ends_at",proposal.has("ends_at")?proposal.get("ends_at").deepCopy():campaign().get("ends_at").deepCopy());}
+        else {VocIntake.require(request.has("rule")&&request.get("rule").isJsonObject(),"수정한 할인 조건이 필요합니다.");requested=request.getAsJsonObject("rule").deepCopy();}
+        var rule=TimesaleRules.reviewRule(campaign(),pricing(),expected,requested,clock.instant());var review=ResolutionWorkflow.json("mode",mode,"issue_id",str(state.getAsJsonObject("issue"),"id"),"campaign_id",str(campaign(),"id"),"reason",reason,"reviewed_at",clock.instant().toString(),"basis_fingerprint",approvalBasis());review.addProperty("expected_version",expected);review.add("source_proposal",proposal);review.add("rule",rule);review.add("prices",TimesaleRules.reviewPrices(campaign(),rule));review.addProperty("fingerprint",reviewFingerprint(review));state.add("rule_review",review);persist();return view();
+    }
+    synchronized JsonObject approve(int expected)throws Exception {var request=ResolutionWorkflow.json("mode","AI");request.addProperty("expected_version",expected);rulePreview(request);return approve(expected,str(state.getAsJsonObject("rule_review"),"fingerprint"));}
+    synchronized JsonObject approve(int expected,String fingerprint)throws Exception {
+        approvalGate(expected);VocIntake.require(state.has("rule_review"),"최종 조건을 먼저 검토해 주세요.");var review=state.getAsJsonObject("rule_review");
+        VocIntake.require(review.get("expected_version").getAsInt()==expected&&fingerprint.equals(str(review,"fingerprint"))&&fingerprint.equals(reviewFingerprint(review))&&approvalBasis().equals(str(review,"basis_fingerprint"))&&sourceProposal().equals(review.get("source_proposal")),"검토한 원안·가격·버전 또는 조건이 달라졌습니다. 미리보기를 다시 확인해 주세요.");
+        var saved=TimesaleStateStore.read(file);VocIntake.require(saved.get("campaign").equals(campaign())&&saved.get("pricing").equals(pricing())&&saved.getAsJsonObject("issue").get("analysis").equals(state.getAsJsonObject("issue").get("analysis"))&&saved.get("rule_review").equals(review),"저장된 원제안·가격·검토 기록이 바뀌었습니다. 승인을 보류합니다.");
+        var approved=TimesaleRules.approveReviewed(campaign(),pricing(),MANAGER,expected,review.getAsJsonObject("rule"),clock.instant());var history=approved.deepCopy();history.add("source_proposal",review.get("source_proposal").deepCopy());history.add("source_analysis",state.getAsJsonObject("issue").get("analysis").deepCopy());history.add("reason",review.get("reason").deepCopy());history.add("mode",review.get("mode").deepCopy());history.addProperty("review_fingerprint",fingerprint);history.add("reviewed_conditions",review.get("rule").deepCopy());var finalRule=review.getAsJsonObject("rule").deepCopy();finalRule.add("starts_at",approved.get("effective_at").deepCopy());history.add("final_conditions",finalRule);var changes=new JsonObject();for(String field:List.of("discount_percent","product_ids","ends_at")){JsonElement before=review.getAsJsonObject("source_proposal").get(field);if(before==null&&field.equals("ends_at"))before=campaign().get("ends_at");if(!Objects.equals(before,finalRule.get(field))){var change=new JsonObject();change.add("from",before==null?JsonNull.INSTANCE:before.deepCopy());change.add("to",finalRule.get(field).deepCopy());changes.add(field,change);}}history.add("changes",changes);
+        state.getAsJsonArray("rule_history").add(history);state.add("pricing",approved);state.addProperty("approved_review_fingerprint",fingerprint);var issue=state.getAsJsonObject("issue");issue.add("rule",approved.deepCopy());issue.addProperty("status","APPROVED");beginAutomation();return view();
+    }
+    private boolean selected(JsonObject row){return matched(row)&&"ACTIVE".equals(str(pricing(),"status"))&&pricing().getAsJsonArray("eligible_products").contains(row.get("product_id"));}
+    private void ruleCurrent(){Instant now=clock.instant();VocIntake.require("ACTIVE".equals(str(pricing(),"status"))&&!now.isBefore(Instant.parse(str(pricing(),"effective_at")))&&now.isBefore(Instant.parse(pricing().has("ends_at")?str(pricing(),"ends_at"):str(campaign(),"ends_at")))&&now.isBefore(Instant.parse(str(campaign(),"ends_at"))),"승인 규칙의 유효기간이 끝났습니다. 새 게시와 처리를 보류합니다.");}
     private void resolve(JsonObject row) throws Exception {
-        if("RESOLVED".equals(str(row,"status")))return;
+        ruleCurrent();VocIntake.require(selected(row),"승인된 대상 상품만 처리합니다.");if("RESOLVED".equals(str(row,"status")))return;
         var fresh=quote(str(row,"product_id"));var proof=TimesaleRules.resolution(row,row.getAsJsonObject("before_quote"),fresh,pricing());
-        workflow.recordTimesaleResolution(workflow.actor("catalog"),str(row,"case_identity"),proof);
+        ruleCurrent();workflow.recordTimesaleResolution(workflow.actor("catalog"),str(row,"case_identity"),proof);
         row.add("resolution",proof);row.add("draft",proof.get("draft"));row.add("rule_version",proof.get("rule_version"));
         row.addProperty("status","RESOLVED");row.addProperty("customer_sent",false);row.add("after_quote",fresh);
     }
@@ -603,16 +630,19 @@ final class TimesaleDemoService implements AutoCloseable {
     }
     synchronized JsonObject revise(int expected,int discount) throws Exception {
         healthy();VocIntake.require(!automationScheduled,"현재 자동 처리가 끝난 뒤 규칙을 변경해 주세요.");
+        VocIntake.require(legacyRevisionAllowed(),"이 수정 규칙은 승인 전 검토 흐름으로 관리합니다. 기존 규칙 변경으로 대상과 기간을 바꿀 수 없습니다.");
         var revised=TimesaleRules.revise(campaign(),pricing(),MANAGER,expected,discount,clock.instant());
         state.add("pricing",revised);state.getAsJsonArray("rule_history").add(revised.deepCopy());
-        campaign().addProperty("discount_percent",discount);
-        for(var raw:campaign().getAsJsonArray("products")){var p=raw.getAsJsonObject();p.addProperty("advertised_price",p.get("price").getAsInt()*(100-discount)/100);}
         state.getAsJsonObject("issue").add("rule",revised.deepCopy());
         beginAutomation();return view();
     }
+    private boolean legacyRevisionAllowed(){
+        var history=state.getAsJsonArray("rule_history");if(!history.isEmpty()){var latest=history.get(history.size()-1).getAsJsonObject();if(new JsonPrimitive("EDITED").equals(latest.get("mode")))return false;}
+        var all=new HashSet<String>();for(var raw:campaign().getAsJsonArray("products"))all.add(str(raw.getAsJsonObject(),"id"));var chosen=new HashSet<String>();for(var raw:pricing().getAsJsonArray("eligible_products"))chosen.add(raw.getAsString());return "ACTIVE".equals(str(pricing(),"status"))&&all.equals(chosen);
+    }
     private static JsonObject initialAutomation(){
         var a=ResolutionWorkflow.json("state","IDLE","started_at","","completed_at","","last_error","");
-        for(String key:List.of("rule_version","confirmed_count","resolved_count","draft_count","pending_ai_count","verified_rule_version"))a.addProperty(key,0);
+        for(String key:List.of("rule_version","confirmed_count","eligible_count","excluded_count","resolved_count","draft_count","pending_ai_count","verified_rule_version"))a.addProperty(key,0);
         return a;
     }
     private JsonObject automation(){return state.getAsJsonObject("automation");}
@@ -623,20 +653,20 @@ final class TimesaleDemoService implements AutoCloseable {
         event.add("rule_version",automation().get("rule_version").deepCopy());state.getAsJsonArray("automation_history").add(event);
     }
     private void updateAutomationCounts(){
-        if(!state.has("automation"))return;int confirmed=0,resolved=0,drafts=0;
+        if(!state.has("automation"))return;int confirmed=0,eligible=0,resolved=0,drafts=0;
         for(var raw:inquiries()){
-            var row=raw.getAsJsonObject();if(!matched(row))continue;confirmed++;
+            var row=raw.getAsJsonObject();if(!matched(row))continue;confirmed++;if(!selected(row))continue;eligible++;
             boolean proof="RESOLVED".equals(str(row,"status"))&&row.has("resolution")&&"RESOLVED".equals(str(row.getAsJsonObject("resolution"),"status"));
             if(proof)resolved++;if(proof&&row.has("draft")&&!row.get("draft").getAsString().isBlank())drafts++;
         }
-        var a=automation();a.addProperty("confirmed_count",confirmed);a.addProperty("resolved_count",resolved);a.addProperty("draft_count",drafts);a.addProperty("pending_ai_count",semantic==null?0:pendingCount());
+        var a=automation();a.addProperty("confirmed_count",confirmed);a.addProperty("eligible_count",eligible);a.addProperty("excluded_count","ACTIVE".equals(str(pricing(),"status"))?confirmed-eligible:0);a.addProperty("resolved_count",resolved);a.addProperty("draft_count",drafts);a.addProperty("pending_ai_count",semantic==null?0:pendingCount());
     }
     private boolean completionReady(){
         var scenario=state.getAsJsonObject("scenario");
         boolean started=scenario.has("started")&&scenario.get("started").getAsBoolean()||scenario.get("delivered").getAsInt()>0;
         if(scenario.get("running").getAsBoolean()||started&&scenario.get("delivered").getAsInt()<scenario.get("total").getAsInt())return false;
         if(semantic!=null&&(pendingCount()>0||activeClassifiers()>0||analysisScheduled||flag("classification_failed")||flag("analysis_failed")))return false;
-        var a=automation();return a.get("confirmed_count").getAsInt()==a.get("resolved_count").getAsInt()&&a.get("confirmed_count").getAsInt()==a.get("draft_count").getAsInt();
+        var a=automation();return a.get("eligible_count").getAsInt()==a.get("resolved_count").getAsInt()&&a.get("eligible_count").getAsInt()==a.get("draft_count").getAsInt();
     }
     private boolean automaticAuthority(){
         if(!state.has("automation")||!"ACTIVE".equals(str(pricing(),"status")))return false;
@@ -644,7 +674,7 @@ final class TimesaleDemoService implements AutoCloseable {
         return !Set.of("IDLE","FAILED","INTERRUPTED").contains(mode)&&automation().get("rule_version").equals(pricing().get("version"));
     }
     private JsonObject unresolvedMatch(){
-        for(var raw:inquiries()){var row=raw.getAsJsonObject();if(matched(row)&&!"RESOLVED".equals(str(row,"status")))return row;}return null;
+        for(var raw:inquiries()){var row=raw.getAsJsonObject();if(selected(row)&&!"RESOLVED".equals(str(row,"status")))return row;}return null;
     }
     private void beginAutomation()throws Exception {
         var previous=automation();var next=initialAutomation();
@@ -666,9 +696,10 @@ final class TimesaleDemoService implements AutoCloseable {
             a.addProperty("completed_at","");persist();queueAutomation();return;
         }
         if(completionReady()){
-            if(!"COMPLETED".equals(str(a,"state"))){
-                a.addProperty("state","COMPLETED");a.addProperty("completed_at",clock.instant().toString());a.addProperty("last_error","");
-                state.getAsJsonObject("issue").addProperty("status","RESOLVED");automationEvent("COMPLETED","관련 문의의 해결 확인과 답변 초안 준비를 모두 마쳤습니다.");
+            String finalState=a.get("excluded_count").getAsInt()>0?"PARTIAL":"COMPLETED";
+            if(!finalState.equals(str(a,"state"))){
+                a.addProperty("state",finalState);a.addProperty("completed_at",clock.instant().toString());a.addProperty("last_error","");
+                state.getAsJsonObject("issue").addProperty("status",finalState.equals("PARTIAL")?"PARTIAL":"RESOLVED");automationEvent(finalState,finalState.equals("PARTIAL")?"승인된 대상 문의만 처리했습니다. 제외한 문의는 미해결로 남아 있습니다.":"관련 문의의 해결 확인과 답변 초안 준비를 모두 마쳤습니다.");
             }
         }else{
             a.addProperty("state","WAITING_AI");a.addProperty("completed_at","");
@@ -676,7 +707,8 @@ final class TimesaleDemoService implements AutoCloseable {
         }
     }
     private void verifyAutomationQuotes(int version)throws Exception {
-        for(var raw:campaign().getAsJsonArray("products")){
+        ruleCurrent();for(var raw:campaign().getAsJsonArray("products")){
+            if(!pricing().getAsJsonArray("eligible_products").contains(raw.getAsJsonObject().get("id")))continue;
             var checked=quote(str(raw.getAsJsonObject(),"id"));
             VocIntake.require(checked.get("verified").getAsBoolean()&&checked.get("source_verified").getAsBoolean()&&checked.get("rule_active").getAsBoolean()&&checked.get("rule_version").getAsInt()==version,
                 "승인 규칙과 현재 결제 원본의 금액·버전이 일치하지 않아 해결 확인을 보류합니다.");
@@ -686,7 +718,7 @@ final class TimesaleDemoService implements AutoCloseable {
         try{
             synchronized(this){
                 if(closed||storageFailed||!automaticAuthority()||automation().get("rule_version").getAsInt()!=version)return;
-                if("APPLYING".equals(str(automation(),"state"))){
+                ruleCurrent();if("APPLYING".equals(str(automation(),"state"))){
                     // Recovery first observes the prior outcome; an already-applied source is never written again.
                     var observed=VocInboxRunner.read(checkoutFile);
                     if(!observed.equals(pricing()))writeCheckout(pricing().deepCopy());
