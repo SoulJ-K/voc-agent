@@ -102,6 +102,31 @@ test('Slack 링크 진입은 현재 회차를 살피고 F5만 새 회차를 요�
   await p.controller.prepare(meta({replay_enabled:true}));assert.equal(JSON.parse(p.calls[1].options.body).mode,mode);
  }
 });
+
+test('기존 문의 미리보기는 새 회차를 만드는 진입에만 적용하고 Slack 열람에는 적용하지 않는다',()=>{
+ const ordinary=page();assert.equal(ordinary.controller.needsReplay(meta({replay_enabled:true})),true);
+ const slack=page('?run_id='+run);slack.context.window.performance={getEntriesByType:()=>[{type:'navigate'}]};assert.equal(slack.controller.needsReplay(meta({replay_enabled:true})),false);
+ slack.context.window.performance={getEntriesByType:()=>[{type:'reload'}]};assert.equal(slack.controller.needsReplay(meta({replay_enabled:true})),true);
+ slack.context.window.history={state:{vocLoginRun:run}};assert.equal(slack.controller.needsReplay(meta({replay_enabled:true})),false);
+ const stale=page('?run_id=22222222-2222-4222-8222-222222222222');assert.equal(stale.controller.needsReplay(meta({replay_enabled:true})),false);
+ ordinary.context.location.hash='#login-ready';assert.equal(ordinary.controller.needsReplay(meta({replay_enabled:true})),false);
+});
+
+test('관리자는 현재 회차의 정확한 문의 번호를 읽고 일반 직원의 조회 권한은 넓히지 않는다',async()=>{
+ const p=page();p.context.fetch=async(url)=>{p.calls.push(url);return{ok:true,json:async()=>({run_id:run,inquiries:[{case_identity:'old-case',salesforce_case_id:'500000000000001AAA'}]})};};
+ const ids=await p.controller.replayCaseIds(meta({replay_enabled:true,can_manage:true}));assert.ok(ids.has('old-case')&&ids.has('sf:500000000000001AAA'));assert.deepEqual(p.calls,['/api/timesale']);
+ p.calls.length=0;assert.equal(await p.controller.replayCaseIds(meta({replay_enabled:true,can_manage:false})),null);assert.equal(p.calls.length,0);
+ p.context.fetch=async()=>({ok:true,json:async()=>({run_id:'different-run',inquiries:[]})});await assert.rejects(p.controller.replayCaseIds(meta({replay_enabled:true})),/같은 회차/);
+});
+
+test('새 회차를 준비하는 동안 선택한 기존 문의 상세를 목록으로 돌려보내지 않는다',async()=>{
+ const p=page(),visits=[];p.context.location.pathname='/';p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};p.context.window.history={replaceState:(_a,_b,url)=>visits.push(url)};
+ p.context.fetch=async(_url,options)=>({ok:true,json:async()=>{
+  if(options?.method==='POST'){p.context.location.hash='#case/kept';return{replayed:true,workspace:meta({source_mode:'SALESFORCE',replay_enabled:true}),presentation:{state:'SCHEDULED'}};}
+  return{run_id:run,request_token:'prepare-token'};
+ }});
+ await p.controller.prepare(meta({replay_enabled:true}));assert.deepEqual(visits,['/#case/kept']);
+});
 test('재연 준비 응답 유실은 자동 재전송하지 않고 같은 문서의 폴링도 유입을 예약하지 않는다',async()=>{
  const p=page();p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};
  p.context.fetch=async(url,options)=>{p.calls.push({url,options});if(options?.method==='POST')throw Error('lost replay response');return{ok:true,json:async()=>({run_id:run,request_token:'scenario-token'})};};
