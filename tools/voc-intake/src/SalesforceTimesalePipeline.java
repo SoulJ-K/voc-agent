@@ -66,11 +66,11 @@ final class SalesforceTimesalePipeline implements AutoCloseable {
         VocIntake.require(!closed,"Salesforce 문의 발생기가 종료됐습니다.");
         if(state.get("started").getAsBoolean())return service.view();
         VocIntake.require("READY".equals(VocIntake.string(state,"state")),"발생기의 이전 실행 결과를 확인해 주세요.");
-        service.beginSalesforceIntake();state.addProperty("started",true);state.addProperty("running",true);state.addProperty("started_at",Instant.now().toString());state.addProperty("state","RUNNING");save();publish();
         try{
+            service.beginSalesforceIntake();state.addProperty("started",true);state.addProperty("running",true);state.addProperty("started_at",Instant.now().toString());state.addProperty("state","RUNNING");save();publish();
             generation=producer.scheduleWithFixedDelay(this::seed,0,batchIntervalMillis,TimeUnit.MILLISECONDS);
             observer.scheduleWithFixedDelay(this::collect,0,pollIntervalMillis,TimeUnit.MILLISECONDS);
-        }catch(RuntimeException unavailable){fail();throw unavailable;}
+        }catch(Exception unavailable){fail();throw unavailable;}
         return service.view();
     }
     private void seed(){
@@ -78,7 +78,8 @@ final class SalesforceTimesalePipeline implements AutoCloseable {
         try{
             int from=sourceCount();
             if(from>=reports.size()){if(generation!=null)generation.cancel(false);publish();return;}
-            source.seedBatch(from,Math.min(BATCH_SIZE,reports.size()-from),reports);publish();
+            // Verify the first external Case on its own before any larger batch.
+            source.seedBatch(from,from==0?1:Math.min(BATCH_SIZE,reports.size()-from),reports);publish();
         }catch(Exception unavailable){fail();}
     }
     private void collect(){
@@ -96,12 +97,14 @@ final class SalesforceTimesalePipeline implements AutoCloseable {
         int count=sourceView.get(key).getAsInt();VocIntake.require(count>=0&&count<=100,"Salesforce 등록 수 확인 필요");return count;
     }
     private synchronized void publish()throws Exception {
-        state.addProperty("delivered",sourceCount());save();var info=state.deepCopy();info.addProperty("created_count",state.get("delivered").getAsInt());
-        info.add("collector",collector.view());service.updateSalesforceSource(info);
+        state.addProperty("delivered",sourceCount());save();project();
+    }
+    private void project()throws Exception {
+        var info=state.deepCopy();info.addProperty("created_count",state.get("delivered").getAsInt());info.add("collector",collector.view());service.updateSalesforceSource(info);
     }
     private synchronized void fail(){
         if(closed)return;failed=true;state.addProperty("state","FAILED");state.addProperty("running",false);state.addProperty("last_error","Salesforce 문의 등록·수집 결과를 확인하지 못했습니다. 원래 실행 기록을 보존했으며 자동 재등록하지 않습니다.");
-        if(generation!=null)generation.cancel(false);try{save();publish();}catch(Exception ignored){ /* No mutation retry after an uncertain result. */ }
+        if(generation!=null)generation.cancel(false);try{save();project();}catch(Exception ignored){ /* No mutation retry after an uncertain result. */ }
     }
     @Override public void close(){
         closed=true;producer.shutdownNow();observer.shutdownNow();
