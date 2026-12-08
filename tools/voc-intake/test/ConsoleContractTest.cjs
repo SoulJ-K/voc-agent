@@ -245,7 +245,8 @@ test('초안 수정·저장은 현재 버전과 근거를 보내고 저장본을
  const sent=screen.requests[0];assert.equal(sent.route,'/api/resolution-draft');
  assert.deepEqual(sent.payload,{workflow_id:'payment-case',version:0,basis:'current-basis',text:'수정한 가상 안내',save_id:'request-1'});
  assert.match(screen.html(),/수정한 가상 안내/);assert.match(screen.html(),/버전 1/);
- assert.doesNotMatch(screen.html(),/<p class="quote">원래 초안/,'저장된 초안 구역도 새 버전을 표시');
+ assert.match(screen.html(),/<details><summary>내부 검증 초안 원문<\/summary>[\s\S]*?<p class="quote">원래 초안/,'내부 검증 원문은 접힌 기록으로 보존');
+ assert.equal(screen.record.draft,'원래 초안');
  const denied=await paymentConsole({...draftRecord(),draft_edit:{...draftRecord().draft_edit,editable:false}});
  assert.doesNotMatch(denied.html(),/id="draft-edit-form"/);
 });

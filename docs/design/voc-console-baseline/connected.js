@@ -40,6 +40,48 @@ function investigationEvidenceHtml(record){
     (products.length?'<h3>상품 답변의 출처</h3>'+products.map(answer=>'<p>'+esc(answer.answer)+'</p><p class="source-line">'+esc(answer.document)+' · '+esc(answer.version)+' · '+esc(answer.reference)+'</p>').join(''):'')+
     '<h3>처리 이력과 확인 시점</h3>'+(history.length||lifecycle.length?'<ul>'+history.map(entry=>'<li><small>'+esc(entry.at)+'</small><pre class="audit-raw">'+esc(entry.text)+'</pre></li>').join('')+lifecycle.map(entry=>'<li><small>'+esc(entry.at)+'</small><p>'+esc((actions[entry.action]||entry.action)+' · '+entry.reason)+'</p></li>').join('')+'</ul>':'<p class="quiet">저장된 처리 이력이 없습니다.</p>')+'</details>';
 }
+function customerReplyDraft(record){
+  if(typeof record.customer_reply_draft==='string'&&record.customer_reply_draft.trim())return record.customer_reply_draft;
+  return typeof record.draft_edit?.text==='string'?record.draft_edit.text:'';
+}
+function publicReplyBlockReason(record){
+  return record.public_reply_block_reason||'현재 담당 권한 또는 진행 상태에서는 고객 답변을 등록할 수 없습니다.';
+}
+function isSalesforceReply(record){return record.source==='salesforce';}
+function salesforceReplyConfirmed(record,request){
+  const delivery=record.public_reply_delivery,receipt=record.salesforce_receipt;
+  const caseId=record.salesforce_case_id||record.salesforce_id||record.crm_source?.Id;
+  return !!(isSalesforceReply(record)&&delivery?.state==='CONFIRMED'&&delivery.salesforce_verified===true&&caseId&&
+    receipt?.registered===true&&receipt.published===true&&receipt.result_recorded===true&&receipt.case_id===caseId&&
+    typeof receipt.request_id==='string'&&receipt.request_id&&typeof receipt.body==='string'&&receipt.body&&
+    (!request||(receipt.request_id===request.id&&receipt.body===request.body))&&
+    (record.public_replies||[]).some(reply=>reply.id===receipt.request_id&&reply.body===receipt.body));
+}
+function customerInquiryLinkHtml(record){
+  if(typeof record.customer_case_url!=='string'||!record.customer_case_url)return '';
+  try{
+    const url=new URL(record.customer_case_url);
+    if(!['http:','https:'].includes(url.protocol)||url.username||url.password)return '';
+    return '<p><a href="'+esc(url.href)+'" target="_blank" rel="noopener noreferrer">같은 고객 문의 보기</a></p>';
+  }catch(_error){return '';}
+}
+function publicReplyStatusHtml(record,request){
+  if(!isSalesforceReply(record))return '';
+  return '<p class="hint" role="status">'+(salesforceReplyConfirmed(record,request)
+    ?'Salesforce 원래 문의에 답변 등록을 확인했습니다.'
+    :'Salesforce 원래 문의의 답변 등록은 아직 확인되지 않았습니다.')+'</p>';
+}
+function customerReplyFormHtml(record,draftKey){
+  if(!record.can_public_reply)return '<p class="hint">'+esc(publicReplyBlockReason(record))+'</p>';
+  const suggested=customerReplyDraft(record),stored=read(draftKey,null),text=stored??(suggested.length<=2000?suggested:'');
+  return '<form id="public-reply-form"><label for="public-reply">고객용 안내 초안 · 검토·수정</label>'+
+    '<textarea id="public-reply" required maxlength="2000" rows="7" aria-describedby="public-reply-help reply-progress">'+esc(text)+'</textarea>'+
+    (suggested&&suggested.length<=2000?'<button type="button" id="use-reply-draft">고객용 초안 불러오기</button>':'')+
+    '<p class="hint" id="public-reply-help">'+(suggested?'고객에게 보여도 되는 내용인지 검토·수정한 뒤 등록해 주세요.':'고객용 초안이 없습니다. 확인된 내용으로 직접 입력해 주세요.')+
+    (suggested.length>2000?' 초안이 2,000자를 넘으므로 고객에게 안내할 내용을 직접 작성해 주세요.':'')+
+    ' 같은 문의에 공개됩니다. 답변 등록은 전체 문의 종결과 별개입니다.</p>'+
+    '<button class="primary" type="submit">고객 문의에 답변 등록</button><p id="reply-progress" role="status"></p></form>';
+}
 function staffTaskHtml(record){
   if(record.source_unavailable&&!record.completion?.case_stopped)return '<p class="staff-task-text">현재 승인 범위에서 원래 문의를 확인하지 못했습니다. 원본 연결을 확인할 때까지 조치를 진행하지 않습니다.</p>';
   if(record.source_change&&!record.completion?.case_stopped)return '<p class="staff-task-text">'+esc(record.can_correct_order?'새로 수신한 변경과 현재 주문 원본을 대조한 뒤 정정 사유를 남겨 재개해 주세요.':'변경된 고객·담당 또는 원본 연결을 먼저 확인해 주세요. 이전 결과를 현재 문의의 답변으로 사용하지 않습니다.')+'</p>';
@@ -50,8 +92,8 @@ function staffTaskHtml(record){
   if(!review?.check){
     const instruction=task?.body||(record.status==='INVESTIGATING'
       ?'원문과 근거를 확인하고 있습니다.'
-      :record.draft?'확인된 근거와 안내 초안을 검토하고 고객 문의에 답변을 남길 수 있습니다.'
-        :'확인된 내용만 고객에게 안내해 주세요.');
+      :record.can_public_reply?'고객용 안내 초안을 검토·수정한 뒤 같은 문의에 답변을 등록해 주세요.'
+        :publicReplyBlockReason(record));
     return '<p class="staff-task-text">'+esc(instruction)+'</p>';
   }
   const fields=[
@@ -216,6 +258,7 @@ if(window.VOC_TOKEN) {
   const baselineDetail=renderDetail,baselineLoad=loadRows,baselineRenderRows=renderRows;
   let catalogInfo=null;
   let connectedRows=[],teamUrls={},viewerAccount='',viewerTeam='',busy=false;
+  const publicRepliesInFlight=new Set();
   const statuses={RECEIVED:'접수',INVESTIGATING:'조사 중',READY:'답변 준비',WAITING_TEAM:'담당자 응답 대기',WAITING_STORE:'담당자 응답 대기',WAITING_APPROVAL:'담당자 응답 대기',WAITING_CUSTOMER:'고객 정보 대기',WAITING_EXTERNAL:'외부 확인 대기',HELD:'확인 필요',RESULT_UNKNOWN:'결과 확인 필요',COMPLETED:'처리 완료',GUIDED:'안내 기록',CATALOG_ONLY:'업무 미연결',GUIDANCE_SENT:'가상 안내 수신 확인',PRODUCT_ANSWERED:'상품 근거 확인'};
   const stateOf=r=>(r.revision_pending?(r.completion?.case_stopped?'처리 중지 · 변경 확인 대기':'변경 확인 필요'):{CLOSED_RESOLVED:'해결 마감',CLOSED_UNRESOLVED:'미해결 마감',CLOSED_WITHDRAWN:'철회 마감'}[r.case_state]||(r.completion?.case_stopped?'처리 중지':r.timesale_display?.label||statuses[r.status]||r.status));
   const originalLoad=()=>{window.VOC_CATALOG_READY=true;window.VOC_CATALOG_ERROR=false;baselineLoad();rows.forEach(r=>r.catalogSource='demo');rows.push(...connectedRows.map(r=>({id:r.case_identity,displayId:r.case_number||r.case_identity,assignedToMe:r.assigned_to_me===true,title:r.display_subject||r.subject,original:r.description,team:r.owner,state:stateOf(r),priority:r.priority||'보통',source:r.source==='salesforce'?'Salesforce':'로컬 문의',catalogSource:r.source||'local',createdAt:r.received_at,origin:'connected',next:(r.salesforce_status?'Salesforce '+r.salesforce_status+' · ':'')+(r.headline||'담당 권한 확인 필요'),server:r})));};
@@ -365,12 +408,12 @@ if(window.VOC_TOKEN) {
     }
     const ownStorageKey=(viewerAccount?viewerAccount+':':'')+id;
     const draftKey='public-draft:'+ownStorageKey,requestKey='public-request:'+ownStorageKey;
-    const suggestedReply=r.draft_edit?.text||r.draft||'';
+    const suggestedReply=customerReplyDraft(r);
     const replies=(r.public_replies||[]).map(reply=>'<article class="recorded"><strong>'+esc(reply.team)+' · '+esc(reply.author)+'</strong><p class="quote">'+esc(reply.body)+'</p><small>'+esc(new Date(reply.at).toLocaleString('ko-KR'))+'</small></article>').join('');
     const internalReport=r.staff_report?'<section><h2>내부 협업 · 확인 결과</h2><article class="recorded"><strong>'+esc(r.staff_report.team)+'</strong><p class="quote">'+esc(r.staff_report.report)+'</p></article><p class="hint">담당 팀이 재조사에 참고하는 내부 보고입니다.</p></section>':'';
     const internalForm=paymentDecisionHtml(r)+productReferenceHtml(r)+correctionFormHtml(r,ownStorageKey)+draftEditorHtml(r,ownStorageKey)+completionActionsHtml(r)+lifecycleFormHtml(r)+(r.can_team_report?'<form id="internal-report-form"><label for="internal-report">내부 확인 결과</label><textarea id="internal-report" required maxlength="600" rows="4"></textarea><p class="hint">같은 문의의 내부 이력에 저장하고 조사를 재개합니다.</p><button type="submit">내부 확인 결과 등록</button><p id="internal-report-progress" role="status"></p></form>':'');
 
-    container.innerHTML=back+'<div class="detail-head"><div><p class="detail-id">'+esc(r.case_number||id)+(r.source==='salesforce'?' · Salesforce':' · 연결된 가상 문의')+'</p><h1 id="detail-title" tabindex="-1">'+esc(r.display_subject||r.subject)+'</h1><div class="detail-meta"><span class="badge">'+esc(stateOf(r))+'</span><span>'+esc(r.owner)+'</span><span>'+esc(r.salesforce_status?'Salesforce '+r.salesforce_status+' · 내부 업무 '+stateOf(r):'내부 업무 '+stateOf(r))+'</span><span>우선순위 '+esc(r.priority||'보통')+'</span></div></div><button id="live-refresh">최신 진행 확인</button></div><div class="detail-grid"><div class="reading"><section><h2>문의 원문</h2><blockquote class="quote">'+esc(r.original_description||r.description)+'</blockquote><p class="source-line">'+esc(r.source==='salesforce'?'Salesforce '+r.case_number+' · 처음 접수한 원문 보존':'고객 문의함과 같은 문의 번호 · 처음 접수한 원문 보존')+'</p></section>'+revisionHtml(r)+intakeClaimsHtml(r.intake_claims)+investigationSummaryHtml(r)+inquiryCompletionHtml(r)+engineProgressHtml(r)+relatedInquiriesHtml(r)+internalReport+collaborationPanel(r)+managementPanel(r)+'<section><h2>고객에게 보이는 답변</h2>'+(replies||'<p class="quiet">등록된 답변이 없습니다.</p>')+'</section>'+investigationEvidenceHtml(r)+'</div><div class="detail-side"><section class="action-card"><p class="owner">담당 · '+esc(r.owner+(r.assigned_staff?' · '+r.assigned_staff:''))+'</p><h2>담당자가 해야 할 일</h2>'+staffTaskHtml(r)+internalForm+(r.can_request_order_reference?'<div><button type="button" id="request-order-reference">고객에게 주문번호 요청</button></div>':'')+(r.draft?'<details><summary>저장된 안내 초안</summary><p class="quote">'+esc(suggestedReply)+'</p></details>':'')+(r.can_public_reply?'<form id="public-reply-form"><label for="public-reply">고객에게 보이는 댓글</label><textarea id="public-reply" required maxlength="2000" rows="7">'+esc(read(draftKey,''))+'</textarea>'+(suggestedReply&&suggestedReply.length<=2000?'<button type="button" id="use-reply-draft">안내 초안 불러오기</button>':'')+'<p class="hint">같은 문의의 고객 화면에 공개됩니다. 댓글 등록은 전체 문의 종결과 별개입니다.</p><button class="primary" type="submit">고객 문의에 답변 등록</button><p id="reply-progress" role="status"></p></form>':'<p class="hint">현재 담당 권한 또는 진행 상태에서는 고객 답변을 등록할 수 없습니다.</p>')+'</section><p class="permission-note">이 화면은 가상 직원용 운영실입니다.</p></div></div>';
+    container.innerHTML=back+'<div class="detail-head"><div><p class="detail-id">'+esc(r.case_number||id)+(r.source==='salesforce'?' · Salesforce':' · 연결된 가상 문의')+'</p><h1 id="detail-title" tabindex="-1">'+esc(r.display_subject||r.subject)+'</h1><div class="detail-meta"><span class="badge">'+esc(stateOf(r))+'</span><span>'+esc(r.owner)+'</span><span>'+esc(r.salesforce_status?'Salesforce '+r.salesforce_status+' · 내부 업무 '+stateOf(r):'내부 업무 '+stateOf(r))+'</span><span>우선순위 '+esc(r.priority||'보통')+'</span></div></div><button id="live-refresh">최신 진행 확인</button></div><div class="detail-grid"><div class="reading"><section><h2>문의 원문</h2><blockquote class="quote">'+esc(r.original_description||r.description)+'</blockquote><p class="source-line">'+esc(r.source==='salesforce'?'Salesforce '+r.case_number+' · 처음 접수한 원문 보존':'고객 문의함과 같은 문의 번호 · 처음 접수한 원문 보존')+'</p></section>'+revisionHtml(r)+intakeClaimsHtml(r.intake_claims)+investigationSummaryHtml(r)+inquiryCompletionHtml(r)+engineProgressHtml(r)+relatedInquiriesHtml(r)+internalReport+collaborationPanel(r)+managementPanel(r)+'<section><h2>고객 답변 기록</h2>'+publicReplyStatusHtml(r,read(requestKey,null))+(replies||'<p class="quiet">저장된 답변이 없습니다.</p>')+customerInquiryLinkHtml(r)+'</section>'+investigationEvidenceHtml(r)+'</div><div class="detail-side"><section class="action-card"><p class="owner">담당 · '+esc(r.owner+(r.assigned_staff?' · '+r.assigned_staff:''))+'</p><h2>담당자가 해야 할 일</h2>'+staffTaskHtml(r)+internalForm+(r.can_request_order_reference?'<div><button type="button" id="request-order-reference">고객에게 주문번호 요청</button></div>':'')+(r.draft?'<details><summary>내부 검증 초안 원문</summary><p class="hint">내부 검증 기록입니다. 고객용 초안과 구분해 보존합니다.</p><p class="quote">'+esc(r.draft)+'</p></details>':'')+customerReplyFormHtml(r,draftKey)+'</section><p class="permission-note">이 화면은 가상 직원용 운영실입니다.</p></div></div>';
     $('live-refresh').onclick=async()=>{await refresh();renderDetail(id);};
     for(const form of container.querySelectorAll('[data-management]')){
       const action=form.dataset.management,fields=form.elements,button=form.querySelector('button'),progress=form.querySelector('[role=status]');
@@ -668,6 +711,7 @@ if(window.VOC_TOKEN) {
     }
     if($('public-reply-form')){
       const replyField=$('public-reply'),useDraft=$('use-reply-draft');
+      if(publicRepliesInFlight.has(requestKey)){replyField.readOnly=true;$('public-reply-form').querySelector('button[type="submit"]').disabled=true;}
       const saveDraft=()=>{
         write(draftKey,replyField.value);
         if(useDraft)useDraft.disabled=!!replyField.value;
@@ -677,13 +721,33 @@ if(window.VOC_TOKEN) {
         useDraft.disabled=!!replyField.value;
         useDraft.onclick=()=>{replyField.value=suggestedReply;saveDraft();replyField.focus();};
       }
-      $('public-reply-form').onsubmit=async e=>{e.preventDefault();const body=$('public-reply').value.trim();if(!body)return;
-        const form=e.target,button=form.querySelector('button');let request=read(requestKey,null);
+      $('public-reply-form').onsubmit=async e=>{e.preventDefault();if(publicRepliesInFlight.has(requestKey))return;const body=$('public-reply').value.trim();if(!body)return;
+        const form=e.target,button=form.querySelector('button[type="submit"]');let request=read(requestKey,null);
         if(request&&request.body!==body){$('reply-progress').textContent='이전 전송 결과를 먼저 확인해 주세요. 같은 내용으로 다시 확인할 수 있습니다.';return;}
         request=request||{case_identity:id,id:crypto.randomUUID(),body};if(!write(requestKey,request))return;
-        button.disabled=true;replyField.readOnly=true;if(useDraft)useDraft.disabled=true;$('reply-progress').textContent='댓글을 저장하고 있습니다…';
-        try{await api('/api/resolution-public-reply',request);write(draftKey,'');write(requestKey,null);await refresh();renderDetail(id);tell('고객 문의에 답변을 등록했습니다. 고객 화면의 같은 문의에서 확인할 수 있습니다.');}
+        publicRepliesInFlight.add(requestKey);button.disabled=true;replyField.readOnly=true;if(useDraft)useDraft.disabled=true;write(draftKey,replyField.value);$('reply-progress').textContent='원래 문의의 답변 등록 여부를 확인하고 있습니다…';
+        try{
+          await api('/api/resolution-public-reply',request);await refresh();
+          const latest=connectedRows.find(record=>record.case_identity===id);
+          const confirmed=latest&&salesforceReplyConfirmed(latest,request);
+          if(!isSalesforceReply(r)||confirmed){write(draftKey,'');write(requestKey,null);}
+          renderDetail(id);
+          const next=customerInquiryLinkHtml(latest||r)?' 같은 고객 문의 보기에서 확인해 주세요.':' 답변 기록에서 확인해 주세요.';
+          tell(confirmed?'Salesforce 원래 문의에 답변 등록을 확인했습니다.'+next:
+            isSalesforceReply(r)?'Salesforce 등록 여부를 확인해야 합니다. 입력과 요청 번호를 보존했으며 자동으로 다시 전송하지 않습니다.':'고객 문의에 답변을 저장했습니다.'+next);
+        }
         catch(error){$('reply-progress').textContent=error.message+' 입력은 보존했습니다. 같은 내용으로 재확인할 수 있습니다.';button.disabled=false;replyField.readOnly=false;}
+        finally{
+          publicRepliesInFlight.delete(requestKey);
+          if(location.hash==='#case/'+encodeURIComponent(id)){
+            const currentForm=$('public-reply-form');
+            if(currentForm){
+              currentForm.querySelector('button[type="submit"]').disabled=false;
+              $('public-reply').readOnly=false;
+              const currentDraft=$('use-reply-draft');if(currentDraft)currentDraft.disabled=!!$('public-reply').value;
+            }
+          }
+        }
       };
     }
   };
