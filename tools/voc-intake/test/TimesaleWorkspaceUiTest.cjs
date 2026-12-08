@@ -6,7 +6,7 @@ const run='11111111-1111-4111-8111-111111111111';
 const meta=(overrides={})=>({enabled:true,run_id:run,received_count:0,confirmed_count:0,auto_start_enabled:true,phase:'READY',...overrides});
 function page(search='',failure=false){
  const nodes=new Map(),calls=[];
- for(const id of ['timesale-tab','timesale-tab-count','timesale-intake-banner','timesale-status','timesale-view','timesale-frame','list-view','detail-view','all-nav','current-view','sort','add-open']){
+ for(const id of ['login-ready-view','open-operations','timesale-tab','timesale-tab-count','timesale-intake-banner','timesale-status','timesale-view','timesale-frame','list-view','detail-view','all-nav','current-view','sort','add-open']){
   const attrs={},classes=new Set();nodes.set(id,{hidden:!['list-view','all-nav'].includes(id),textContent:'',value:id==='sort'?'original':'',srcWrites:0,
    addEventListener(type,handler){this[type]=handler;},setAttribute(key,value){attrs[key]=value;if(key==='src')this.srcWrites++;},getAttribute:key=>attrs[key]??null,removeAttribute:key=>delete attrs[key],classList:{toggle(key,on){if(on)classes.add(key);else classes.delete(key);},contains:key=>classes.has(key)}});
  }
@@ -49,6 +49,29 @@ test('관제는 같은 운영실 안에 열리고 조회 갱신이 작성 중인
 });
 test('다른 실행의 Slack 주소는 문의 유입이나 관제 변경을 시작하지 않는다',()=>{
  const p=page('?run_id=22222222-2222-4222-8222-222222222222');p.controller.sync(meta());assert.equal(p.calls.length,0);assert.match(p.nodes.get('timesale-status').textContent,/다른 실행/);
+});
+
+test('로그인만 준비하는 화면은 새로고침과 폴링에도 문의 유입이나 관제 조회를 시작하지 않는다',async()=>{
+ const p=page();p.context.location.hash='#login-ready';p.context.window.performance={getEntriesByType:()=>[{type:'reload'}]};
+ assert.equal(p.controller.loginOnly(),true);assert.equal(p.controller.route(),true);
+ for(let i=0;i<3;i++){assert.equal(await p.controller.prepare(meta({replay_enabled:true})),false);p.controller.sync(meta());}
+ assert.equal(p.calls.length,0);assert.equal(p.nodes.get('login-ready-view').hidden,false);assert.equal(p.nodes.get('list-view').hidden,true);assert.equal(p.nodes.get('timesale-frame').getAttribute('src'),null);
+});
+
+test('로그인 대기의 본문 건너뛰기와 메뉴 해시 변경도 문의 유입을 시작하지 않는다',async()=>{
+ const p=page();p.context.location.hash='#login-ready';p.controller.route();let canonical='';p.context.location.pathname='/';p.context.window.history={replaceState:(_a,_b,url)=>{canonical=url;}};
+ p.context.location.hash='#main';assert.equal(p.controller.route(),true);assert.equal(p.controller.loginOnly(),true);assert.equal(canonical,'/#login-ready');assert.equal(await p.controller.prepare(meta({replay_enabled:true})),false);assert.equal(p.calls.length,0);
+});
+
+test('Slack 로그인 직후의 페이지 로드는 기존 회차를 유지하고 다음 F5부터 기존 새 회차 동작을 따른다',async()=>{
+ const p=page('?run_id='+run);p.context.location.hash='#timesale';let historyState={vocLoginRun:run},cleared=false;
+ p.context.window.crypto={randomUUID:()=> '33333333-3333-4333-8333-333333333333'};p.context.window.performance={getEntriesByType:()=>[{type:'reload'}]};
+ p.context.window.history={get state(){return historyState;},replaceState(value){historyState=value;cleared=true;}};
+ p.context.fetch=async(url,options)=>{p.calls.push({url,options});return{ok:true,json:async()=>options?.method==='POST'?{workspace:meta({replay_enabled:true}),presentation:{state:'STARTED'}}:{run_id:run,request_token:'scenario-token'}};};
+ await p.controller.prepare(meta({replay_enabled:true}));assert.equal(JSON.parse(p.calls[1].options.body).mode,'inspect');assert.equal(cleared,true);assert.equal(historyState?.vocLoginRun,undefined);
+ const next=page('?run_id='+run);next.context.window.performance=p.context.window.performance;next.context.window.history={state:historyState,replaceState(){}};next.context.window.crypto=p.context.window.crypto;
+ next.context.fetch=async(url,options)=>({ok:true,json:async()=>{if(options?.method==='POST'){assert.equal(JSON.parse(options.body).mode,'replay');return{workspace:meta({replay_enabled:true}),presentation:{state:'STARTED'}};}return{run_id:run,request_token:'scenario-token'};}});
+ await next.controller.prepare(meta({replay_enabled:true}));
 });
 test('직원이 선택한 정렬을 바꾸지 않고 시작 실패를 자동 재시도하지 않는다',async()=>{
  const p=page('',true);p.nodes.get('sort').change();p.controller.sync(meta());await new Promise(setImmediate);p.controller.sync(meta());assert.equal(p.calls.filter(x=>x.url).length,1);

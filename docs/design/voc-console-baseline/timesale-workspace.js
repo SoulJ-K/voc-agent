@@ -4,12 +4,22 @@
   const node=id=>document.getElementById(id);
   let current=null,armed='',userSorted=false,receivedSeen=false,preparation=null,prepared=false;
   const runPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+  let loginPreparation=false;
+  function loginOnly(){if(window.VOC_TOKEN&&location.hash==='#login-ready')loginPreparation=true;return loginPreparation;}
   function matches(meta){
     if(!meta||meta.enabled!==true||!runPattern.test(meta.run_id||''))return false;
     const pins=new URLSearchParams(location.search).getAll('run_id');
     return pins.length===0||pins.length===1&&pins[0]===meta.run_id;
   }
   function route(){
+    const ready=node('login-ready-view');if(ready)ready.hidden=!loginOnly();
+    document.body?.classList.toggle('login-ready',loginOnly());
+    if(loginOnly()){
+      if(location.hash!=='#login-ready')window.history?.replaceState(null,'',location.pathname+(location.search||'')+'#login-ready');
+      for(const id of ['list-view','detail-view','timesale-view','timesale-tab','timesale-intake-banner','all-nav','current-view'])if(node(id))node(id).hidden=true;
+      const notice=document.querySelector?.('.notice');if(notice)notice.textContent='로그인 완료 · 가상 문의 유입 대기';
+      document.title='로그인 완료 · VOC 운영실';return true;
+    }
     const view=node('timesale-view'),tab=node('timesale-tab');
     if(!view||!tab)return false;
     const active=location.hash==='#timesale'&&confirmedIssue(current)&&current.can_manage!==false;
@@ -22,6 +32,7 @@
   }
   function confirmedIssue(meta){return matches(meta)&&meta.urgent===true&&(Number(meta.confirmed_count)||0)>=20;}
   async function prepare(meta){
+    if(loginOnly())return false;
     if(!meta||meta.replay_enabled!==true||prepared)return false;
     if(preparation)return preparation;
     preparation=(async()=>{
@@ -32,7 +43,9 @@
       if(state.run_id!==meta.run_id||!state.request_token)throw Error('현재 발표 회차가 바뀌었습니다. 새로고침으로 확인해 주세요.');
       const navigation=window.performance?.getEntriesByType?.('navigation')?.[0]?.type;
       const pinned=new URLSearchParams(location.search).has('run_id');
-      const mode=pinned&&navigation!=='reload'?'inspect':'replay';
+      const loginRun=window.history?.state?.vocLoginRun;
+      const returningFromLogin=pinned&&loginRun===meta.run_id;
+      const mode=pinned&&(navigation!=='reload'||returningFromLogin)?'inspect':'replay';
       const response=await fetch('/api/timesale/presentation/open',{method:'POST',headers:{'Content-Type':'application/json','X-VOC-Token':state.request_token},
         body:JSON.stringify({document_id:window.crypto.randomUUID(),expected_run:meta.run_id,mode})});
       if(!response.ok)throw Error('발표 회차의 준비 결과를 확인하지 못했습니다. 자동 재시도하지 않습니다. 새로고침으로 확인해 주세요.');
@@ -40,11 +53,13 @@
       if(!opened.workspace?.enabled||!runPattern.test(opened.workspace.run_id||'')||['FAILED','INTERRUPTED'].includes(opened.presentation?.state))
         throw Error('새 발표 회차의 준비 상태를 확인하지 못했습니다.');
       if(mode==='replay'&&(opened.replayed===true||opened.workspace.source_mode!=='SALESFORCE'))window.history?.replaceState(null,'','/#list');
+      if(returningFromLogin){const {vocLoginRun,...rest}=window.history.state;window.history.replaceState(rest,'');}
       prepared=true;return true;
     })();
     return preparation;
   }
   async function arm(meta){
+    if(loginOnly())return;
     if(meta.replay_enabled===true||!window.VOC_TOKEN||armed===meta.run_id||meta.auto_start_enabled!==true||meta.phase!=='READY')return;
     armed=meta.run_id;
     try{
@@ -56,6 +71,7 @@
     }catch(error){window.tell?.(error.message+' 기존 문의는 계속 확인할 수 있습니다.');}
   }
   function sync(meta){
+    if(loginOnly()){route();return;}
     const tab=node('timesale-tab'),banner=node('timesale-intake-banner'),status=node('timesale-status');if(!tab||!banner||!status)return;
     if(!meta||meta.enabled!==true){tab.hidden=true;banner.hidden=true;return;}
     if(current&&current.run_id!==meta.run_id){node('timesale-frame')?.removeAttribute('src');receivedSeen=false;}
@@ -70,5 +86,6 @@
     void arm(meta);if(location.hash==='#timesale')route();
   }
   node('sort')?.addEventListener('change',()=>{userSorted=true;});
-  window.VocTimesaleWorkspace={prepare,sync,route,receivedCount:()=>current?.enabled===true?Math.max(0,Number(current.received_count)||0):null,metricLabel:()=>current?.enabled===true?'신규 접수':'추가한 시험 문의'};
+  node('open-operations')?.addEventListener('click',()=>{window.history.replaceState(null,'',location.pathname+'#list');location.reload();});
+  window.VocTimesaleWorkspace={loginOnly,prepare,sync,route,receivedCount:()=>current?.enabled===true?Math.max(0,Number(current.received_count)||0):null,metricLabel:()=>current?.enabled===true?'신규 접수':'추가한 시험 문의'};
 })();
