@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "checked_at": "2026-12-08T11:41:44.976739+00:00",
+  "base_commit": "5d84d09d2faec5109a97b8ad650574dc9219f090",
+  "scope": "시작 버튼 이후 가상 문의 유입을 기다리는 시간을 30초에서 10초로 복원. 로그인 준비는 예약·유입 없이 유지하며, AI 분석 완료나 Slack 도착을 10초로 보장하지 않음.",
+  "verification": {
+    "mode": "isolated synthetic fixtures and fake clocks/timers/transports",
+    "strict_compile_exit": 0,
+    "java_suites": 13,
+    "node_tests": 43,
+    "external_Salesforce_calls": 0,
+    "external_AI_calls": 0,
+    "external_Slack_calls": 0,
+    "existing_runtime_modified": false,
+    "new_presentation_run_started": false,
+    "baseline_red_checks": [
+      {
+        "name": "compile",
+        "exit": 0,
+        "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "prepared-red",
+        "exit": 1,
+        "output_sha256": "7c2ae879b14063459c16a0f61c79be07102c26f1bc2ce1f34d88d55f159b8c0d"
+      },
+      {
+        "name": "ui-red",
+        "exit": 1,
+        "output_sha256": "27750ab778029857cd4ea5a19817184f27a1e53b97e6b627e783fc7a3a8de71c"
+      }
+    ],
+    "final_checks": [
+      {
+        "name": "frozen-compile",
+        "exit": 0,
+        "duration_seconds": 3.127,
+        "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "TimesalePreparedStartTest",
+        "exit": 0,
+        "duration_seconds": 1.167,
+        "output_sha256": "60b224d319cd231071977392d5ecd0f48396ac5723eb14b72b348ac6f9f2318e"
+      },
+      {
+        "name": "TimesalePresentationTest",
+        "exit": 0,
+        "duration_seconds": 1.1,
+        "output_sha256": "9299c7e10be031d462270269e4571133e4285729e24e23db5c5bea16f9706468"
+      },
+      {
+        "name": "TimesaleReplayHostTest",
+        "exit": 0,
+        "duration_seconds": 6.182,
+        "output_sha256": "7d2fc29628c4be5984b8d1836478f7b2f021b081c76cb1db07552c40d37c6777"
+      },
+      {
+        "name": "TimesaleConsecutiveRefreshTest",
+        "exit": 0,
+        "duration_seconds": 7.157,
+        "output_sha256": "b83eeb5275a1355c2ce786be017f4b5f4e57f6682c5f3cff8b830322a4897385"
+      },
+      {
+        "name": "TimesaleReplaySlackParentTest",
+        "exit": 0,
+        "duration_seconds": 0.316,
+        "output_sha256": "f8c027031811e5771f23434da593f659d45c5634ff2e145f56f78bf786586c6f"
+      },
+      {
+        "name": "SalesforceTimesaleReplayParentTest",
+        "exit": 0,
+        "duration_seconds": 0.363,
+        "output_sha256": "988f7ccba2282c6efbac3f43accf95bf73d65a1c6bc30e3f3b7a5461b6d9f643"
+      },
+      {
+        "name": "SalesforceReplayRuntimeTest",
+        "exit": 0,
+        "duration_seconds": 11.795,
+        "output_sha256": "157ea81a1b97f0505934e42c4cd78a3786fb8dfc606ed228c4c043f1e42b0b72"
+      },
+      {
+        "name": "SalesforceScopedResetRuntimeTest",
+        "exit": 0,
+        "duration_seconds": 19.35,
+        "output_sha256": "7fde6d43674932af47655405c87f3f6cf3f048b3690ef58a2f04c08ac116dbd2"
+      },
+      {
+        "name": "SalesforceSingleRunHostTest",
+        "exit": 0,
+        "duration_seconds": 0.51,
+        "output_sha256": "53a2ba33f6060515446c7cfb0ed9588ac6d919e32bc859da9a6b8c6d1ceb1c36"
+      },
+      {
+        "name": "SalesforceTimesalePipelineTest",
+        "exit": 0,
+        "duration_seconds": 11.993,
+        "output_sha256": "471bf1f71b0c29f3d1d1966a0611649abcd6c1fabe12977a667d4313bd44a8e9"
+      },
+      {
+        "name": "TimesaleWorkspaceTest",
+        "exit": 0,
+        "duration_seconds": 0.986,
+        "output_sha256": "7771e07d33c4fc185200e9e286891e8878944ff75f23be24bc5be2d739cd7f56"
+      },
+      {
+        "name": "TimesaleStopConfirmationTest",
+        "exit": 0,
+        "duration_seconds": 1.285,
+        "output_sha256": "31ed0148cd73b259277fd5798807e445ef54ea548d05fac2dadad93b49ddb026"
+      },
+      {
+        "name": "TimesalePresentationWindowTest",
+        "exit": 0,
+        "duration_seconds": 0.465,
+        "output_sha256": "ccc4a6e6e040f81c661d1ee7f9f946d71d6b96059d0cc21e2948c3eab1e20dd6"
+      },
+      {
+        "name": "frozen-ui",
+        "exit": 0,
+        "duration_seconds": 0.353,
+        "output_sha256": "8d4676649bccfd31c952f41cf42ea4e7d7464192a278224fcf3d32b767005598"
+      }
+    ],
+    "local_evidence_ref": "voc-ten-second-start-v_jqvcmt",
+    "tested_input_manifest_sha256": "83de05886130d448346c288544fb37018bf9b6c8d71c0a6e114ec3498ce1b3e0"
+  },
+  "verified_behaviors": [
+    "로그인 prepare 뒤 45초가 지나도 예약·문의 유입·모델 호출 0회",
+    "시작 버튼 뒤 10000ms 예약 한 번, 중복·동시 요청으로 추가 예약하지 않음",
+    "9999ms에는 source starter 미실행, 마지막 1ms 뒤 실행하며 반복 콜백에도 한 번만 실행",
+    "서버가 유입 간격 300ms와 시작 시각을 관리하며 브라우저가 대기 시간을 임의로 변경할 수 없음",
+    "F5의 기존 회차 처리, Slack inspect, 13개 직원 세션의 연속 새로고침과 재연 부모 승인·만료·회수 경계 유지",
+    "화면에 10초 문의 유입 대기와 이후 AI 분석·긴급 알림을 구분해 표시"
+  ],
+  "source_sha256": {
+    "docs/design/voc-console-baseline/timesale-workspace.js": "a315c59123d17ac04243633472392f2ec04d24ded4a35289e97a94c466db972a",
+    "tools/voc-intake/src/TimesalePresentation.java": "9bd3d326c9ea56c09263079fa3ead304c66e0ac31bf99bd76c94e18ad3bea9bf",
+    "tools/voc-intake/test/SalesforceReplayRuntimeTest.java": "55bf2e9ee93e50de482c5d8a890cedc4a7902398a7e90fad459a5182851801a0",
+    "tools/voc-intake/test/SalesforceScopedResetRuntimeTest.java": "d45bef2da855250a08028b16e688a5bfcfa0fced9651bb803e4c429163910f4e",
+    "tools/voc-intake/test/SalesforceSingleRunHostTest.java": "ce2151acf4b1c2f2eadf71d5125cbbca5f3684444080be3061977a6dbd3eda92",
+    "tools/voc-intake/test/SalesforceTimesalePipelineTest.java": "a7a1b020b807718b8d55938403ec7dab9df330b025fd3028746f249821c9786d",
+    "tools/voc-intake/test/TimesaleConsecutiveRefreshTest.java": "00b14d572fb2eef4e690eb2fc5e1eb7f023f7bd072b2ffb3da97aa7e73426889",
+    "tools/voc-intake/test/TimesalePreparedStartTest.java": "4f023ac2a26f3fd0623b4ee14af1b2dbb508632422416e715a86703d08dd2a5b",
+    "tools/voc-intake/test/TimesalePresentationTest.java": "fd3fdfb2bd102e51279a2e6ae9b42c27a3f264cadd1bbaf5d02f31325b7b4b58",
+    "tools/voc-intake/test/TimesalePresentationUiTest.cjs": "9cbf1f6090e8690f4eb5917bcaae389566d6db8aa36fb755925bbb012b351ff8",
+    "tools/voc-intake/test/TimesaleReplayHostTest.java": "5336ca7a3ad7b8e1f62e931e26c3d41daaaef5c457b847b20226e39593e6544d",
+    "tools/voc-intake/test/TimesaleWorkspaceUiTest.cjs": "c108e9abd68f9db8477094ea6a9df9b98c05a43a72d20df9c9c1ffd66c655130",
+    "tools/voc-intake/ui/timesale.js": "b8a12fbe7fa9b89804503604f540855163f15e86afa00216f142cbcb03a6ff3c"
+  },
+  "limits": [
+    "실제 서버 반영·현재 회차 변경·새 실제 시연·배포·push를 실행하지 않음",
+    "실제 AI·Salesforce·Slack 및 브라우저 렌더링 검증은 하지 않음",
+    "기존 30초 예약 파일을 변환하지 않음. 완료된 이전 실행과 검증 자료는 보존하며, 기존 엄격한 예약 조건 일치 검사를 유지함.",
+    "다른 기능의 전체 회귀 검사가 아닌 이번 시작 대기 변경과 관련된 한정 검사임"
+  ]
+}

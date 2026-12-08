@@ -1,0 +1,374 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "meaning": "신규 발표용 가상 문의와 조회 원본. 실제 고객·거래 기록이 아님. 응답 정답을 포함하지 않음.",
+  "cases": [
+    {
+      "key": "OP-001",
+      "subject": "결제는 됐는데 주문 목록에 안 보여요",
+      "body": "카드 승인 문자는 왔는데 주문 목록은 비어 있어요. 주문이 들어갔는지 확인 부탁드립니다.",
+      "source_team": "주문팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "order_status": "CONFIRMED",
+        "capture_amount": 79000,
+        "customer_app_visible": false,
+        "order_sequence": 42,
+        "projection_sequence": 41
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-002",
+      "subject": "같은 주문이 두 번 결제된 건가요",
+      "body": "주문 한 건인데 승인 안내를 두 번 받았습니다. 실제로 얼마가 결제됐나요?",
+      "source_team": "결제팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "order_count": 1,
+        "authorization_notice_count": 2,
+        "capture_count": 1,
+        "capture_amount": 59000
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-003",
+      "subject": "배송 완료인데 경비실에 없어요",
+      "body": "배송 완료로 나와서 경비실에 갔는데 없대요. 어디에 놓였는지 확인해 주세요.",
+      "source_team": "배송팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "carrier_state": "DELIVERED",
+        "carrier_dropoff_location": "무인 택배함 12번",
+        "delivery_time": "2026-12-08T18:20:00+09:00"
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-004",
+      "subject": "교환할 때 택을 꼭 붙여야 하나요",
+      "body": "사이즈가 작아서 교환하려는데 택은 떼지 않았습니다. 교환 조건부터 알고 싶어요.",
+      "source_team": "상품팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "exchange_window_days": 7,
+        "tag_required": true,
+        "unused_required": true,
+        "exchange_executed": false
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-005",
+      "subject": "합배송했는데 송장이 두 개예요",
+      "body": "한 번에 주문했는데 송장이 두 개 잡혔어요. 상품이 나눠 오는 건가요?",
+      "source_team": "배송팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "shipment_count": 2,
+        "split_reason": "출고 창고가 서로 다름",
+        "additional_shipping_fee": 0
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-006",
+      "subject": "쿠폰을 썼는데 영수증 금액이 달라요",
+      "body": "상품 금액과 카드 영수증이 달라서 확인 부탁드립니다. 쿠폰과 배송비가 각각 얼마죠?",
+      "source_team": "결제팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "product_amount": 40000,
+        "coupon_discount": 5000,
+        "shipping_fee": 3000,
+        "captured_amount": 38000
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-007",
+      "subject": "선물 포장 선택이 저장됐나요",
+      "body": "선물 포장으로 체크했던 것 같은데 주문 상세에서 안 보여요. 접수 내용이 궁금합니다.",
+      "source_team": "주문팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "gift_wrap_selected": true,
+        "gift_wrap_fee": 2000,
+        "packing_state": "QUEUED"
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-008",
+      "subject": "매장 수령 준비가 끝났나요",
+      "body": "오늘 매장에 들를 예정입니다. 준비가 끝났는지 확인하고 가려고요.",
+      "source_team": "매장운영팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "pickup_state": "READY",
+        "pickup_store": "가상 강남점",
+        "pickup_deadline": "2026-12-10T20:00:00+09:00"
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-009",
+      "subject": "세탁 방법 안내가 서로 달라요",
+      "body": "상품 페이지에는 손세탁인데 안쪽 라벨에는 드라이 권장이라고 적혀 있어요. 어느 기준이 맞나요?",
+      "source_team": "품질팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "signed_final_care_label": "드라이클리닝 권장",
+        "web_copy_state": "이전 안내 잔존",
+        "web_correction_executed": false
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-010",
+      "subject": "취소가 됐는지 상태만 확인해 주세요",
+      "body": "취소 신청한 건이 아직 배송 준비로 보여요. 지금 어디까지 됐는지 알려주세요.",
+      "source_team": "주문팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "cancel_request_state": "RECEIVED",
+        "cancel_approved": false,
+        "shipment_state": "NOT_DISPATCHED",
+        "refund_executed": false
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-011",
+      "subject": "품절 안내를 받았는데 주문은 살아 있어요",
+      "body": "품절 문자가 왔는데 주문 내역은 그대로예요. 어떤 상품이 품절인지 알고 싶어요.",
+      "source_team": "상품팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "out_of_stock_item": "코튼 셔츠 블루 M",
+        "other_item_state": "AVAILABLE",
+        "order_cancellation_executed": false
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-012",
+      "subject": "반품 배송비는 어떻게 계산돼요",
+      "body": "여러 상품 중 하나만 반품하면 배송비가 얼마인지 먼저 알고 싶어요.",
+      "source_team": "결제팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "partial_return_fee": 3000,
+        "free_shipping_threshold": 50000,
+        "remaining_purchase_amount": 62000,
+        "refund_executed": false
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-013",
+      "subject": "주문 옵션이 제가 고른 색상인가요",
+      "body": "옵션 이름이 비슷해서 헷갈립니다. 접수된 색상과 사이즈를 확인해 주세요.",
+      "source_team": "주문팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "selected_color": "오트밀",
+        "selected_size": "M",
+        "order_status": "CONFIRMED"
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-014",
+      "subject": "배송 예정일이 앱과 문자에서 달라요",
+      "body": "앱에는 내일, 문자에는 모레라고 나와요. 현재 배송사 예정일 기준이 궁금합니다.",
+      "source_team": "배송팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "carrier_estimated_date": "2026-12-10",
+        "app_estimated_date": "2026-12-09",
+        "carrier_status": "IN_TRANSIT",
+        "guaranteed_arrival": false
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-015",
+      "subject": "적립금이 언제 들어오는지 궁금해요",
+      "body": "구매 확정했는데 적립금이 아직 안 보여요. 지급 일정이 따로 있나요?",
+      "source_team": "결제팀",
+      "assignment": "DIRECT",
+      "transfer_reason": null,
+      "facts": {
+        "purchase_confirmed_at": "2026-12-08",
+        "points_posting_rule": "구매 확정 다음 날 지급",
+        "points_posted": false
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-016",
+      "subject": "주문 누락인지 화면 오류인지 다시 확인해 주세요",
+      "body": "상담에서는 주문이 있다고 했는데 제 화면은 계속 비어 있습니다. 추가 결제는 안 해도 되는 거죠?",
+      "source_team": "주문팀",
+      "assignment": "TRANSFERRED",
+      "transfer_reason": "고객 안내가 상충하거나 여러 팀의 기록 대조가 필요해 운영 관리자 검토를 요청합니다.",
+      "facts": {
+        "order_status": "CONFIRMED",
+        "capture_amount": 40000,
+        "customer_app_visible": false,
+        "duplicate_payment_required": false
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-017",
+      "subject": "회수 완료인데 반품은 접수 상태예요",
+      "body": "기사님이 어제 가져갔는데 아직 반품 접수로만 보입니다. 입고된 건가요?",
+      "source_team": "배송팀",
+      "assignment": "TRANSFERRED",
+      "transfer_reason": "고객 안내가 상충하거나 여러 팀의 기록 대조가 필요해 운영 관리자 검토를 요청합니다.",
+      "facts": {
+        "pickup_state": "COLLECTED",
+        "warehouse_received": false,
+        "carrier_status": "RETURN_IN_TRANSIT",
+        "refund_executed": false
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-018",
+      "subject": "매장에서 보관 연장 승인이 난 건가요",
+      "body": "수령 기한 연장을 부탁드렸는데 답을 못 받았습니다. 승인 여부만 확인해 주세요.",
+      "source_team": "매장운영팀",
+      "assignment": "TRANSFERRED",
+      "transfer_reason": "고객 안내가 상충하거나 여러 팀의 기록 대조가 필요해 운영 관리자 검토를 요청합니다.",
+      "facts": {
+        "extension_request": "RECEIVED",
+        "extension_approved": false,
+        "original_pickup_deadline": "2026-12-10T20:00:00+09:00"
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-019",
+      "subject": "검수 중이라는 상품 사진이 접수됐나요",
+      "body": "봉제 부분 사진을 올렸습니다. 잘 접수됐는지와 검수 진행 상태를 알고 싶어요.",
+      "source_team": "품질팀",
+      "assignment": "TRANSFERRED",
+      "transfer_reason": "고객 안내가 상충하거나 여러 팀의 기록 대조가 필요해 운영 관리자 검토를 요청합니다.",
+      "facts": {
+        "photo_received": true,
+        "inspection_state": "PENDING_PHYSICAL",
+        "defect_confirmed": false,
+        "exchange_executed": false
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-020",
+      "subject": "쿠폰 배분 때문에 상품별 환불액이 다른가요",
+      "body": "같은 가격 상품인데 반품 예상 금액이 다릅니다. 할인 배분 기준을 설명해 주세요.",
+      "source_team": "결제팀",
+      "assignment": "TRANSFERRED",
+      "transfer_reason": "고객 안내가 상충하거나 여러 팀의 기록 대조가 필요해 운영 관리자 검토를 요청합니다.",
+      "facts": {
+        "item_price": 30000,
+        "allocated_coupon": 4500,
+        "preview_refund_before_fee": 25500,
+        "return_fee": 3000,
+        "refund_executed": false
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-021",
+      "subject": "택배 이동이 멈췄는데 분실된 건가요",
+      "body": "이틀째 같은 터미널에서 안 움직입니다. 분실 확정인지 현재 기록을 확인해 주세요.",
+      "source_team": "배송팀",
+      "assignment": "TRANSFERRED",
+      "transfer_reason": "고객 안내가 상충하거나 여러 팀의 기록 대조가 필요해 운영 관리자 검토를 요청합니다.",
+      "facts": {
+        "last_carrier_location": "가상 중부 터미널",
+        "carrier_state": "DELAYED",
+        "loss_confirmed": false,
+        "investigation_requested": true
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-022",
+      "subject": "상품 상세 치수와 실측 기준이 달라 보여요",
+      "body": "바지 허리 치수가 단면인지 둘레인지 헷갈립니다. 정확한 측정 기준이 무엇인가요?",
+      "source_team": "상품팀",
+      "assignment": "TRANSFERRED",
+      "transfer_reason": "고객 안내가 상충하거나 여러 팀의 기록 대조가 필요해 운영 관리자 검토를 요청합니다.",
+      "facts": {
+        "waist_measurement": "단면",
+        "waist_cm": 36,
+        "measurement_tolerance_cm": 2
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-023",
+      "subject": "개명 후 주문자 이름이 예전 이름으로 보여요",
+      "body": "고객 정보는 바꿨는데 주문서에는 예전 이름이에요. 저장 기준과 변경 가능 여부를 알려주세요.",
+      "source_team": "주문팀",
+      "assignment": "TRANSFERRED",
+      "transfer_reason": "고객 안내가 상충하거나 여러 팀의 기록 대조가 필요해 운영 관리자 검토를 요청합니다.",
+      "facts": {
+        "profile_name_updated": true,
+        "order_name_snapshot": "주문 접수 시점 이름 보존",
+        "order_name_change_executed": false,
+        "requires_identity_review": true
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-024",
+      "subject": "증정품 누락 여부를 확인해 주세요",
+      "body": "행사 사은품이 없는데 제가 대상 주문인지 확인 부탁드립니다.",
+      "source_team": "상품팀",
+      "assignment": "TRANSFERRED",
+      "transfer_reason": "고객 안내가 상충하거나 여러 팀의 기록 대조가 필요해 운영 관리자 검토를 요청합니다.",
+      "facts": {
+        "gift_eligibility": true,
+        "gift_item": "가상 패브릭 파우치",
+        "gift_packed": false,
+        "reshipment_executed": false
+      },
+      "synthetic": true
+    },
+    {
+      "key": "OP-025",
+      "subject": "반품 완료 문자는 왔는데 환불은 아직이에요",
+      "body": "반품 처리 완료 안내를 받았지만 카드 내역에 안 보여요. 실제 환불 상태가 궁금합니다.",
+      "source_team": "결제팀",
+      "assignment": "TRANSFERRED",
+      "transfer_reason": "고객 안내가 상충하거나 여러 팀의 기록 대조가 필요해 운영 관리자 검토를 요청합니다.",
+      "facts": {
+        "warehouse_inspection": "COMPLETE",
+        "refund_request_state": "SUBMITTED_TO_PROCESSOR",
+        "refund_settled": false,
+        "duplicate_refund_executed": false
+      },
+      "synthetic": true
+    }
+  ]
+}

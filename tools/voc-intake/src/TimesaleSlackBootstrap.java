@@ -32,7 +32,7 @@ final class TimesaleSlackBootstrap {
         String launchId=string(approved,"launch_id");require(uuid(launchId),"Slack 승인 실행 식별자가 필요합니다.");require(campaignId.equals(string(approved,"campaign_id"))&&selfRecipient.equals(string(approved,"self_recipient")),"승인된 행사 또는 본인 수신자가 현재 설정과 다릅니다.");
         Instant expires;
         try{expires=Instant.parse(string(approved,"expires_at"));}catch(DateTimeException invalid){throw new IllegalArgumentException("Slack 승인 만료 시각을 확인해 주세요.");}
-        Instant now=clock.instant();require(expires.isAfter(now)&&!expires.isAfter(now.plus(Duration.ofHours(24))),"Slack 승인 기간은 현재부터 최대 24시간 이내여야 합니다.");
+        Instant now=clock.instant();require(expires.isAfter(now)&&!expires.isAfter(now.plus(Duration.ofHours(48))),"Slack 승인 기간은 현재부터 최대 48시간 이내여야 합니다.");
         for(String key:List.of("max_issues","max_posts"))require(approved.get(key).isJsonPrimitive()&&approved.get(key).getAsJsonPrimitive().isNumber()&&approved.get(key).getAsBigDecimal().compareTo(java.math.BigDecimal.ONE)==0,"Slack 승인은 이슈·발송을 각각 한 번으로 제한해야 합니다.");
         require(new JsonPrimitive(1).equals(approved.get("max_updates"))||new JsonPrimitive(2).equals(approved.get("max_updates")),"Slack 수정은 대응안과 최종 건수 반영을 위해 최대 두 번만 허용합니다.");
         Path destination=root.resolve("timesale-slack-policy.json"),used=source.resolveSibling(source.getFileName()+".used");noLinks(destination);noLinks(used);require(!Files.exists(destination,LinkOption.NOFOLLOW_LINKS)&&!Files.exists(used,LinkOption.NOFOLLOW_LINKS),"이미 사용한 Slack 승인 또는 실행 정책은 재사용할 수 없습니다.");

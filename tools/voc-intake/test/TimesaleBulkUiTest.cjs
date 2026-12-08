@@ -23,3 +23,8 @@ test('bulk registration refreshes the individual receipt and clean body, preserv
 });
 
 test('a different returned batch or unchanged PREVIEW cannot confirm the original publish',()=>{const store=new ui.BulkReplies();store.sync(state(batch()));store.begin('publish');const other=batch();other.batch_id='another-batch';other.state='COMPLETED';store.finish(state(other));assert.equal(store.unknown,true);assert.equal(store.snapshot.batch_id,'batch-one');assert.equal(store.canPublish(),false);});
+
+test('새로고침하면 저장된 직원 수정 문구와 일괄 등록 상태를 함께 복원한다',()=>{
+ const saved=batch();saved.opening='직원이 검토한 행사 안내';saved.closing='검토한 마무리';saved.state='RUNNING';
+ const store=new ui.BulkReplies();store.sync(state(saved));assert.equal(store.opening,saved.opening);assert.equal(store.closing,saved.closing);assert.equal(store.changed,false);assert.equal(store.locked,true);
+});

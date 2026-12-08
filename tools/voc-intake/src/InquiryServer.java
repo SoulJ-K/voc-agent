@@ -121,5 +121,6 @@ public final class InquiryServer implements AutoCloseable {
         catch(Exception failure) {respond(x,403,"application/json",object("error","표시·수신을 완료로 확인하지 못했습니다: "+failure.getMessage()).toString());}
         finally {VocWorkflow.HOST_GUARD.remove();if(lease!=null)lease.close();x.close();}
     }
+    void awaitStopped(long timeoutMillis)throws InterruptedException{WorkerStop.await("문의 상세",this,timeoutMillis,executor);}
     @Override public void close() {server.stop(0);executor.shutdownNow();}
 }
