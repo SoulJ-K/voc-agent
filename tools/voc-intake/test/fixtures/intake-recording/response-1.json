@@ -1,0 +1,60 @@
+{
+  "kind": "ORDER",
+  "question": "먼저 도착했지만 소매 박음질이 풀려 같은 사이즈로 교환하려는 플리스 재킷의 주문을 선택해 주세요.",
+  "summary": [],
+  "request_check": [],
+  "candidate_refs": [
+    "order:REC-FLEECE-L",
+    "order:REC-FLEECE-S"
+  ],
+  "after_selection": {
+    "order:REC-FLEECE-L": {
+      "kind": "RELATION",
+      "question": "L은 소매 박음질 문제로 같은 사이즈 교환을 원하시는 상품이고, S는 아직 받지 못한 상품이 맞나요?",
+      "summary": [],
+      "request_check": [],
+      "relationships": [
+        {
+          "ref": "order:REC-FLEECE-L",
+          "quote": "먼저 온 건 소매 박음질이 풀려 있어서 같은 사이즈로 교환하고 싶고",
+          "basis": "EXPLICIT"
+        },
+        {
+          "ref": "order:REC-FLEECE-S",
+          "quote": "나머지 하나는 아직 안 왔어요.",
+          "basis": "REMAINDER"
+        }
+      ],
+      "after_confirm": {
+        "kind": "ASK",
+        "question": "아직 받지 못한 S 사이즈 플리스 재킷에 대해서는 어떤 처리나 확인을 원하시나요?",
+        "summary": [],
+        "request_check": []
+      }
+    },
+    "order:REC-FLEECE-S": {
+      "kind": "RELATION",
+      "question": "S는 소매 박음질 문제로 같은 사이즈 교환을 원하시는 상품이고, L은 아직 받지 못한 상품이 맞나요?",
+      "summary": [],
+      "request_check": [],
+      "relationships": [
+        {
+          "ref": "order:REC-FLEECE-S",
+          "quote": "먼저 온 건 소매 박음질이 풀려 있어서 같은 사이즈로 교환하고 싶고",
+          "basis": "EXPLICIT"
+        },
+        {
+          "ref": "order:REC-FLEECE-L",
+          "quote": "나머지 하나는 아직 안 왔어요.",
+          "basis": "REMAINDER"
+        }
+      ],
+      "after_confirm": {
+        "kind": "ASK",
+        "question": "아직 받지 못한 L 사이즈 플리스 재킷에 대해서는 어떤 처리나 확인을 원하시나요?",
+        "summary": [],
+        "request_check": []
+      }
+    }
+  }
+}

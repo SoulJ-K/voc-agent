@@ -20,7 +20,7 @@ function investigationSummaryHtml(record){
   const seen=new Set(),items=results.filter(result=>{const key=result.status+'\n'+result.text;if(seen.has(key))return false;seen.add(key);return true;});
   const labels={CONFIRMED:'확인한 내용',UNCONFIRMED:'추가 확인 필요',WAITING_TEAM:'담당자 확인 필요',RESULT_UNKNOWN:'결과 확인 필요'};
   const source=checks.some(check=>check.origin==='NEWLY_GENERATED_SYNTHETIC_OPERATIONS')?'가상 자료를 기준으로 확인한 결과입니다.':
-    record.model_mode==='CODEX_EXEC_CHATGPT'?'실제 AI 호출 · 조회 대상은 가상 자료입니다.':
+    ['CODEX_EXEC_CHATGPT','CODEX_APP_SERVER_INVESTIGATION'].includes(record.model_mode)?'실제 AI 호출 · 조회 대상은 가상 자료입니다.':
     record.model_mode==='OPENAI_RESPONSES_API'?'서버용 AI 연결 · 조회 대상은 가상 자료입니다.':'저장된 조사 결과입니다.';
   const headline=record.status==='PRODUCT_ANSWERED'?'공식 상품 사양을 확인했습니다.':record.headline||'아직 확인된 조사 결과가 없습니다.';
   return '<section class="investigation-summary" aria-label="조사 결과 요약"><h2>조사로 확인한 내용</h2>'+
@@ -411,8 +411,9 @@ if(window.VOC_TOKEN) {
     const draftKey='public-draft:'+ownStorageKey,requestKey='public-request:'+ownStorageKey;
     const suggestedReply=customerReplyDraft(r);
     const replies=(r.public_replies||[]).map(reply=>'<article class="recorded"><strong>'+esc(reply.team)+' · '+esc(reply.author)+'</strong><p class="quote">'+esc(reply.body)+'</p><small>'+esc(new Date(reply.at).toLocaleString('ko-KR'))+'</small></article>').join('');
-    const internalReport=r.staff_report?'<section><h2>내부 협업 · 확인 결과</h2><article class="recorded"><strong>'+esc(r.staff_report.team)+'</strong><p class="quote">'+esc(r.staff_report.report)+'</p></article><p class="hint">담당 팀이 재조사에 참고하는 내부 보고입니다.</p></section>':'';
-    const internalForm=paymentDecisionHtml(r)+productReferenceHtml(r)+correctionFormHtml(r,ownStorageKey)+draftEditorHtml(r,ownStorageKey)+completionActionsHtml(r)+lifecycleFormHtml(r)+(r.can_team_report?'<form id="internal-report-form"><label for="internal-report">내부 확인 결과</label><textarea id="internal-report" required maxlength="600" rows="4"></textarea><p class="hint">같은 문의의 내부 이력에 저장하고 조사를 재개합니다.</p><button type="submit">내부 확인 결과 등록</button><p id="internal-report-progress" role="status"></p></form>':'');
+    const reports=r.staff_reports?.length?r.staff_reports:(r.staff_report?[r.staff_report]:[]);
+    const internalReport=reports.length?'<section><h2>내부 협업 · 확인 결과</h2>'+reports.map(report=>'<article class="recorded"><strong>'+esc(report.team)+'</strong><p class="quote">'+esc(report.report)+'</p></article>').join('')+'<p class="hint">담당 팀이 재조사에 참고하는 내부 보고입니다.</p></section>':'';
+    const internalForm=paymentDecisionHtml(r)+productReferenceHtml(r)+correctionFormHtml(r,ownStorageKey)+draftEditorHtml(r,ownStorageKey)+completionActionsHtml(r)+lifecycleFormHtml(r)+(r.can_team_report?'<form id="internal-report-form"><label for="internal-report">내부 확인 결과</label><textarea id="internal-report" required maxlength="600" rows="4"></textarea><p class="hint">같은 문의에 보고를 저장하고 재조사 가능 여부를 확인합니다.</p><button type="submit">내부 확인 결과 등록</button><p id="internal-report-progress" role="status"></p></form>':'');
 
     container.innerHTML=back+'<div class="detail-head"><div><p class="detail-id">'+esc(r.case_number||id)+(r.source==='salesforce'?' · Salesforce':' · 연결된 가상 문의')+'</p><h1 id="detail-title" tabindex="-1">'+esc(r.display_subject||r.subject)+'</h1><div class="detail-meta"><span class="badge">'+esc(stateOf(r))+'</span><span>'+esc(r.owner)+'</span><span>'+esc(r.salesforce_status?'Salesforce '+r.salesforce_status+' · 내부 업무 '+stateOf(r):'내부 업무 '+stateOf(r))+'</span><span>우선순위 '+esc(r.priority||'보통')+'</span></div></div><button id="live-refresh">최신 진행 확인</button></div><div class="detail-grid"><div class="reading"><section><h2>문의 원문</h2><blockquote class="quote">'+esc(r.original_description||r.description)+'</blockquote><p class="source-line">'+esc(r.source==='salesforce'?'Salesforce '+r.case_number+' · 처음 접수한 원문 보존':'고객 문의함과 같은 문의 번호 · 처음 접수한 원문 보존')+'</p></section>'+revisionHtml(r)+intakeClaimsHtml(r.intake_claims)+investigationSummaryHtml(r)+inquiryCompletionHtml(r)+engineProgressHtml(r)+relatedInquiriesHtml(r)+internalReport+collaborationPanel(r)+managementPanel(r)+'<section><h2>고객 답변 기록</h2>'+publicReplyStatusHtml(r,read(requestKey,null))+(replies||'<p class="quiet">저장된 답변이 없습니다.</p>')+customerInquiryLinkHtml(r)+'</section>'+investigationEvidenceHtml(r)+'</div><div class="detail-side"><section class="action-card"><p class="owner">담당 · '+esc(r.owner+(r.assigned_staff?' · '+r.assigned_staff:''))+'</p><h2>담당자가 해야 할 일</h2>'+staffTaskHtml(r)+internalForm+(r.can_request_order_reference?'<div><button type="button" id="request-order-reference">고객에게 주문번호 요청</button></div>':'')+(r.draft?'<details><summary>내부 검증 초안 원문</summary><p class="hint">내부 검증 기록입니다. 고객용 초안과 구분해 보존합니다.</p><p class="quote">'+esc(r.draft)+'</p></details>':'')+customerReplyFormHtml(r,draftKey)+'</section><p class="permission-note">이 화면은 가상 직원용 운영실입니다.</p></div></div>';
     $('live-refresh').onclick=async()=>{await refresh();renderDetail(id);};
@@ -703,7 +704,7 @@ if(window.VOC_TOKEN) {
         try{
           await api('/api/resolution-team-report',{case_identity:id,task_id:r.staff_task.id,report});
           await refresh();renderDetail(id);
-          tell('내부 확인 결과를 기록하고 조사를 재개했습니다.');
+          tell('내부 확인 결과를 기록했습니다. 현재 조사 상태를 확인해 주세요.');
         }catch(error){
           $('internal-report-progress').textContent=error.message;
           button.disabled=false;field.readOnly=false;

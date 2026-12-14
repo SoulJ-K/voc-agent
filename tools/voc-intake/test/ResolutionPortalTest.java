@@ -451,6 +451,18 @@ public final class ResolutionPortalTest {
             "같은 팀이어도 원문에 따른 다른 확인 업무와 미조회 원본 표시");
         check(value(promotion,"permission").equals("READ_ONLY_REVIEW") && row(order,firstId)==null && !first.has("staff_task"),
             "현재 팀 범위와 고객 자료 분리 유지");
+        for(int n=1;n<=3;n++){
+            var pending=row(catalog,firstId);
+            check(pending.get("can_team_report").getAsBoolean(),"후속 확인 결과를 입력할 수 있어야 함");
+            var payload=obj("case_identity",firstId,"task_id",value(pending.getAsJsonObject("staff_task"),"id"),"report","혜택 원본 추가 확인 "+n);
+            var after=awaitCase(catalog,post(catalog,"team-report",payload,200));
+            check(after.getAsJsonArray("staff_reports").size()==n,"각 후속 보고 보존");
+            if(n==3){
+                check(value(after,"status").equals("HELD")&&value(after,"headline").contains("한도"),"조사 한도에서 보고를 보존하고 보류");
+                post(catalog,"team-report",payload,200);
+                check(row(catalog,firstId).getAsJsonArray("staff_reports").size()==n,"같은 보고 재전송 중복 방지");
+            }
+        }
         var contextual = submit(customer, "알림 문구가 이상한데 무슨 뜻인지 모르겠어요.");
         check(value(contextual,"status").equals("WAITING_CUSTOMER") && value(contextual,"question").contains("알림 문구")
             && value(contextual,"question").contains("안내 문구만"), "원문과 연결한 질문 한 가지");

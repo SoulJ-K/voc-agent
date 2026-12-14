@@ -102,6 +102,7 @@ public final class CustomerIntakeTest {
         check(r.get("stage").getAsString().equals("EXTRA")&&r.getAsJsonArray("confirmed_relationships").size()==2,"맞아요 한 번으로 두 관계 확인");
         check(r.get("customer_answer").getAsString().isEmpty(),"사이즈 다시 쓰기 불필요");
         r=intake.preview(actor,obj("submission_id",id,"body",original,"revision","3","action","skip"));
+        check(r.get("confirmed").toString().contains("F-AMB-L")&&r.get("confirmed").toString().contains("F-AMB-S"),"접수 직전 두 주문번호 표시");
         var noBusinessAi=new ResolutionAgent.Adapter(ResolutionAgent.FIXED,input->{throw new IllegalStateException("synthetic unavailable");});
         try(var workflow=new ResolutionWorkflow(root,noBusinessAi)) {
             var customer=workflow.actor("customer-ambiguous");var confirmation=obj("submission_id",id,"revision",r.get("revision").getAsString());
@@ -201,8 +202,8 @@ public final class CustomerIntakeTest {
             first.get("question").getAsString().contains("결제 시각"),"unavailable order prompts for an observable time");
         var followup=intake.preview(actor,obj("submission_id",key,"body",original,"revision","1","action","answer",
             "answer","오늘 오후 3시 10분이요."));
-        check(followup.get("ready").getAsBoolean() && followup.getAsJsonArray("candidates").isEmpty(),
-            "receiving one observable clue allows registration without another forced question");
+        check(followup.get("ready").getAsBoolean() && followup.get("fallback").getAsBoolean() && followup.getAsJsonArray("candidates").isEmpty(),
+            "unconfirmed order selection falls back to explicit original-text review, never blank AI success");
         var amount=intake.preview(actor,obj("submission_id",UUID.randomUUID().toString(),
             "body","결제는 오후 4시에 했는데 주문이 됐는지 모르겠어요. 배송도 확인해 주세요."));
         check(amount.get("question").getAsString().contains("금액") && amount.getAsJsonArray("candidates").isEmpty(),
@@ -211,6 +212,7 @@ public final class CustomerIntakeTest {
     }
 
     public static void main(String[] args) throws Exception {
+        CustomerIntakeOrderReferenceTest.run();
         noOrderSelectionWhenCreationUnknown();
         Path root=ResolutionPortalTest.fixture();
         var calls=new java.util.concurrent.atomic.AtomicInteger();

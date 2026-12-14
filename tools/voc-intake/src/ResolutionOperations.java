@@ -16,7 +16,7 @@ final class ResolutionOperations {
     static JsonObject result(JsonObject row) {
         var result=new JsonObject();
         for(String key:List.of("id","body","owner","order_id","origin_context","crm_source","status","kind",
-                "completion_check","policy_basis","facts_basis","product_answers","draft","operation","public_replies","amendments","reopen_pending","reopened_at","engine","processing_generation","order_correction","crm_observation","source_hold","source_pending","source_missing","request_revisions"))
+                "completion_check","order_plan","staff_reports","policy_basis","facts_basis","product_answers","draft","operation","public_replies","amendments","reopen_pending","reopened_at","engine","processing_generation","order_correction","crm_observation","source_hold","source_pending","source_missing","request_revisions"))
             if(row.has(key))result.add(key,row.get(key).deepCopy());
         if(row.has("engine_binding")){
             var publicBinding=new JsonObject();var binding=row.getAsJsonObject("engine_binding");
