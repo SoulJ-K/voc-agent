@@ -1,0 +1,24 @@
+{
+  "kind": "RELATION",
+  "question": "소매 박음질이 풀려 같은 사이즈로 교환을 원하시는 상품은 L 주문이고, 아직 받지 못한 상품은 S 주문이 맞나요?",
+  "summary": [],
+  "request_check": [],
+  "relationships": [
+    {
+      "ref": "order:REC-FLEECE-L",
+      "quote": "먼저 받은 건 L 사이즈이고",
+      "basis": "EXPLICIT"
+    },
+    {
+      "ref": "order:REC-FLEECE-S",
+      "quote": "아직 못 받은 건 S 사이즈예요.",
+      "basis": "EXPLICIT"
+    }
+  ],
+  "after_confirm": {
+    "kind": "ASK",
+    "question": "아직 받지 못한 S 사이즈 플리스 재킷은 어떤 처리나 확인을 원하시나요?",
+    "summary": [],
+    "request_check": []
+  }
+}

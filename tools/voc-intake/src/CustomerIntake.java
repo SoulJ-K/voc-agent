@@ -16,8 +16,28 @@ final class CustomerIntake {
     private static final java.util.regex.Pattern ORDER_CREATION_UNCERTAIN=java.util.regex.Pattern.compile(
         "주문(?:이|은)?\\s*(?:생성|접수|완료|된|됐|들어갔)[^.!?。？！\\r\\n]{0,25}" +
         "(?:는지[^.!?。？！\\r\\n]{0,12}(?:모르|확인|궁금)|건지[^.!?。？！\\r\\n]{0,12}(?:모르|확인|궁금)|아니(?:에요|예요))");
+    private static final java.util.regex.Pattern ORDER_REFERENCE_NOT_RECEIVED=java.util.regex.Pattern.compile(
+        "주문\\s*번호[^.!?。？！\\r\\n]{0,40}" +
+        "(?:안\\s*(?:와|왔|오|온)|오지\\s*않|못\\s*받|받지\\s*못|미수신|없|도착하지\\s*않|안\\s*보|보이지\\s*않)");
+    private static final java.util.regex.Pattern ORDER_RECORD_REPORTED=java.util.regex.Pattern.compile(
+        "주문\\s*(?:내역|목록)[^.!?。？！\\r\\n]{0,24}" +
+        "(?:있어요|있습니다|있고|보여요|보입니다|확인했|찾았)");
     private static final java.util.regex.Pattern OBSERVED_HOUR=java.util.regex.Pattern.compile(
         "(?<![0-9])[0-9]{1,2}\\s*(?:시|:[0-5][0-9])");
+
+    private static int lastMention(java.util.regex.Pattern pattern,String description) {
+        int position=-1;var matcher=pattern.matcher(description);
+        while(matcher.find())position=matcher.start();
+        return position;
+    }
+    private static boolean orderCreationUncertain(String original,String answers) {
+        // Not remembering an identifier is different from not receiving an order.
+        // A later existence/uncertainty statement can correct an earlier one;
+        // this remains a customer claim, never proof of ownership or payment.
+        String description=original+"\n"+answers;
+        int uncertain=Math.max(lastMention(ORDER_CREATION_UNCERTAIN,description),lastMention(ORDER_REFERENCE_NOT_RECEIVED,description));
+        return uncertain>=0 && uncertain>lastMention(ORDER_RECORD_REPORTED,description);
+    }
 
     static final String PROMPT="""
         당신은 패션 쇼핑몰의 문의 접수 도우미입니다. 조사·답변·처리는 하지 않습니다.
@@ -38,8 +58,9 @@ final class CustomerIntake {
         READY에는 request_check 배열을 반드시 포함하세요. 각 항목은 {"issue_quote":"문제/문의의 실제 원문 인용","desired_quote":"해당 문제에 원하는 처리/확인 질문의 실제 원문 또는 답변 인용, 없으면 빈 문자열","question":"desired_quote가 비었을 때 그 대상의 원하는 처리만 묻는 질문 한 가지"}입니다.
         복합 문의의 모든 문제를 각각 포함하세요. 요청이 빠진 문제가 하나라도 있으면 ASK로 하나만 묻습니다. 알려진 요청을 빈 문자열로 돌리지 마세요.
         ORDER/RELATION은 대상 식별을 먼저 하는 단계입니다. 관계 확인 다음에는 반드시 빠진 요청을 점검하고, 같은 요청을 다시 쓰게 하지 마세요.
-        주문 생성 여부를 모르거나 주문번호·주문 확인 알림을 받지 못했다면 기존 주문 선택이나 연결을 요청하지 마세요.
-        결제 내역에서 볼 수 있는 결제 시각 또는 금액 중 아직 제공되지 않은 항목 한 가지만 요청하세요.
+        주문번호를 기억하지 못한다는 말과 주문 자체가 생성됐는지 모른다는 말을 구분하세요. 기존 주문·받은 상품을 설명하며 번호만 모르면 본인 주문 이력을 활용하세요.
+        주문 생성 여부가 여전히 불명확하거나 주문번호·주문 확인 알림을 받지 못했다면 임의의 기존 주문을 연결하지 마세요. 이후 고객이 주문내역에 있다고 정정하면 최신 설명을 반영하되 실제 소유권 검사는 서버에 맡기세요.
+        주문 생성 여부가 불명확한 경우에만 결제 내역에서 볼 수 있는 결제 시각 또는 금액 중 아직 제공되지 않은 항목 한 가지만 요청하세요.
         개별 주문 관련 문의이고 아직 대상 주문을 구분해야 할 때만 ORDER를 선택하세요. 일반 정책/구매 전 상품 문의는 주문 불필요합니다.
         order_history는 서버가 현재 고객 소유로 확인하고 상품 맥락으로 좁힌 주문 이력입니다. 구매일·상품·옵션을 재입력시키지 말고 활용하세요.
         dialogue에는 어떤 질문에 고객이 어떤 주문 버튼을 선택했는지까지 있습니다. context는 선택된 주문 한 건이며 전체 문의 범위를 이 한 건으로 축소하지 마세요.
@@ -155,7 +176,13 @@ final class CustomerIntake {
         int count=old==null?0:old.questions();
         boolean extraDone=old!=null && old.extraDone() || stage.equals("EXTRA") && !action.equals("edit");
         JsonArray candidates=new JsonArray(),facts=new JsonArray(),unknown=new JsonArray();
-        if(context.has("order_id")) facts.add("문의 대상: "+text(context,"product")+" · "+text(context,"option")+" (본인 주문 "+text(context,"order_id")+")");
+        if(confirmedRelations.size()>1){
+            for(var raw:confirmedRelations){
+                var link=raw.getAsJsonObject();
+                String bound=text(link,"ref");
+                if(bound.startsWith("order:"))facts.add("본인 주문 "+bound.substring(6));
+            }
+        }else if(context.has("order_id")) facts.add("문의 대상: "+text(context,"product")+" · "+text(context,"option")+" (본인 주문 "+text(context,"order_id")+")");
         else if(context.has("product"))facts.add("문의 상품: "+text(context,"product")+" · "+text(context,"option"));
         unknown.add("불편의 발생 여부·원인과 처리 결과는 접수 후 확인합니다.");
         String next="REVIEW",question="",summary="",mode=model==null?"UNAVAILABLE":model.mode();
@@ -194,9 +221,9 @@ final class CustomerIntake {
                     }
                 }
                 if(decision==null)decision=model.model().decide(input);
-                boolean orderUncertain=!context.has("order_id") &&
-                    (ResolutionAgent.reportedMissingOrderReference(body) || ORDER_CREATION_UNCERTAIN.matcher(body).find());
+                boolean orderUncertain=!context.has("order_id") && orderCreationUncertain(body,answer);
                 if(orderUncertain){
+                    unknown.add("주문 생성 여부는 아직 확인되지 않았습니다.");
                     if(answer.isBlank() && !input.get("force_review").getAsBoolean()){
                         if(!ResolutionSources.hasCheckoutDate(body) && !OBSERVED_HOUR.matcher(body).find())
                             question="카드나 결제 내역에서 확인할 수 있는 결제 시각을 알려 주세요.";
@@ -204,10 +231,14 @@ final class CustomerIntake {
                             question="결제 내역에 표시된 금액을 알려 주세요.";
                     }
                     if(!question.isBlank()){
-                        next="QUESTION";
-                        count++;
-                    }
-                }else{
+                        // Use the same question/summary validation path as model decisions.
+                        decision=ResolutionWorkflow.json("kind","ASK","question",question);
+                        decision.add("summary",new JsonArray());
+                        decision.add("request_check",new JsonArray());
+                    }else VocIntake.require(!Set.of("ORDER","RELATION").contains(text(decision,"kind")),
+                        "주문 생성 미확인 상태에서는 기존 주문을 연결할 수 없습니다");
+                }
+                {
                     if(decision.has("after_selection"))continuation.add("after_selection",decision.get("after_selection").deepCopy());
                     if(decision.has("after_confirm"))continuation.add("after_confirm",decision.get("after_confirm").deepCopy());
                     String kind=text(decision,"kind");
@@ -275,11 +306,15 @@ final class CustomerIntake {
                         }
                         if(!kind.equals("READY")){if(!next.equals("RELATION"))next="QUESTION";count++;}
                     }
-                    VocIntake.require(!next.equals("REVIEW") || !extraDone || !summary.isBlank(),"확인할 요약 누락");
+                    VocIntake.require(!next.equals("REVIEW") || !summary.isBlank(),"확인할 요약 누락");
                     if(next.equals("REVIEW") && !extraDone){next="EXTRA";question="추가로 말씀하실 내용이 있나요?";}
                 }
             }catch(Exception failure){fallback=true;mode="UNAVAILABLE";next="REVIEW";summary="";candidates=new JsonArray();continuation=new JsonObject();}
         }else {fallback=true;mode="DIRECT";}
+        if(next.equals("REVIEW") && !fallback && summary.isBlank()) {
+            // No successful AI review may silently show an empty summary.
+            fallback=true;mode="UNAVAILABLE";candidates=new JsonArray();continuation=new JsonObject();
+        }
         if(next.equals("REVIEW"))question="";
         var review=ResolutionWorkflow.json("submission_id",id,"original",body,"customer_claims",body,"customer_answer",answer,
             "question",question,"mode",mode,"stage",next,"summary",summary,"context_ref",ref);
@@ -298,6 +333,7 @@ final class CustomerIntake {
         for(String field:request.keySet())VocIntake.require(Set.of("submission_id","revision").contains(field),"허용되지 않은 확인 항목");
         Draft draft=drafts.get(key(actor,text(request,"submission_id")));
         VocIntake.require(draft!=null && draft.review().get("ready").getAsBoolean() && text(request,"revision").equals(Integer.toString(draft.revision())),"최신 접수 내용을 먼저 확인해 주세요");
+        VocIntake.require(draft.review().get("fallback").getAsBoolean() || !text(draft.review(),"summary").isBlank(),"접수할 요약 또는 원문 확인이 필요합니다");
         for(JsonElement link:array(draft.review(),"confirmed_relationships"))products.bind(actor,text(link.getAsJsonObject(),"ref"));
         return workflow.submitReviewed(actor,draft.payload().deepCopy(),draft.review().deepCopy());
     }

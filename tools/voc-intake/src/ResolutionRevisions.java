@@ -66,7 +66,7 @@ final class ResolutionRevisions {
     }
     static void reset(JsonObject row){
         var keep=Set.of("id","customer","body","investigation_at","owner","owner_account","received_at","history","lifecycle","case_state","case_stopped","remaining_responsibility",
-            "public_replies","origin_context","crm_source","crm_subject","auto_intake","model_phase","model_history","initial_request","request_revisions","crm_observation","source_pending","source_hold",
+            "public_replies","staff_reports","origin_context","crm_source","crm_subject","auto_intake","model_phase","model_history","initial_request","request_revisions","crm_observation","source_pending","source_hold",
             "source_missing","processing_generation","engine_revision","order_correction","correction_history","recovery_history",
             "management_history","salesforce_case","intake_review");
         for(String key:List.copyOf(row.keySet()))if(!keep.contains(key)&&!key.startsWith("collaboration_"))row.remove(key);

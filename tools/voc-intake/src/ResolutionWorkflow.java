@@ -798,6 +798,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                 }
             }
             VocIntake.require(!row.has("source_missing")&&!ResolutionOperations.stopped(row)&&value(payload,"basis").equals(ResolutionOperations.basis(row)),"현재 진행과 중지 상태를 먼저 확인해 주세요");
+            VocIntake.require(!MultiOrderResolution.applies(row),"여러 주문을 한 주문으로 덮어쓸 수 없습니다");
             var order=sources.ownOrder(value(row,"customer"),target);VocIntake.require(order!=null&&target.equals(value(order,"id")),"다른 고객의 주문·미확인 주문 또는 원본과 다른 주문번호로 정정할 수 없습니다");
             if(row.has("crm_source")){
                 var source=row.has("source_pending")?ResolutionRevisions.source(row.getAsJsonObject("source_pending").getAsJsonObject("record")):row.getAsJsonObject("crm_source");
@@ -837,7 +838,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         boolean scheduled=false;
         try {
         int phase = row.has("model_phase") ? WorkLedger.integer(row, "model_phase") + 1 : 1;
-        VocIntake.require(phase <= 3, "문의별 조사 재개 한도");
+        VocIntake.require(phase <= phaseLimit(row), "문의별 조사 재개 한도");
         row.addProperty("model_phase", phase);
         row.addProperty("model_mode", adapter.mode());
         row.addProperty("model_started_at", Instant.now().toString());
@@ -1127,6 +1128,49 @@ final class ResolutionWorkflow implements AutoCloseable {
         });
     }
 
+    private void investigateOrders(JsonObject row,Actor initiator)throws Exception {
+        actor(value(row,"customer"));
+        if(!row.has("order_plan")){
+            var input=MultiOrderResolution.input(row);
+            modelEvent(row,1,"MODEL_REQUEST",json("input_fingerprint",VocInboxRunner.digest(input)));
+            ResolutionBudget.reserve(root,row);
+            var plan=MultiOrderResolution.plan(row,adapter.model().decide(input));
+            row.add("order_plan",plan);
+            modelEvent(row,1,"MODEL_DECISION",json("step",MultiOrderResolution.KIND));
+        }
+        change(initiator,()->{
+            activeCase(row);
+            actor(value(row,"customer"));
+            var result=MultiOrderResolution.inspect(sources,row,row.getAsJsonArray("order_plan"));
+            row.add("completion_check",result.checks());
+            row.addProperty("kind",MultiOrderResolution.KIND);
+            row.addProperty("facts_basis",result.basis());
+            row.remove("staff_task");
+            row.remove("draft");
+            String pendingOrder="";
+            for(var raw:result.checks()){
+                var check=raw.getAsJsonObject();
+                if(pendingOrder.isEmpty()&&value(check,"status").equals("UNCONFIRMED"))pendingOrder=value(check,"order_id");
+                var detail=check.deepCopy();
+                detail.addProperty("tool",value(check,"need"));
+                detail.addProperty("source",value(check,"need").equals("EXCHANGE_STOCK")?"주문·재고 장부":"주문·배송사 운송장과 이동 기록");
+                investigationEvent(row,1,"TOOL_OBSERVATION",detail,"CODE_RULE");
+            }
+            if(result.complete()&&ResolutionCompletion.complete(row)){
+                assignTeam(row,"주문팀");
+                row.addProperty("draft",result.draft());
+                status(row,"READY","주문별 재고와 배송 기록을 확인했습니다. 고객 답변을 검토해 주세요.");
+            }else{
+                assignTeam(row,result.team());
+                row.add("staff_task",json("id",UUID.randomUUID().toString(),"target",result.team(),
+                    "order_id",pendingOrder,"body",result.missing(),"state","WAITING","permission","READ_ONLY_REVIEW"));
+                status(row,"WAITING_TEAM",result.missing());
+            }
+            investigationEvent(row,1,"APPLIED",json("status",value(row,"status")),"CODE_RULE");
+            return row;
+        });
+    }
+
     private void investigate(String id, Actor initiator, int phase) {
         JsonObject row = null;
         int turn = 0;
@@ -1137,6 +1181,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             var investigation = new ResolutionInvestigation(sources, row);
             activeCase(row);
             current(initiator);
+            if(MultiOrderResolution.applies(row)){investigateOrders(row,initiator);return;}
             if(runEngine(row,initiator))return;
             if (routePortalOrderIssue(row,investigation,initiator)) return;
             if(row.has("source_review") && row.getAsJsonObject("source_review").get("active").getAsBoolean()) {
@@ -1444,7 +1489,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             ResolutionAgent.Team.ORDER.label.equals(value(row, "owner"));
         if (!storeConsultation) assignTeam(row, team.label);
         var task = json("id", UUID.randomUUID().toString(), "target", team.label, "body", work.toString(),
-            "state", row.has("staff_report") ? "FOLLOWUP_REQUIRED" : "WAITING", "permission", "READ_ONLY_REVIEW");
+            "state", "WAITING", "permission", "READ_ONLY_REVIEW");
         if (storeConsultation) task.addProperty("consultation", true);
         task.add("review", review);
         task.add("evidence", VocIntake.JSON.toJsonTree(decision.evidence()));
@@ -1494,6 +1539,11 @@ final class ResolutionWorkflow implements AutoCloseable {
         });
     }
 
+    private static int phaseLimit(JsonObject row){
+        // Re-reading a confirmed plan is local and consumes no further model calls.
+        return row.has("order_plan")&&MultiOrderResolution.applies(row)?12:3;
+    }
+
     JsonObject teamReport(Actor actor, JsonObject payload) throws Exception {
         if (payload.has("decision")) return paymentDecision(actor,payload);
         VocIntake.fields(payload, "case_identity", "task_id", "report");
@@ -1508,17 +1558,29 @@ final class ResolutionWorkflow implements AutoCloseable {
                 "이 문의에 배정된 개인 판단 권한이 필요합니다");
             VocIntake.require(canReportTask(row, task, actor) &&
                 value(task, "id").equals(value(payload,"task_id")), "배정된 팀의 현재 인계 업무가 필요합니다");
-            if (row.has("staff_report")) {
-                VocIntake.require(value(row.getAsJsonObject("staff_report"), "report").equals(report)
-                    && value(row.getAsJsonObject("staff_report"), "task_id").equals(value(task, "id")), "이미 다른 보고를 받았습니다");
-                return project(row, actor);
+            var history=row.has("staff_reports")?row.getAsJsonArray("staff_reports"):new JsonArray();
+            if(history.isEmpty()&&row.has("staff_report"))history.add(row.get("staff_report").deepCopy());
+            for(var raw:history){
+                var prior=raw.getAsJsonObject();
+                if(!value(prior,"task_id").equals(value(task,"id")))continue;
+                VocIntake.require(value(prior,"report").equals(report)&&value(prior,"team").equals(actor.team()),"이미 다른 보고를 받았습니다");
+                return project(row,actor);
             }
-            VocIntake.require(value(row, "status").equals("WAITING_TEAM") && value(task, "state").equals("WAITING"), "보고 대기 상태가 아닙니다");
+            VocIntake.require(value(row,"status").equals("WAITING_TEAM")&&Set.of("WAITING","FOLLOWUP_REQUIRED").contains(value(task,"state")), "보고 대기 상태가 아닙니다");
             VocIntake.require(!actor.isPersonalReviewer() || value(task,"permission").equals("READ_ONLY_REVIEW"), "현재 조회·판단 업무 권한이 필요합니다");
             task.addProperty("state", "REPORTED");
             var recorded = json("task_id", value(task,"id"), "team", actor.team(), "report", report);
             if (actor.isPersonalReviewer()) recorded.addProperty("reviewer", actor.key());
             row.add("staff_report", recorded);
+            history.add(recorded.deepCopy());
+            row.add("staff_reports",history);
+            if(row.has("model_phase")&&WorkLedger.integer(row,"model_phase")>=phaseLimit(row)){
+                String message="담당자 보고를 저장했습니다. 자동 재조사 한도에 도달해 담당자 확인이 필요합니다.";
+                event(row,"TEAM_REPORT",message);
+                status(row,"HELD",message);
+                save(row);
+                return project(row,actor);
+            }
             event(row, "TEAM_REPORT", actor.team() + "의 보고를 받았습니다. 원본에서 다시 확인합니다.");
             enqueue(row, actor);
             return project(row, actor);
@@ -1791,6 +1853,7 @@ final class ResolutionWorkflow implements AutoCloseable {
 
     private void requireCurrentSources(JsonObject row) throws Exception {
         String kind = value(row, "kind");
+        if(kind.equals(MultiOrderResolution.KIND)){MultiOrderResolution.revalidate(sources,row);return;}
         if (kind.equals("CHECKOUT")) {
             var decision = new ResolutionAgent.Decision(ResolutionAgent.Step.SEARCH_OWN_CHECKOUT, "NONE", List.of());
             var latest = new ResolutionInvestigation(sources, row).observe(decision);
@@ -2285,7 +2348,7 @@ final class ResolutionWorkflow implements AutoCloseable {
             if(row.has("crm_observation")){var head=row.getAsJsonObject("crm_observation");result.add("source_version",json("at",value(head,"at"),"digest",value(head,"digest"),"status",optional(head,"source_status")));}
             if(row.has("request_revisions"))result.add("request_revisions",row.get("request_revisions").deepCopy());
             if(row.has("correction_history")){var receipts=new JsonArray();for(var raw:row.getAsJsonArray("correction_history"))receipts.add(json("id",value(raw.getAsJsonObject(),"id")));result.add("correction_receipts",receipts);}
-            boolean correct=lifecycleOwner(row,actor)&&!row.has("source_missing")&&!ResolutionOperations.stopped(row)&&!status.equals("INVESTIGATING")&&!value(row,"customer").startsWith("guest:")&&
+            boolean correct=!MultiOrderResolution.applies(row)&&lifecycleOwner(row,actor)&&!row.has("source_missing")&&!ResolutionOperations.stopped(row)&&!status.equals("INVESTIGATING")&&!value(row,"customer").startsWith("guest:")&&
                 (!row.has("source_pending")||Set.of("BODY_CHANGED","ORDER_CHANGED").contains(value(row.getAsJsonObject("source_pending"),"reason")));
             result.addProperty("can_correct_order",correct);var targets=new JsonArray();
             if(correct)for(var own:sources.ownedOrders(value(row,"customer"))){var target=new JsonObject();for(String key:List.of("id","item","size","store","amount","currency"))if(own.has(key))target.add(key,own.get(key).deepCopy());targets.add(target);}
@@ -2304,7 +2367,7 @@ final class ResolutionWorkflow implements AutoCloseable {
         result.add("completion",ResolutionOperations.assessment(root,row));
         result.addProperty("can_lifecycle",lifecycleOwner(row,actor));
         result.addProperty("can_recover",!row.has("source_hold") && lifecycleOwner(row,actor) && !ResolutionOperations.closed(row) && !ResolutionOperations.stopped(row) &&
-            !row.has("operation") && (Set.of("INVESTIGATING","RECEIVED","HELD").contains(status) || new JsonPrimitive(true).equals(row.get("reopen_pending"))) && (!row.has("model_phase") || WorkLedger.integer(row,"model_phase")<3));
+            !row.has("operation") && (Set.of("INVESTIGATING","RECEIVED","HELD").contains(status) || new JsonPrimitive(true).equals(row.get("reopen_pending"))) && (!row.has("model_phase") || WorkLedger.integer(row,"model_phase")<phaseLimit(row)));
         if(row.has("lifecycle") && !actor.isCustomer())result.add("lifecycle_history",row.get("lifecycle").deepCopy());
         result.addProperty("resolution", true);
         var replies=new JsonArray();
@@ -2347,6 +2410,14 @@ final class ResolutionWorkflow implements AutoCloseable {
                 case "CLOSED_WITHDRAWN" -> "문의 철회를 기록했습니다. 기존 답변과 기록은 보존합니다.";
                 default -> "해결되지 않은 사유와 남은 확인 책임을 남기고 이 문의를 마감했습니다.";
             }:customerProgress(value(result,"status")));
+            if(MultiOrderResolution.applies(row)){
+                var refs=new JsonArray();var labels=new JsonArray();
+                for(var raw:row.getAsJsonObject("intake_review").getAsJsonArray("confirmed_relationships")){
+                    var link=raw.getAsJsonObject();
+                    refs.add(value(link,"ref"));labels.add(value(link,"label"));
+                }
+                result.add("intake_context_refs",refs);result.add("intake_order_labels",labels);
+            }
             var intakeOrigin=ResolutionProduct.origin(row);
             if (intakeOrigin.has("order_id")) result.addProperty("intake_context_ref","order:"+value(intakeOrigin,"order_id"));
             else if (intakeOrigin.has("product_id") && intakeOrigin.has("option_id"))
@@ -2367,6 +2438,14 @@ final class ResolutionWorkflow implements AutoCloseable {
                 result.add("staff_report", json("team", value(report, "team"),
                     "report", ResolutionAgent.withoutCardLikeData(value(report, "report"))));
             }
+            if(row.has("staff_reports")){
+                var reports=new JsonArray();
+                for(var raw:row.getAsJsonArray("staff_reports")){
+                    var entry=raw.getAsJsonObject();
+                    reports.add(json("team",value(entry,"team"),"report",ResolutionAgent.withoutCardLikeData(value(entry,"report"))));
+                }
+                result.add("staff_reports",reports);
+            }
             result.add("history", row.get("history"));
             if (row.has("completion_check")) result.add("completion_check", row.get("completion_check"));
             if (row.has("model_history")) {
@@ -2380,7 +2459,7 @@ final class ResolutionWorkflow implements AutoCloseable {
                 "state", value(staffTask, "state"), "target", value(staffTask, "target"),
                 "body", "결제 권한자의 확인이 필요합니다.") : staffTask);
             result.addProperty("can_team_report", status.equals("WAITING_TEAM") &&
-                value(staffTask, "state").equals("WAITING") && canReportTask(row, staffTask, actor) &&
+                Set.of("WAITING","FOLLOWUP_REQUIRED").contains(value(staffTask,"state")) && canReportTask(row, staffTask, actor) &&
                 (!StaffNotifications.paymentReview(row) || assignedReviewer(row, actor) &&
                     value(staffTask, "permission").equals("READ_ONLY_REVIEW")));
             var task=row.getAsJsonObject("staff_task");
@@ -2404,7 +2483,10 @@ final class ResolutionWorkflow implements AutoCloseable {
                 result.add("product_references",references);
             }
         }
-        if (row.has("order_id")) result.add("order_id", row.get("order_id"));
+        if(row.has("order_plan")){
+            if(row.has("staff_task")&&row.getAsJsonObject("staff_task").has("order_id"))
+                result.add("order_id",row.getAsJsonObject("staff_task").get("order_id"));
+        }else if (row.has("order_id")) result.add("order_id", row.get("order_id"));
         else if(ResolutionProduct.origin(row).has("order_id"))result.add("order_id",ResolutionProduct.origin(row).get("order_id"));
         if (row.has("policy_version")) result.add("policy_version", row.get("policy_version"));
         if (row.has("task")) {
@@ -2448,6 +2530,7 @@ final class ResolutionWorkflow implements AutoCloseable {
 
     private boolean canPublicReplyAuthority(JsonObject row, Actor actor) throws Exception {
         if(row.has("source_hold")||ResolutionOperations.closed(row) || ResolutionOperations.stopped(row))return false;
+        if(MultiOrderResolution.applies(row)&&!ResolutionCompletion.complete(row))return false;
         var member=actor.isPersonalReviewer()?collaborationMember(row,actor):null;boolean presentation=presentationAdminAssigned(row,member);
         if (actor.isCustomer() || actor.store()!=null || !visible(row,actor) ||
             !actor.team().equals(value(row,"owner"))&&!presentation || value(row,"status").equals("INVESTIGATING")) return false;
@@ -2510,6 +2593,10 @@ final class ResolutionWorkflow implements AutoCloseable {
                     if(crm){boolean confirmed=false;if(row.has("salesforce_reply_receipts"))for(var rawReceipt:row.getAsJsonArray("salesforce_reply_receipts"))if(confirmedCrmReply(row,rawReceipt.getAsJsonObject(),id,publishedBody))confirmed=true;VocIntake.require(confirmed,"이전 답변의 Salesforce 등록 확인 기록이 없습니다. 다시 보내기 전에 원래 문의를 확인해 주세요.");}
                     return project(row,actor);
                 }
+            }
+            if(MultiOrderResolution.applies(row)){
+                VocIntake.require(MultiOrderResolution.KIND.equals(optional(row,"kind"))&&ResolutionCompletion.complete(row),"모든 주문의 확인 결과가 필요합니다");
+                requireCurrentSources(row);
             }
             JsonObject receipt=externalReceipt;
             if(crm){VocIntake.require(salesforceReplyWriter!=null,"Salesforce 답변 등록 연결이 준비되지 않았습니다. 로컬 기록만으로 등록 완료 처리하지 않습니다.");receipt=salesforceReplyWriter.publish(row.deepCopy(),actor,payload.deepCopy());VocIntake.require(confirmedCrmReply(row,receipt,id,publishedBody),"원래 Salesforce 문의의 공개 답변 등록을 확인하지 못했습니다. 같은 요청으로 원본을 다시 확인해 주세요.");}
