@@ -22,7 +22,11 @@ public final class SalesforcePortalIntakeTest {
     static final class Fake implements SalesforcePortalIntake.Transport {
         final Path root;final List<JsonObject> cases=new ArrayList<>();int creates,reads;
         String fault="",org=SalesforceAdapter.APPROVED_ORG;
+        final ExistingCaseRepliesTest.Wire replies=new ExistingCaseRepliesTest.Wire(new JsonObject());
         Fake(Path directory){root=directory;}
+        ExistingCaseReplies replyService() throws Exception {
+            return new ExistingCaseReplies(root,replies,"00D000000000001",Set.of(CASE),()->{},Clock.systemUTC());
+        }
         public JsonObject organization(VisibilityFollowup.Step guard) throws Exception {guard.run();var value=obj("Id",org,"OrganizationType","Developer Edition");value.addProperty("IsSandbox",false);return value;}
         public JsonArray find(String subject,VisibilityFollowup.Step guard) throws Exception {
             guard.run();
@@ -37,6 +41,7 @@ public final class SalesforcePortalIntakeTest {
             if(fault.equals("owner"))row.addProperty("OwnerId","005BBBBBBBBBBBBBBB");
             if(fault.equals("closed"))row.addProperty("IsClosed",true);
             cases.add(row);
+            replies.source=row.deepCopy();
             if(fault.equals("duplicate"))cases.add(row.deepCopy());
             if(fault.equals("stop"))Files.writeString(root.resolve("stop"),"synthetic stop");
             if(fault.equals("revoke"))Files.delete(root.resolve("salesforce-portal-policy.json"));
@@ -76,7 +81,8 @@ public final class SalesforcePortalIntakeTest {
         Files.createDirectory(root.resolve("cases"));WorkLifecycle.persist(root.resolve("cases").resolve(oldId+".json"),old);
         byte[] before=Files.readAllBytes(root.resolve("cases").resolve(oldId+".json"));
         String id;
-        try(var workflow=flow(root,sf)) {
+        try(var writer=sf.replyService();var workflow=flow(root,sf)) {
+            workflow.enableSalesforceReplies(writer);
             var customer=workflow.actor("customer-verified");
             var result=workflow.submit(customer,payload(submission));id=result.get("case_identity").getAsString();
             check(id.equals(ResolutionWorkflow.crmIdentity(CASE)),"Salesforce Case identity determines the imported inquiry");
@@ -92,6 +98,7 @@ public final class SalesforcePortalIntakeTest {
             var reply=obj("case_identity",id,"id",UUID.randomUUID().toString(),"body","확인한 상품 사양을 안내드립니다.");
             workflow.publicReply(workflow.actor("product"),reply);
             workflow.publicReply(workflow.actor("product"),reply);
+            check(sf.replies.posts==2,"one public reply and one internal result across retries");
             var customerRows=workflow.list(customer).getAsJsonArray("cases");
             var visible=customerRows.asList().stream().map(JsonElement::getAsJsonObject)
                 .filter(row->row.get("case_identity").getAsString().equals(id)).findFirst().orElseThrow();
@@ -138,7 +145,9 @@ public final class SalesforcePortalIntakeTest {
     static void httpJourney() throws Exception {
         Path root=ResolutionPortalTest.fixture(),tool=WorkflowTest.ROOT.resolve("tools/voc-intake");policy(root);var sf=new Fake(root);
         var model=ResolutionPortalTest.fixed();String submission=UUID.randomUUID().toString();
-        try(var customer=InquiryPortal.forResolution(root,"customer-verified",tool,model,CustomerIntakeTest.synthetic(),
+        var writer=sf.replyService();
+        ExistingCaseReplies.registerForTest(root,writer);
+        try(writer;var customer=InquiryPortal.forResolution(root,"customer-verified",tool,model,CustomerIntakeTest.synthetic(),
                 selected->{throw new AssertionError("unexpected cohort read");},new SalesforcePortalIntake(root,sf));
             var staff=InquiryPortal.forResolution(root,"product",tool,model);
             var other=InquiryPortal.forResolution(root,"customer-other",tool,model)) {
@@ -163,6 +172,7 @@ public final class SalesforcePortalIntakeTest {
             check(view.getAsJsonArray("public_replies").size()==1 && !view.has("intake_review") && !view.has("history"),"same customer page retains its public reply and privacy");
             check(ConsoleConnectedTest.request(other,"GET","/api/view",null,200).getAsJsonArray("cases").isEmpty(),"other customer remains isolated");
             check(sf.creates==1,"one Salesforce save across HTTP confirmation retries");
+            check(sf.replies.posts==2,"portal reply and internal result reached the simulated CRM");
             System.out.println("PASS Salesforce portal HTTP: existing page, preview, confirmation, external save/readback, console and customer reply");
         }
     }
@@ -214,10 +224,25 @@ public final class SalesforcePortalIntakeTest {
         }
         System.out.println("PASS Salesforce portal CLI: fixed org, guarded process, Case-only POST, explicit owner, no auto-assignment, independent readback");
     }
+    private static void awaitLocalCase(Path root,JsonObject receipt)throws Exception {
+        Path file=root.resolve("cases").resolve(receipt.get("case_identity").getAsString()+".json");
+        long deadline=System.nanoTime()+Duration.ofSeconds(10).toNanos();
+        do {
+            if(Files.isRegularFile(file)){
+                String status=VocInboxRunner.read(file).get("status").getAsString();
+                if(!Set.of("RECEIVED","INVESTIGATING").contains(status))return;
+            }
+            Thread.sleep(25);
+        }while(System.nanoTime()<deadline);
+        throw new AssertionError("모의 Salesforce 문의가 로컬 조사 기록에 반영되지 않았습니다");
+    }
+
     static void continuous() throws Exception {
         Path root=ResolutionPortalTest.fixture();var trial=policy(root);var sf=new Fake(root);
         String trialSubmission=UUID.randomUUID().toString();
-        try(var workflow=flow(root,sf)) {workflow.submit(workflow.actor("customer-verified"),payload(trialSubmission));Thread.sleep(100);}
+        try(var workflow=flow(root,sf)) {
+            awaitLocalCase(root,workflow.submit(workflow.actor("customer-verified"),payload(trialSubmission)));
+        }
         Path proof=root.resolve("salesforce-portal").resolve(trial.get("approval_id").getAsString()).resolve("verified.json");
         var ongoing=trial.deepCopy();
         for(String key:List.of("body_sha256","customer","max_cases","valid_from","expires_at"))ongoing.remove(key);
@@ -239,12 +264,12 @@ public final class SalesforcePortalIntakeTest {
             check(!id.equals(ResolutionWorkflow.crmIdentity(CASE)),"continued intake creates an independent Salesforce case after the trial");
             check(workflow.submit(customer,second).get("case_identity").getAsString().equals(id),"ongoing intake deduplicates per submission");
             rejects(()->workflow.submit(workflow.actor("customer-other"),payload(UUID.randomUUID().toString())),"ongoing scope excludes unapproved customer");
-            Thread.sleep(100);
+            awaitLocalCase(root,result);
         }
         try(var restarted=flow(root,sf)) {
             check(restarted.submit(restarted.actor("customer-verified"),second).get("case_identity").getAsString().equals(id),"ongoing policy survives restarts without time expiry");
             var third=payload(UUID.randomUUID().toString());third.addProperty("body","다음 가상 상품 문의입니다.");
-            restarted.submit(restarted.actor("customer-verified"),third);Thread.sleep(100);
+            awaitLocalCase(root,restarted.submit(restarted.actor("customer-verified"),third));
             Files.writeString(root.resolve("stop"),"stop");
             rejects(()->restarted.submit(restarted.actor("customer-verified"),payload(UUID.randomUUID().toString())),"ongoing writes remain revocable");
         }

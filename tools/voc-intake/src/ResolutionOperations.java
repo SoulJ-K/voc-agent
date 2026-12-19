@@ -16,7 +16,7 @@ final class ResolutionOperations {
     static JsonObject result(JsonObject row) {
         var result=new JsonObject();
         for(String key:List.of("id","body","owner","order_id","origin_context","crm_source","status","kind",
-                "completion_check","order_plan","staff_reports","policy_basis","facts_basis","product_answers","draft","operation","public_replies","amendments","reopen_pending","reopened_at","engine","processing_generation","order_correction","crm_observation","source_hold","source_pending","source_missing","request_revisions"))
+                "completion_check","order_plan","order_evidence_revision","staff_reports","policy_basis","facts_basis","product_answers","draft","operation","public_replies","amendments","reopen_pending","reopened_at","engine","processing_generation","order_correction","crm_observation","source_hold","source_pending","source_missing","request_revisions"))
             if(row.has(key))result.add(key,row.get(key).deepCopy());
         if(row.has("engine_binding")){
             var publicBinding=new JsonObject();var binding=row.getAsJsonObject("engine_binding");
@@ -55,7 +55,10 @@ final class ResolutionOperations {
         boolean problem=ResolutionCompletion.complete(row) && !new JsonPrimitive(true).equals(row.get("reopen_pending")) && Set.of("READY","GUIDANCE_SENT","PRODUCT_ANSWERED","COMPLETED").contains(status);
         Instant reopened=row.has("reopened_at")?Instant.parse(text(row,"reopened_at")):Instant.EPOCH;
         boolean delivered=row.has("public_replies") && row.getAsJsonArray("public_replies").asList().stream()
-            .anyMatch(reply->Instant.parse(text(reply.getAsJsonObject(),"at")).isAfter(reopened));
+            .map(JsonElement::getAsJsonObject)
+            .anyMatch(reply->Instant.parse(text(reply,"at")).isAfter(reopened)
+                && (!row.has("order_evidence_revision") ||
+                    row.get("order_evidence_revision").equals(reply.get("order_evidence_revision"))));
         if(row.has("operation")) {
             var operation=row.getAsJsonObject("operation");
             delivered|="CUSTOMER_GUIDANCE".equals(text(operation,"kind")) && operation.has("verified_receipt") && status.equals("GUIDANCE_SENT") &&

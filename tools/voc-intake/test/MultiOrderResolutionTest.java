@@ -39,6 +39,37 @@ public final class MultiOrderResolutionTest {
         {"order_id":"F-AMB-S","reference":"TRACK-1","tracking":"T-S","events":[{"at":"2026-01-02T10:00:00+09:00","status":"IN_TRANSIT","location":"동부 센터"}],
           "delivery_estimate":{"published_at":"2026-01-02T11:00:00+09:00","start":"2026-01-03T13:00:00+09:00","end":"2026-01-03T15:00:00+09:00","guaranteed":false}}
         """;
+    private static void checkPortalDraft(Path root,JsonObject row,Path inventory)throws Exception{
+        var source=obj("Id","500000000000001AAA","Subject","가상 고객 문의");
+        var wire=new ExistingCaseRepliesTest.Wire(source);
+        var portal=row.deepCopy();
+        portal.add("salesforce_case",source);
+        try(var service=new ExistingCaseReplies(root,wire,"00D000000000001",Set.of(source.get("Id").getAsString()),()->{},java.time.Clock.systemUTC())){
+            var view=new JsonObject();
+            service.decorate(portal,view);
+            check(row.get("draft").equals(view.get("customer_reply_draft")),"Salesforce 접수도 두 주문의 조사 초안을 그대로 표시");
+            var pending=portal.deepCopy();
+            pending.getAsJsonArray("completion_check").get(0).getAsJsonObject().addProperty("status","UNCONFIRMED");
+            check(service.customerDraft(pending).isBlank(),"미확인 주문이 있으면 초안 숨김");
+            var internal=portal.deepCopy();
+            internal.addProperty("draft","내부 검토 전용");
+            check(service.customerDraft(internal).isBlank(),"검증 결과와 다른 내부 초안 제외");
+            var edited=portal.deepCopy();
+            edited.addProperty("customer_reply_draft","담당자가 작성한 고객용 문장");
+            check(service.customerDraft(edited).equals("담당자가 작성한 고객용 문장"),"직접 작성한 고객용 초안 보존");
+            table(inventory,INVENTORY.replace("11","10").replace(":8",":7"));
+            check(service.customerDraft(portal).isBlank(),"재고가 바뀌면 이전 초안 숨김");
+            table(inventory,INVENTORY);
+            check(wire.posts==0,"초안 조회 중 댓글 작성 금지");
+        }
+    }
+    private static JsonObject staffView(ResolutionWorkflow flow,ResolutionWorkflow.Actor staff,String id)throws Exception {
+        for(var raw:flow.consoleList(staff).getAsJsonArray("cases")){
+            var row=raw.getAsJsonObject();
+            if(id.equals(row.get("case_identity").getAsString()))return row;
+        }
+        throw new AssertionError("직원 문의를 찾지 못했습니다");
+    }
     public static void main(String[] args)throws Exception{
         Path root=ResolutionPortalTest.fixture(),dir=root.resolve("systems"),inventory=dir.resolve("inventory.json"),carrier=dir.resolve("carrier-events.json");
         table(dir.resolve("shipment.json"),"{\"order_id\":\"F-AMB-S\",\"tracking\":\"T-S\",\"status\":\"IN_TRANSIT\"}");
@@ -58,13 +89,44 @@ public final class MultiOrderResolutionTest {
                     String draft=row.get("draft").getAsString();
                     check(draft.contains("8")&&draft.contains("동부 센터")&&draft.contains("13:00")&&draft.contains("15:00"),"원본의 수량·위치·예정 시간대");
                     check(ResolutionCompletion.complete(row)&&!row.has("operation"),"조회만 허용");
-                    table(inventory,INVENTORY.replace("11","10").replace(":8",":7"));
-                    boolean blocked=false;
-                    try{flow.publicReply(flow.actor("order"),obj("case_identity",id,"id",UUID.randomUUID().toString(),"body",draft));}
-                    catch(IllegalArgumentException expected){blocked=true;}
-                    check(blocked,"변경 전 재고 답변 차단");table(inventory,INVENTORY);
+                    checkPortalDraft(root,row,inventory);
                     var staff=flow.actor("order");
-                    flow.publicReply(staff,obj("case_identity",id,"id",UUID.randomUUID().toString(),"body",draft));
+                    var editor=staffView(flow,staff,id).getAsJsonObject("draft_edit");
+                    String edited="직원이 검토한 구버전 안내\n"+draft;
+                    var savedDraft=obj("workflow_id",id,"basis",editor.get("basis").getAsString(),
+                        "text",edited,"save_id","draft-before-stock-change");
+                    savedDraft.addProperty("version",0);
+                    flow.saveDraft(staff,savedDraft);
+                    String initialBasis=staffView(flow,staff,id).get("reply_basis").getAsString();
+                    flow.publicReply(staff,obj("case_identity",id,"id",UUID.randomUUID().toString(),
+                        "body",edited,"reply_basis",initialBasis));
+                    table(inventory,INVENTORY.replace("11","10").replace(":8",":7"));
+                    var stale=staffView(flow,staff,id);
+                    var staleDraft=stale.getAsJsonObject("draft_edit");
+                    check(!stale.get("can_public_reply").getAsBoolean()&&staleDraft.get("text").getAsString().isBlank()
+                        &&staleDraft.get("history").getAsJsonArray().get(0).getAsJsonObject().get("text").getAsString().equals(edited),
+                        "재고가 바뀌면 등록을 막고 직원 문안은 이력에 보존");
+                    check(stale.get("can_recheck_order_evidence").getAsBoolean(),"현재 담당자의 재확인 허용");
+                    boolean blocked=false;
+                    try{flow.publicReply(staff,obj("case_identity",id,"id",UUID.randomUUID().toString(),"body",edited,"reply_basis",initialBasis));}
+                    catch(IllegalArgumentException expected){blocked=true;}
+                    check(blocked,"변경 전 재고 답변 차단");
+                    blocked=false;
+                    try{flow.recheckOrderEvidence(flow.actor("shipping"),obj("case_identity",id));}
+                    catch(IllegalArgumentException expected){blocked=true;}
+                    check(blocked,"다른 팀의 원본 재조사 거부");
+                    var refreshed=flow.recheckOrderEvidence(staff,obj("case_identity",id));
+                    var refreshedDraft=refreshed.getAsJsonObject("draft_edit");
+                    check(refreshed.getAsJsonObject("completion").get("customer_delivery").getAsString().equals("NOT_RECORDED"),
+                        "이전 근거로 보낸 답변만으로는 새 조사 결과를 안내한 것으로 보지 않음");
+                    check(refreshed.get("can_public_reply").getAsBoolean()&&refreshedDraft.get("stale").getAsBoolean()
+                        &&refreshedDraft.get("text").getAsString().contains("가용 재고는 7개"),"새 조사 결과로 답변 재개");
+                    blocked=false;
+                    try{flow.publicReply(staff,obj("case_identity",id,"id",UUID.randomUUID().toString(),"body",edited,"reply_basis",initialBasis));}
+                    catch(IllegalArgumentException expected){blocked=true;}
+                    check(blocked,"다른 창에서 만든 이전 근거의 답변 차단");
+                    flow.publicReply(staff,obj("case_identity",id,"id",UUID.randomUUID().toString(),
+                        "body",refreshedDraft.get("text").getAsString(),"reply_basis",refreshed.get("reply_basis").getAsString()));
                     Path file=root.resolve("cases/"+id+".json");
                     flow.lifecycle(staff,obj("case_identity",id,"id",UUID.randomUUID().toString(),"action","RECORD_RESULT",
                         "basis",ResolutionOperations.basis(VocInboxRunner.read(file)),"reason","재고 및 배송 결과 기록"));
