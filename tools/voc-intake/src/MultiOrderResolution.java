@@ -62,6 +62,10 @@ final class MultiOrderResolution {
 
     record Result(JsonArray checks,String draft,String basis,String team,String missing) {
         boolean complete(){return missing.isBlank();}
+        boolean matches(JsonObject row){
+            return complete() && new JsonPrimitive(basis).equals(row.get("facts_basis"))
+                && checks.equals(row.get("completion_check"));
+        }
     }
     private record Finding(String message,String proof,String reference) {}
     static Result inspect(ResolutionSources sources,JsonObject row,JsonArray plan){
@@ -92,10 +96,22 @@ final class MultiOrderResolution {
         return new Result(checks,missing.isEmpty()?draft.toString():"",ReviewLedger.hash(plan.toString()+"\n"+checks),team,missing);
     }
 
+    // Only the customer-facing text reconstructed from current order evidence can be suggested.
+    static String verifiedDraft(ResolutionSources sources,JsonObject row){
+        if(!applies(row) || !new JsonPrimitive("READY").equals(row.get("status"))
+            || !row.has("order_plan") || !ResolutionCompletion.complete(row))return "";
+        var current=inspect(sources,row,row.getAsJsonArray("order_plan"));
+        return current.matches(row) && new JsonPrimitive(current.draft()).equals(row.get("draft"))
+            ? current.draft() : "";
+    }
+
     static void revalidate(ResolutionSources sources,JsonObject row){
         var result=inspect(sources,row,row.getAsJsonArray("order_plan"));
-        VocIntake.require(result.complete()&&result.basis().equals(text(row,"facts_basis"))&&result.checks().equals(row.get("completion_check")),
-            "주문별 근거가 바뀌었습니다. 재고와 배송 정보를 다시 조회해 주세요.");
+        if(!result.matches(row))throw new SourcesChanged();
+    }
+
+    static final class SourcesChanged extends IllegalArgumentException {
+        private static final long serialVersionUID=1L;
     }
     private record Snapshot(JsonObject record,Instant asOf) {}
     private static Snapshot snapshot(ResolutionSources sources,String file,String key,String id)throws Exception{

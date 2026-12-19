@@ -62,6 +62,10 @@ final class ExistingCaseReplies implements ResolutionWorkflow.SalesforceReplyWri
     }
     @Override public synchronized String customerDraft(JsonObject row)throws Exception{
         if(row.has("customer_reply_draft")&&!row.get("customer_reply_draft").isJsonNull())return text(row,"customer_reply_draft");
+        if(row.has("salesforce_case") && !row.has("crm_source")
+            && new JsonPrimitive(MultiOrderResolution.KIND).equals(row.get("kind"))){
+            return MultiOrderResolution.verifiedDraft(new ResolutionSources(root.resolve("systems"),null),row);
+        }
         if(row.has("salesforce_case")&&!row.has("crm_source")){var parts=new ArrayList<String>();if(row.has("product_answers"))for(var raw:row.getAsJsonArray("product_answers")){var answer=raw.getAsJsonObject();if(answer.has("answer")&&!text(answer,"answer").isBlank())parts.add(text(answer,"answer"));}return parts.isEmpty()?"안녕하세요. 문의 내용을 확인하고 있습니다. 필요한 내용을 확인한 뒤 같은 문의에 안내드리겠습니다.":"안녕하세요. 문의하신 상품 정보를 확인했습니다.\n"+String.join("\n",parts);}
         Path file=root.resolve("existing-case-reply-drafts.json");SalesforceConnection.safe(file);if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))return "";
         if(customerDraftCache==null){VocIntake.require(Files.size(file)<=2_000_000,"고객용 초안 보관 크기 확인 필요");customerDraftCache=JsonParser.parseString(Files.readString(file)).getAsJsonObject();VocIntake.require(WorkLedger.integer(customerDraftCache,"schema_version")==1&&NextAction.bool(customerDraftCache,"synthetic")&&text(customerDraftCache,"mode").equals("LIVE_LLM")&&customerDraftCache.getAsJsonObject("drafts").size()<=150,"검증한 가상 문의의 고객용 초안 보관 필요");}

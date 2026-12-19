@@ -46,6 +46,7 @@ function customerReplyDraft(record){
   return typeof record.draft_edit?.text==='string'?record.draft_edit.text:'';
 }
 function publicReplyBlockReason(record){
+  if(record.order_evidence_changed)return '재고 또는 배송 정보가 바뀌었습니다. 최신 주문 정보를 확인한 뒤 답변을 검토해 주세요.';
   return record.public_reply_block_reason||'현재 담당 권한 또는 진행 상태에서는 고객 답변을 등록할 수 없습니다.';
 }
 function isSalesforceReply(record){return record.source==='salesforce';}
@@ -72,16 +73,38 @@ function publicReplyStatusHtml(record,request){
     ?'Salesforce 원래 문의에 답변 등록을 확인했습니다.'
     :'Salesforce 원래 문의의 답변 등록은 아직 확인되지 않았습니다.')+'</p>';
 }
+function localDraft(record,key){
+  const stored=read(key,null);
+  const text=typeof stored==='string'?stored:stored?.text;
+  const stale=!!(text&&record.reply_basis&&(record.order_evidence_changed||stored?.basis!==record.reply_basis));
+  return {text:stale?null:text,previous:stale?text:''};
+}
+function rememberDraft(record,key,text){
+  // Keep the previous input when the current draft is cleared or edited.
+  const stored=read(key,null);
+  if(record.reply_basis){
+    const previous=localDraft(record,key).previous||stored?.previous||'';
+    return write(key,{text,basis:record.reply_basis,previous});
+  }
+  return write(key,text);
+}
+function previousDraftHtml(label,text){
+  return text?'<details><summary>'+esc(label)+'</summary><p class="hint">이전 확인 결과를 참고한 문장입니다.</p>'+
+    '<p class="quote" style="white-space:pre-wrap">'+esc(text)+'</p></details>':'';
+}
 function customerReplyFormHtml(record,draftKey){
-  if(!record.can_public_reply)return '<p class="hint">'+esc(publicReplyBlockReason(record))+'</p>';
-  const suggested=customerReplyDraft(record),stored=read(draftKey,null),text=stored??(suggested.length<=2000?suggested:'');
+  const local=localDraft(record,draftKey);
+  const previous=previousDraftHtml('이전 답변 입력 보기',local.previous||read(draftKey,null)?.previous);
+  const status=record.can_recheck_order_evidence?'<button type="button" id="recheck-order-evidence">최신 재고·배송 다시 확인</button><p id="order-evidence-progress" role="status"></p>':'';
+  if(!record.can_public_reply)return '<p class="hint" role="status">'+esc(publicReplyBlockReason(record))+'</p>'+status+previous;
+  const suggested=customerReplyDraft(record),text=local.text??(suggested.length<=2000?suggested:'');
   return '<form id="public-reply-form"><label for="public-reply">고객용 안내 초안 · 검토·수정</label>'+
     '<textarea id="public-reply" required maxlength="2000" rows="7" aria-describedby="public-reply-help reply-progress">'+esc(text)+'</textarea>'+
     (suggested&&suggested.length<=2000?'<button type="button" id="use-reply-draft">고객용 초안 불러오기</button>':'')+
     '<p class="hint" id="public-reply-help">'+(suggested?'고객에게 보여도 되는 내용인지 검토·수정한 뒤 등록해 주세요.':'고객용 초안이 없습니다. 확인된 내용으로 직접 입력해 주세요.')+
     (suggested.length>2000?' 초안이 2,000자를 넘으므로 고객에게 안내할 내용을 직접 작성해 주세요.':'')+
     ' 같은 문의에 공개됩니다. 답변 등록은 전체 문의 종결과 별개입니다.</p>'+
-    '<button class="primary" type="submit">고객 문의에 답변 등록</button><p id="reply-progress" role="status"></p></form>';
+    '<button class="primary" type="submit">고객 문의에 답변 등록</button><p id="reply-progress" role="status"></p></form>'+previous;
 }
 function staffTaskHtml(record){
   if(record.source_unavailable&&!record.completion?.case_stopped)return '<p class="staff-task-text">현재 승인 범위에서 원래 문의를 확인하지 못했습니다. 원본 연결을 확인할 때까지 조치를 진행하지 않습니다.</p>';
@@ -130,12 +153,16 @@ function productReferenceHtml(record){
     '<p class="hint">현재 일치하는 독립 원본이 없습니다. 상품팀의 원본 확인을 기다립니다.</p>')+'</section>';
 }
 function draftEditorHtml(record,key){
-  const draft=record.draft_edit;if(!draft?.editable)return '';
-  const text=read('draft-edit:'+key,null)??draft.text;
+  const draft=record.draft_edit,storageKey='draft-edit:'+key;
+  const local=localDraft(record,storageKey);
+  const previous=previousDraftHtml('작성 중이던 초안 보기',local.previous||read(storageKey,null)?.previous)+
+    previousDraftHtml('이전에 저장한 초안 보기',record.reply_basis&&draft?.stale?draft.history?.at(-1)?.text:'');
+  if(!draft?.editable)return previous;
+  const text=local.text??draft.text;
   return '<form id="draft-edit-form"><label for="draft-edit-text">안내 초안 · 버전 '+esc(draft.version)+'</label>'+
     '<textarea id="draft-edit-text" name="text" required maxlength="2000" rows="6">'+esc(text)+'</textarea>'+
     '<p class="hint">수정본을 버전으로 저장합니다. 고객에게 공개하거나 발송하지 않습니다.</p>'+
-    '<button class="primary" type="submit">초안 저장</button><p role="status"></p></form>';
+    '<button class="primary" type="submit">초안 저장</button><p role="status"></p></form>'+previous;
 }
 function completionActionsHtml(record){
   const finish=record.can_finish&&record.origin_context?.entry!=='SALESFORCE_CASE';
@@ -301,7 +328,7 @@ if(window.VOC_TOKEN) {
   }
 
   loadRows=originalLoad;
-  async function api(route,body){const response=await fetch(route,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-VOC-Token':window.VOC_TOKEN}:{},body:body?JSON.stringify(body):undefined});const result=await response.json().catch(()=>null);if(!response.ok)throw Object.assign(Error(result?.error||'로그인 또는 문의 상태를 확인해 주세요.'),{status:response.status});return result;}
+  async function api(route,body){const response=await fetch(route,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-VOC-Token':window.VOC_TOKEN}:{},body:body?JSON.stringify(body):undefined});const result=await response.json().catch(()=>null);if(!response.ok)throw Object.assign(Error(result?.error||'로그인 또는 문의 상태를 확인해 주세요.'),{status:response.status,code:result?.code});return result;}
   function fillFilters(){for(const [id,values,label] of [['team',[...rows.map(r=>r.team),...(viewerTeam?[viewerTeam]:[])],'모든 팀'],['state',rows.map(r=>r.state),'모든 상태']]){const selected=$(id).value;$(id).innerHTML=options([...new Set(values)],label);if([...$(id).options].some(o=>o.value===selected))$(id).value=selected;}}
   function applyConsole(data,id){
     catalogControls(data);window.VocTimesaleWorkspace?.sync(data.timesale_demo);connectedRows=data.cases;originalLoad();fillFilters();
@@ -347,11 +374,26 @@ if(window.VOC_TOKEN) {
         :data.timesale_demo?'로컬 가상 업무 시연 · '+data.team:'가상 문의 시험 · '+data.author+' / 서버가 담당 권한을 확인합니다. 기존 시안 기록과 새 접수 기록을 함께 표시합니다.';
       $('role').setAttribute('aria-label',window.VOC_STAFF_SESSION?'내 소속 팀':'연결된 담당 팀');$('role').disabled=true;$('role').innerHTML=options([data.team]);$('role').closest('label').firstChild.textContent=window.VOC_STAFF_SESSION?'내 소속 팀 ':'연결된 담당 팀 ';
       if(initial)route();else if(!$('list-view').hidden)renderRows();else if(changed&&location.hash.startsWith('#case/')){
-        const detail=$('detail-view');
-        const editing=[...detail.querySelectorAll('input,textarea,select')].some(field=>
-          field.tagName==='SELECT'?field.selectedIndex!==Math.max(0,[...field.options].findIndex(option=>option.defaultSelected)):
-          ['checkbox','radio'].includes(field.type)?field.checked!==field.defaultChecked:field.value!==field.defaultValue);
-        if(!editing)renderDetail(decodeURIComponent(location.hash.slice(6)));
+        const id=decodeURIComponent(location.hash.slice(6));
+        const detail=$('detail-view'),latest=connectedRows.find(r=>r.case_identity===id);
+        const evidenceChanged=detail.replyBasis && (!latest||
+          String(!!latest.order_evidence_changed)!==detail.orderEvidenceChanged||
+          latest.reply_basis!==detail.replyBasis);
+        const fields=[...detail.querySelectorAll('input,textarea,select')];
+        const edited=field=>field.tagName==='SELECT'?
+          field.selectedIndex!==Math.max(0,[...field.options].findIndex(option=>option.defaultSelected)):
+          ['checkbox','radio'].includes(field.type)?field.checked!==field.defaultChecked:field.value!==field.defaultValue;
+        if(evidenceChanged&&!fields.some(field=>!field.closest('#public-reply-form,#draft-edit-form')&&edited(field))){
+          renderDetail(id);
+          return;
+        }
+        if(evidenceChanged){
+          for(const form of detail.querySelectorAll('#public-reply-form,#draft-edit-form')){
+            form.querySelector('button[type="submit"]').disabled=true;
+            form.querySelector('[role="status"]').textContent=publicReplyBlockReason({order_evidence_changed:true});
+          }
+        }
+        if(!fields.some(edited))renderDetail(id);
         else $('live-refresh').textContent='새 진행 확인 · 작성 중인 입력 보존';
       }
   }
@@ -395,6 +437,8 @@ if(window.VOC_TOKEN) {
   renderDetail=function(id){
     const r=connectedRows.find(r=>r.case_identity===id);if(!r){baselineDetail(id);return;}
     const container=$('detail-view'),back='<a class="back" href="'+esc(lastList)+'">‹ 전체 목록으로</a>';
+    container.replyBasis=r.reply_basis||'';
+    container.orderEvidenceChanged=String(!!r.order_evidence_changed);
     if(!r.accessible){
       const teamUrl=teamUrls[r.owner],teamLink=typeof teamUrl==='string'&&/^http:\/\/127\.0\.0\.1:\d+\/$/.test(teamUrl)
         ?'<p><a href="'+esc(teamUrl+'#case/'+encodeURIComponent(id))+'">'+esc(r.owner)+' 가상 운영실에서 열기</a></p>':'';
@@ -479,6 +523,19 @@ if(window.VOC_TOKEN) {
       try{await api('/api/resolution-engine-sync',{case_identity:id});await reread(id);}
       catch(error){$('engine-progress').textContent=error.message;button.disabled=false;}
     };
+    if($('recheck-order-evidence'))$('recheck-order-evidence').onclick=async()=>{
+      const button=$('recheck-order-evidence'),progress=$('order-evidence-progress');
+      if(button.disabled)return;
+      button.disabled=true;
+      try{
+        const current=await api('/api/resolution-recheck-orders',{case_identity:id});
+        await reread(id);
+        tell(current.status==='READY'?'최신 재고·배송 정보를 확인했습니다. 새 초안을 검토해 주세요.':'주문 정보 확인을 담당 팀에 요청했습니다.');
+      }catch(error){
+        progress.textContent=error.message;
+        button.disabled=false;
+      }
+    };
     if($('recover-investigation'))$('recover-investigation').onclick=async()=>{
       const button=$('recover-investigation'),progress=$('recovery-progress'),key='recovery-request:'+ownStorageKey;
       if(button.disabled)return;
@@ -521,17 +578,20 @@ if(window.VOC_TOKEN) {
     if($('draft-edit-form')){
       const form=$('draft-edit-form'),field=$('draft-edit-text'),button=form.querySelector('button'),progress=form.querySelector('[role=status]');
       const draft=r.draft_edit,key='draft-edit:'+ownStorageKey,requestKey='draft-save-request:'+ownStorageKey;let busy=false;
-      field.oninput=()=>write(key,field.value);
+      field.oninput=()=>rememberDraft(r,key,field.value);
       form.onsubmit=async event=>{
         event.preventDefault();if(busy)return;const text=field.value.trim();if(!text)return;
         let request=read(requestKey,null);
         if(request&&(request.text!==text||request.version!==draft.version||request.basis!==draft.basis)){progress.textContent='이전 저장 결과를 먼저 확인해 주세요. 수정 내용은 보존했습니다.';return;}
         request=request||{workflow_id:draft.workflow_id,version:draft.version,basis:draft.basis,text,save_id:crypto.randomUUID()};
-        if(!write(key,field.value)||!write(requestKey,request))return;
+        if(!rememberDraft(r,key,field.value)||!write(requestKey,request))return;
         busy=true;field.readOnly=true;button.disabled=true;progress.textContent='초안을 저장하고 있습니다…';
-        try{await api('/api/resolution-draft',request);write(key,null);write(requestKey,null);await reread(id);tell('초안 수정본을 새 버전으로 저장했습니다.');}
+        try{await api('/api/resolution-draft',request);
+          const previous=read(key,null)?.previous;
+          write(key,previous?{previous}:null);write(requestKey,null);await reread(id);tell('초안 수정본을 새 버전으로 저장했습니다.');}
         catch(error){
-          if(error.status){write(requestKey,null);progress.textContent=error.message+' 수정 내용은 보존했습니다. 최신 진행을 확인해 주세요.';}
+          if(error.status){write(requestKey,null);progress.textContent=error.message+' 수정 내용은 보존했습니다. 최신 진행을 확인해 주세요.';
+            if(error.code==='ORDER_EVIDENCE_CHANGED')await reread(id);}
           else{try{const latest=await api('/api/console'),saved=latest.cases.find(row=>row.case_identity===id)?.draft_edit;
             if(saved?.history?.some(row=>row.save_id===request.save_id)){write(key,null);write(requestKey,null);applyConsole(latest,id);tell('저장된 초안 버전을 확인했습니다.');}
             else progress.textContent='저장된 결과를 조회했습니다. 같은 수정본으로 다시 확인할 수 있습니다.';
@@ -715,7 +775,7 @@ if(window.VOC_TOKEN) {
       const replyField=$('public-reply'),useDraft=$('use-reply-draft');
       if(publicRepliesInFlight.has(requestKey)){replyField.readOnly=true;$('public-reply-form').querySelector('button[type="submit"]').disabled=true;}
       const saveDraft=()=>{
-        write(draftKey,replyField.value);
+        rememberDraft(r,draftKey,replyField.value);
         if(useDraft)useDraft.disabled=!!replyField.value;
       };
       replyField.oninput=saveDraft;
@@ -726,26 +786,38 @@ if(window.VOC_TOKEN) {
       $('public-reply-form').onsubmit=async e=>{e.preventDefault();if(publicRepliesInFlight.has(requestKey))return;const body=$('public-reply').value.trim();if(!body)return;
         const form=e.target,button=form.querySelector('button[type="submit"]');let request=read(requestKey,null);
         if(request&&request.body!==body){$('reply-progress').textContent='이전 전송 결과를 먼저 확인해 주세요. 같은 내용으로 다시 확인할 수 있습니다.';return;}
-        request=request||{case_identity:id,id:crypto.randomUUID(),body};if(!write(requestKey,request))return;
-        publicRepliesInFlight.add(requestKey);button.disabled=true;replyField.readOnly=true;if(useDraft)useDraft.disabled=true;write(draftKey,replyField.value);$('reply-progress').textContent='원래 문의의 답변 등록 여부를 확인하고 있습니다…';
+        const retrying=!!request;
+        request=request||{case_identity:id,id:crypto.randomUUID(),body,...(r.reply_basis?{reply_basis:r.reply_basis}:{})};
+        if(!write(requestKey,request))return;
+        publicRepliesInFlight.add(requestKey);button.disabled=true;replyField.readOnly=true;if(useDraft)useDraft.disabled=true;rememberDraft(r,draftKey,replyField.value);$('reply-progress').textContent='원래 문의의 답변 등록 여부를 확인하고 있습니다…';
         try{
           await api('/api/resolution-public-reply',request);await refresh();
           const latest=connectedRows.find(record=>record.case_identity===id);
           const confirmed=latest&&salesforceReplyConfirmed(latest,request);
-          if(!isSalesforceReply(r)||confirmed){write(draftKey,'');write(requestKey,null);}
+          if(!isSalesforceReply(r)||confirmed){rememberDraft(latest||r,draftKey,'');write(requestKey,null);}
           renderDetail(id);
           const next=customerInquiryLinkHtml(latest||r)?' 같은 고객 문의 보기에서 확인해 주세요.':' 답변 기록에서 확인해 주세요.';
           tell(confirmed?'Salesforce 원래 문의에 답변 등록을 확인했습니다.'+next:
             isSalesforceReply(r)?'Salesforce 등록 여부를 확인해야 합니다. 입력과 요청 번호를 보존했으며 자동으로 다시 전송하지 않습니다.':'고객 문의에 답변을 저장했습니다.'+next);
         }
-        catch(error){$('reply-progress').textContent=error.message+' 입력은 보존했습니다. 같은 내용으로 재확인할 수 있습니다.';button.disabled=false;replyField.readOnly=false;}
+        catch(error){
+          const progress=$('reply-progress');
+          if(progress)progress.textContent=error.message+' 입력은 보존했습니다.';
+          if(error.code==='ORDER_EVIDENCE_CHANGED'){
+            if(!retrying)write(requestKey,null);
+            await reread(id);
+          }else{button.disabled=false;replyField.readOnly=false;}
+        }
         finally{
           publicRepliesInFlight.delete(requestKey);
           if(location.hash==='#case/'+encodeURIComponent(id)){
             const currentForm=$('public-reply-form');
             if(currentForm){
-              currentForm.querySelector('button[type="submit"]').disabled=false;
-              $('public-reply').readOnly=false;
+              const latest=connectedRows.find(row=>row.case_identity===id);
+              const unavailable=!latest||latest.order_evidence_changed||!latest.can_public_reply||
+                ($('detail-view').replyBasis||'')!==(latest.reply_basis||'');
+              currentForm.querySelector('button[type="submit"]').disabled=unavailable;
+              $('public-reply').readOnly=unavailable;
               const currentDraft=$('use-reply-draft');if(currentDraft)currentDraft.disabled=!!$('public-reply').value;
             }
           }

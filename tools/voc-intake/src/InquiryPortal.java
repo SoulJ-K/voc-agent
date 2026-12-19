@@ -344,7 +344,7 @@ public final class InquiryPortal implements AutoCloseable {
                 }
                 JsonObject view=InquiryDashboard.view(catalog);respond(x,200,path.equals("/")?"text/html":"application/json",path.equals("/")?html(view):view.toString());return;
             }
-            if(!(resolution!=null?Set.of("/api/resolution-management","/api/resolution-correct-order","/api/resolution-engine-open","/api/resolution-engine-sync","/api/resolution-related","/api/resolution-recover","/api/resolution-lifecycle","/api/resolution-request-order-reference","/api/resolution-public-reply","/api/resolution-intake-preview","/api/resolution-intake-confirm","/api/resolution-sf-list","/api/resolution-sf-import","/api/resolution-submit","/api/resolution-answer","/api/resolution-finish","/api/resolution-recheck","/api/resolution-draft","/api/resolution-team-report","/api/resolution-product-report","/api/resolution-comment","/api/resolution-transfer-request","/api/resolution-transfer-decision"):teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
+            if(!(resolution!=null?Set.of("/api/resolution-management","/api/resolution-correct-order","/api/resolution-engine-open","/api/resolution-engine-sync","/api/resolution-related","/api/resolution-recover","/api/resolution-lifecycle","/api/resolution-request-order-reference","/api/resolution-public-reply","/api/resolution-intake-preview","/api/resolution-intake-confirm","/api/resolution-sf-list","/api/resolution-sf-import","/api/resolution-submit","/api/resolution-answer","/api/resolution-finish","/api/resolution-recheck","/api/resolution-recheck-orders","/api/resolution-draft","/api/resolution-team-report","/api/resolution-product-report","/api/resolution-comment","/api/resolution-transfer-request","/api/resolution-transfer-decision"):teams==null?Set.of("/api/open","/api/related"):Set.of("/api/open","/api/team-question","/api/team-answer","/api/transfer-request","/api/transfer-accept")).contains(path)) {respond(x,404,"application/json","{\"error\":\"제공하지 않는 동작입니다.\"}");return;}
             VocIntake.require(method.equals("POST"),"열기·조회 요청은 POST 필요");
             String csrf=x.getRequestHeaders().getFirst("X-VOC-Token");VocIntake.require(origin().equals(origin) && csrf!=null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),csrf.getBytes(StandardCharsets.UTF_8)),"출처·화면 토큰 필요");
             VocIntake.require("application/json".equalsIgnoreCase(Optional.ofNullable(x.getRequestHeaders().getFirst("Content-Type")).orElse("").split(";",2)[0].strip()),"JSON 필요");
@@ -370,6 +370,7 @@ public final class InquiryPortal implements AutoCloseable {
                 case "/api/resolution-answer" -> resolution.answer(requestActor(x),payload);
                 case "/api/resolution-finish" -> resolution.finish(requestActor(x),payload);
                 case "/api/resolution-recheck" -> resolution.recheck(requestActor(x),payload);
+                case "/api/resolution-recheck-orders" -> resolution.recheckOrderEvidence(requestActor(x),payload);
                 case "/api/resolution-draft" -> resolution.saveDraft(requestActor(x),payload);
                 case "/api/resolution-team-report" -> resolution.teamReport(requestActor(x),payload);
                 case "/api/resolution-product-report" -> resolution.productReport(requestActor(x),payload);
@@ -384,6 +385,9 @@ public final class InquiryPortal implements AutoCloseable {
             else if(teams!=null) result=teams.write(payload,path.equals("/api/team-answer"));
             else {VocIntake.fields(payload,"order_id");String order=payload.get("order_id").isJsonNull()?null:VocIntake.string(payload,"order_id");result=RelatedInquiryLookup.select(catalog.view().getAsJsonArray("inquiries"),order);}
             respond(x,200,"application/json",result.toString());
+        } catch(MultiOrderResolution.SourcesChanged changed) {
+            respond(x,409,"application/json",ResolutionWorkflow.json("code","ORDER_EVIDENCE_CHANGED",
+                "error","재고 또는 배송 정보가 바뀌었습니다. 최신 주문 정보를 확인하고 답변을 검토해 주세요.").toString());
         } catch(CustomerDraft.Conflict conflict) {
             respond(x,409,"application/json","{\"error\":\"초안 버전 또는 확인 근거가 변경되었습니다.\"}");
         } catch(Exception inaccessible) {respond(x,403,"application/json","{\"error\":\"조회·열기를 확인하지 못했습니다. 현재 권한과 보존된 기록을 확인하세요. 업무는 다시 실행하지 않았습니다.\"}");}
