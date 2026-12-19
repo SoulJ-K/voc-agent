@@ -16,8 +16,12 @@ final class ResolutionWorkflow implements AutoCloseable {
     private final ResolutionProduct products;
     private final CustomerIntake customerIntake;
     @FunctionalInterface interface CaseReader { JsonArray query(String selected) throws Exception; }
+    record ReplyRecovery(String state,JsonObject receipt) {}
     @FunctionalInterface interface SalesforceReplyWriter {
         JsonObject publish(JsonObject row,Actor actor,JsonObject payload)throws Exception;
+        default ReplyRecovery recover(JsonObject row,Actor actor,JsonObject payload)throws Exception {
+            return new ReplyRecovery("UNKNOWN",null);
+        }
         default void decorate(JsonObject row,JsonObject view)throws Exception { }
         default String customerDraft(JsonObject row)throws Exception {return optional(row,"customer_reply_draft");}
     }
@@ -2632,6 +2636,40 @@ final class ResolutionWorkflow implements AutoCloseable {
         return result;
     }
 
+    JsonObject recoverPublicReply(Actor actor,JsonObject request)throws Exception {
+        VocIntake.fields(request,"case_identity","id","body","reply_basis");
+        String id=value(request,"id"),body=value(request,"body"),previousBasis=value(request,"reply_basis");
+        VocIntake.require(UUID.fromString(id).toString().equals(id)&&!body.isBlank()&&body.length()<=2000
+            &&previousBasis.matches("[0-9a-f]{64}"),"이전 답변 등록 요청이 필요합니다.");
+        return change(actor,()->{
+            var row=read(value(request,"case_identity"));
+            VocIntake.require(canPublicReplyAuthority(row,actor)&&hasOrderFindings(row)
+                &&row.has("order_evidence_revision")&&!previousBasis.equals(replyBasis(row)),
+                "최신 주문 정보를 다시 조회한 뒤 이전 답변을 확인해 주세요.");
+            var replies=row.has("public_replies")?row.getAsJsonArray("public_replies"):new JsonArray();
+            boolean crm=crmReplyNeedsWriter(row);
+            String publishedBody=crm?body:body.strip();
+            for(var raw:replies){
+                var reply=raw.getAsJsonObject();
+                if(!id.equals(value(reply,"id")))continue;
+                VocIntake.require(publishedBody.equals(value(reply,"body"))&&actor.key().equals(value(reply,"account")),
+                    "원래 직원·본문과 동일한 답변 요청이 필요합니다.");
+                if(!crm)return json("state","CONFIRMED");
+                if(row.has("salesforce_reply_receipts"))for(var receipt:row.getAsJsonArray("salesforce_reply_receipts"))
+                    if(confirmedCrmReply(row,receipt.getAsJsonObject(),id,publishedBody))return json("state","CONFIRMED");
+                return json("state","UNKNOWN");
+            }
+            if(!crm)return json("state","NOT_SENT");
+            var writer=salesforceReplyWriter;
+            VocIntake.require(writer!=null,"Salesforce 답변 등록 연결을 확인해 주세요.");
+            var result=writer.recover(row.deepCopy(),actor,request.deepCopy());
+            if(result.receipt()==null)return json("state",result.state());
+            VocIntake.require(confirmedCrmReply(row,result.receipt(),id,publishedBody),"원래 문의의 이전 답변 확인 기록이 필요합니다.");
+            storePublicReply(row,actor,replies,id,publishedBody,result.receipt(),false);
+            return json("state","CONFIRMED");
+        });
+    }
+
     JsonObject publicReply(Actor actor,JsonObject payload) throws Exception {return recordPublicReply(actor,payload,null);}
     JsonObject publicReplyFromSalesforceTimesale(Actor actor,JsonObject payload,JsonObject receipt)throws Exception {return recordPublicReply(actor,payload,Objects.requireNonNull(receipt));}
     private JsonObject recordPublicReply(Actor actor,JsonObject payload,JsonObject externalReceipt) throws Exception {
@@ -2661,12 +2699,23 @@ final class ResolutionWorkflow implements AutoCloseable {
             }
             JsonObject receipt=externalReceipt;
             if(crm){VocIntake.require(salesforceReplyWriter!=null,"Salesforce 답변 등록 연결이 준비되지 않았습니다. 로컬 기록만으로 등록 완료 처리하지 않습니다.");receipt=salesforceReplyWriter.publish(row.deepCopy(),actor,payload.deepCopy());VocIntake.require(confirmedCrmReply(row,receipt,id,publishedBody),"원래 Salesforce 문의의 공개 답변 등록을 확인하지 못했습니다. 같은 요청으로 원본을 다시 확인해 주세요.");}
-            var reply=json("id",id,"body",publishedBody,"account",actor.key(),"author",actor.author(),"team",actor.team(),"at",Instant.now().toString());
-            if(row.has("order_evidence_revision"))reply.add("order_evidence_revision",row.get("order_evidence_revision"));
-            replies.add(reply);
-            row.add("public_replies",replies);if(receipt!=null){if(!row.has("salesforce_reply_receipts"))row.add("salesforce_reply_receipts",new JsonArray());row.getAsJsonArray("salesforce_reply_receipts").add(receipt.deepCopy());}save(row);
+            storePublicReply(row,actor,replies,id,publishedBody,receipt,true);
             return project(row,actor);
         });
+    }
+
+    private void storePublicReply(JsonObject row,Actor actor,JsonArray replies,String id,String body,
+                                  JsonObject receipt,boolean currentEvidence)throws Exception {
+        String at=!currentEvidence&&receipt!=null&&receipt.has("verified_at")?value(receipt,"verified_at"):Instant.now().toString();
+        var reply=json("id",id,"body",body,"account",actor.key(),"author",actor.author(),"team",actor.team(),"at",at);
+        if(currentEvidence&&row.has("order_evidence_revision"))reply.add("order_evidence_revision",row.get("order_evidence_revision"));
+        replies.add(reply);
+        row.add("public_replies",replies);
+        if(receipt!=null){
+            if(!row.has("salesforce_reply_receipts"))row.add("salesforce_reply_receipts",new JsonArray());
+            row.getAsJsonArray("salesforce_reply_receipts").add(receipt.deepCopy());
+        }
+        save(row);
     }
     private static boolean confirmedCrmReply(JsonObject row,JsonObject receipt,String request,String body){
         return receipt!=null&&new JsonPrimitive(true).equals(receipt.get("registered"))&&new JsonPrimitive(true).equals(receipt.get("published"))&&new JsonPrimitive(true).equals(receipt.get("result_recorded"))&&optional(receipt,"result_comment_id").matches("00a[A-Za-z0-9]{15}")&&

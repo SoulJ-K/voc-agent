@@ -785,12 +785,29 @@ if(window.VOC_TOKEN) {
       }
       $('public-reply-form').onsubmit=async e=>{e.preventDefault();if(publicRepliesInFlight.has(requestKey))return;const body=$('public-reply').value.trim();if(!body)return;
         const form=e.target,button=form.querySelector('button[type="submit"]');let request=read(requestKey,null);
-        if(request&&request.body!==body){$('reply-progress').textContent='이전 전송 결과를 먼저 확인해 주세요. 같은 내용으로 다시 확인할 수 있습니다.';return;}
+        const checkPrevious=!!(request&&r.reply_basis&&request.reply_basis&&request.reply_basis!==r.reply_basis);
+        if(request&&request.body!==body&&!checkPrevious){$('reply-progress').textContent='이전 전송 결과를 먼저 확인해 주세요. 같은 내용으로 다시 확인할 수 있습니다.';return;}
         const retrying=!!request;
         request=request||{case_identity:id,id:crypto.randomUUID(),body,...(r.reply_basis?{reply_basis:r.reply_basis}:{})};
-        if(!write(requestKey,request))return;
-        publicRepliesInFlight.add(requestKey);button.disabled=true;replyField.readOnly=true;if(useDraft)useDraft.disabled=true;rememberDraft(r,draftKey,replyField.value);$('reply-progress').textContent='원래 문의의 답변 등록 여부를 확인하고 있습니다…';
+        if(!checkPrevious&&!write(requestKey,request))return;
+        publicRepliesInFlight.add(requestKey);
+        button.disabled=true;replyField.readOnly=true;if(useDraft)useDraft.disabled=true;
+        if(!checkPrevious)rememberDraft(r,draftKey,replyField.value);
+        $('reply-progress').textContent='원래 문의의 답변 등록 여부를 확인하고 있습니다…';
         try{
+          if(checkPrevious){
+            const result=await api('/api/resolution-public-reply-check',request);
+            const confirmed=result.state==='CONFIRMED',notSent=result.state==='NOT_SENT';
+            if(confirmed||notSent){
+              if(read(requestKey,null)?.id===request.id)write(requestKey,null);
+              await reread(id);
+            }
+            const progress=$('reply-progress');
+            if(progress)progress.textContent=confirmed?'이전 답변의 등록을 확인했습니다. 새 안내가 필요하면 새 초안을 검토한 뒤 등록해 주세요.':
+              notSent?'이전 답변이 전송되지 않았음을 확인했습니다. 새 초안을 검토한 뒤 등록해 주세요.':
+              '이전 답변의 등록 여부를 확인하지 못했습니다. 결과를 확인하기 전까지 새 답변 등록을 보류합니다.';
+            return;
+          }
           await api('/api/resolution-public-reply',request);await refresh();
           const latest=connectedRows.find(record=>record.case_identity===id);
           const confirmed=latest&&salesforceReplyConfirmed(latest,request);
