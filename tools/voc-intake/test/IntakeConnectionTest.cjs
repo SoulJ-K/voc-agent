@@ -42,3 +42,53 @@ test('고객 문의가 현재 조회에서 사라지면 과거 공개 답변을 
  page.update({...initial,cases:[]});assert.equal(page.timers.length,1);await page.timers[0].callback();
  assert.doesNotMatch(page.node('content').innerHTML,/과거에 보인 답변/);assert.match(page.node('content').innerHTML,/문의 접근 제한/);
 });
+
+function intakeClient(fetch) {
+ const start=html.indexOf('let requestToken=');
+ const end=html.indexOf('\nfunction group(',start);
+ assert.ok(start>=0&&end>start,'고객 접수 요청 코드를 찾을 수 없습니다.');
+ const context=vm.createContext({fetch});
+ vm.runInContext(html.slice(start,end).replaceAll('@@TOKEN@@','old-screen'),context);
+ return context;
+}
+
+test('열려 있던 고객 화면도 현재 서버 확인값으로 한 번만 접수한다',async()=>{
+ const calls=[],body={submission_id:'same-request',body:'보존한 원문'};
+ const client=intakeClient(async(url,options)=>{
+  calls.push({url,options});
+  return {ok:true,json:async()=>calls.length===1?{request_token:'new-server'}:{case_identity:'saved'}};
+ });
+ const result=await client.post('/support/api/resolution-submit',body);
+ assert.equal(result.case_identity,'saved');
+ assert.equal(calls.length,2);
+ assert.equal(calls[0].url,'/api/view');
+ assert.equal(calls[0].options.method??'GET','GET');
+ assert.equal(calls[0].options.cache,'no-store');
+ assert.equal(calls[1].url,'/support/api/resolution-submit');
+ assert.equal(calls[1].options.method,'POST');
+ assert.equal(calls[1].options.headers['X-VOC-Token'],'new-server');
+ assert.deepEqual(JSON.parse(calls[1].options.body),body);
+});
+
+test('서버 재시작으로 사라진 접수 확인 단계는 재확인을 요구하고 POST하지 않는다',async()=>{
+ const calls=[];
+ const client=intakeClient(async(url,options)=>{
+  calls.push([url,options.method??'GET']);
+  return {ok:true,json:async()=>({request_token:'new-server'})};
+ });
+ await assert.rejects(
+  ()=>client.post('/support/api/resolution-intake-confirm',{submission_id:'same-request',revision:'2'}),
+  {code:'INTAKE_REVIEW_EXPIRED'}
+ );
+ assert.deepEqual(calls,[['/api/view','GET']]);
+});
+
+test('연결 확인 실패는 접수를 보내거나 자동 재전송하지 않는다',async()=>{
+ const calls=[];
+ const client=intakeClient(async(url,options)=>{
+  calls.push([url,options.method??'GET']);
+  return {ok:false};
+ });
+ await assert.rejects(()=>client.post('/support/api/resolution-submit',{body:'남긴 원문'}),/연결을 확인하지 못했습니다/);
+ assert.deepEqual(calls,[['/api/view','GET']]);
+});
