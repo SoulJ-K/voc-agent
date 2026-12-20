@@ -304,7 +304,10 @@ public final class InquiryPortal implements AutoCloseable {
             boolean pinnedWorkspace=timesaleWorkspace!=null&&("run_id="+timesaleWorkspace.workspaceView().get("run_id").getAsString()).equals(x.getRequestURI().getRawQuery());
             boolean documentNavigation=origin==null && x.getRequestMethod().equals("GET") && x.getRequestURI().getRawPath().equals("/") && (x.getRequestURI().getRawQuery()==null||pinnedWorkspace)
                 && "navigate".equals(x.getRequestHeaders().getFirst("Sec-Fetch-Mode")) && "document".equals(x.getRequestHeaders().getFirst("Sec-Fetch-Dest"));
-            VocIntake.require(site==null || (!site.equals("cross-site") && (!site.equals("same-site") || documentNavigation)) || pinnedWorkspace&&documentNavigation,"다른 사이트 차단");
+            // A presentation file may open the customer home document. APIs, writes,
+            // embedded requests, and staff portals keep their existing origin guards.
+            boolean customerDocumentNavigation=documentNavigation && (guestPortal || resolutionActor!=null&&resolutionActor.isCustomer());
+            VocIntake.require(site==null || (!site.equals("cross-site") && (!site.equals("same-site") || documentNavigation)) || (pinnedWorkspace||customerDocumentNavigation)&&documentNavigation,"다른 사이트 차단");
             }
     }
     void handle(HttpExchange x) throws java.io.IOException {

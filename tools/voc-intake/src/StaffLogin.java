@@ -79,23 +79,24 @@ final class StaffLogin implements AutoCloseable {
             String script="""
                 <style nonce="NONCE">#staff-controls{position:fixed;right:18px;bottom:16px;z-index:30}#staff-out{font:inherit;color:white;background:#173d32;border:1px solid #63847a;border-radius:8px;padding:8px 16px;cursor:pointer}</style>
                 <script nonce="NONCE">
-                (()=>{const root=document.documentElement,home='HUB';
+                (()=>{const root=document.documentElement,home='HUB'+(location.hash==='#login-ready'?'#login-ready':'');
+                  const goHome=()=>{if(location.href===home){location.reload();return;}location.replace(home);};
                   let version=0;
                   const hide=()=>{version++;root.hidden=true;};
                   async function check(){
                     const v=++version;root.hidden=true;
                     try{const r=await fetch('/staff/status',{cache:'no-store'});if(v!==version)return;
-                      if(!r.ok){location.replace(home);return;}root.hidden=false;
-                    }catch{if(v===version)location.replace(home);}
+                      if(!r.ok){goHome();return;}root.hidden=false;
+                    }catch{if(v===version)goHome();}
                   }
                   document.getElementById('staff-out').onclick=async()=>{
                     hide();try{const r=await fetch('/staff/logout',{method:'POST',headers:{'X-VOC-Token':'LOGOUT_TOKEN'}});
-                      if(r.ok){location.replace(home);return;}
+                      if(r.ok){goHome();return;}
                     }catch{}await check();
                   };
                   addEventListener('pagehide',hide);addEventListener('pageshow',check);
                   document.addEventListener('visibilitychange',()=>document.hidden?hide():check());
-                  setInterval(async()=>{if(document.hidden)return;try{if(!(await fetch('/staff/status',{cache:'no-store'})).ok){hide();location.replace(home);}}catch{hide();location.replace(home);}},2500);
+                  setInterval(async()=>{if(document.hidden)return;try{if(!(await fetch('/staff/status',{cache:'no-store'})).ok){hide();goHome();}}catch{hide();goHome();}},2500);
                 })();</script>
                 """.replace("NONCE",nonce).replace("LOGOUT_TOKEN",logoutToken).replace("HUB",origin()+"/");
             return html.replace("</html>",controls+script+"</html>");

@@ -41,3 +41,22 @@ test('기존 로그인이 없거나 직접 직원 문의 주소인 경우 자동
  const absent=await signIn('','',{submit:false});assert.equal(absent.url,'');assert.equal(absent.reloads,0);
  const scoped=await signIn('','',{pathname:'/staff/case/fictional-inquiry',resume:true,submit:false});assert.equal(scoped.url,'');assert.equal(scoped.calls.length,0);
 });
+
+async function expiredWorkspace(hash){
+ const source=fs.readFileSync(path.join(__dirname,'../src/StaffLogin.java'),'utf8');
+ const script=source.match(/<script nonce="NONCE">([\s\S]*?)<\/script>/)[1].replace('HUB','http://127.0.0.1:12345/');
+ let result='';const root={hidden:false};const events={};let poll;
+ const ctx={location:{hash,href:'http://127.0.0.1:12345/'+hash,reload:()=>{result='http://127.0.0.1:12345/'+hash;},replace:url=>{result=url;}},document:{documentElement:root,hidden:false,getElementById:()=>({}),addEventListener:(name,fn)=>{events[name]=fn;}},fetch:async()=>({ok:false}),addEventListener:(name,fn)=>{events[name]=fn;},setInterval:fn=>{poll=fn;}};
+ vm.createContext(ctx);vm.runInContext(script,ctx);await poll();return result;
+}
+test('이미 열린 준비 화면의 로그인이 만료되어도 유입 시작 주소로 이동하지 않는다',async()=>{
+ assert.equal(await expiredWorkspace('#login-ready'),'http://127.0.0.1:12345/#login-ready');
+ assert.equal(await expiredWorkspace('#list'),'http://127.0.0.1:12345/');
+});
+
+test('동일한 준비 주소에서는 문서를 다시 읽어 만료된 화면을 로그인으로 바꾼다',async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../src/StaffLogin.java'),'utf8');
+ const script=source.match(/<script nonce="NONCE">([\s\S]*?)<\/script>/)[1].replace('HUB','http://127.0.0.1:12345/');let reloads=0,replaced=0,poll;
+ const ctx={location:{hash:'#login-ready',href:'http://127.0.0.1:12345/#login-ready',reload:()=>reloads++,replace:()=>replaced++},document:{documentElement:{hidden:false},hidden:false,getElementById:()=>({}),addEventListener(){}},fetch:async()=>({ok:false}),addEventListener(){},setInterval:fn=>{poll=fn;}};
+ vm.createContext(ctx);vm.runInContext(script,ctx);await poll();assert.equal(reloads,1);assert.equal(replaced,0);
+});

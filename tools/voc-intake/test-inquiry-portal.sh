@@ -15,7 +15,7 @@ BUILD="$(mktemp -d "$SCRATCH/portal-build.XXXXXX")"
 SOURCES=(); for source in "$TOOL/src/"*.java; do
   SOURCES+=("$source")
 done
-EXTRA=(); for name in ExistingCaseRepliesTest StaffOriginalReadTest SalesforceCaseCatalogTest StaffManagementTest SalesforcePortalIntakeTest ConsoleConnectedTest ConsoleIntakeIntegrationTest CustomerIntakeTest CustomerIntakeOrderReferenceTest MultiOrderResolutionTest SalesforceAutoIntakeTest ResolutionPortalTest StaffSessionTest StaffNotificationsTest TeamQuestionsTest InquiryPortalTest InquiryDashboardTest InquiryWorkspaceTest DisplayPolicyPortalTest DisplayPolicyRoutingTest DisplayPolicyRecoveryTest; do if [[ -f "$TOOL/test/$name.java" ]]; then EXTRA+=("$TOOL/test/$name.java"); fi; done
+EXTRA=(); for name in ExistingCaseRepliesTest StaffOriginalReadTest SalesforceCaseCatalogTest StaffManagementTest SalesforcePortalIntakeTest ConsoleConnectedTest ConsoleIntakeIntegrationTest CustomerIntakeTest CustomerIntakeOrderReferenceTest MultiOrderResolutionTest SalesforceAutoIntakeTest ResolutionPortalTest StaffSessionTest StaffNotificationsTest TeamQuestionsTest InquiryPortalTest CustomerDocumentNavigationTest InquiryDashboardTest InquiryWorkspaceTest DisplayPolicyPortalTest DisplayPolicyRoutingTest DisplayPolicyRecoveryTest; do if [[ -f "$TOOL/test/$name.java" ]]; then EXTRA+=("$TOOL/test/$name.java"); fi; done
 "$JDK/bin/javac" --add-modules jdk.httpserver --release 21 -Xlint:all -Werror -encoding UTF-8 -cp "$JAR:$ANNOTATIONS" -d "$BUILD" "${SOURCES[@]}" "$TOOL/test/WorkflowTest.java" "$TOOL/test/VocWorkflowTest.java" "$TOOL/test/ScreenReviewTest.java" "$TOOL/test/SalesforceConnectionTest.java" "$TOOL/test/SalesforceDiscoveryTest.java" "$TOOL/test/InquiryCatalogTest.java" "${EXTRA[@]}"
 TEST_ARG=""
 case "${1:-all}" in
@@ -35,6 +35,7 @@ case "${1:-all}" in
  workspace) TESTS=(InquiryWorkspaceTest); TEST_ARG="${2:-}";;
  catalog) TESTS=(InquiryCatalogTest);;
  portal) TESTS=(InquiryPortalTest);;
+ customer-navigation) TESTS=(CustomerDocumentNavigationTest);;
  display-policy) TESTS=(DisplayPolicyRoutingTest DisplayPolicyPortalTest DisplayPolicyRecoveryTest);;
  display-policy-demo) TESTS=(DisplayPolicyPortalTest); TEST_ARG=demo;;
  demo) TESTS=(InquiryPortalTest); TEST_ARG=demo;;
